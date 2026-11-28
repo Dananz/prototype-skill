@@ -2172,9 +2172,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Rows a finger can hit (40 px, 14 px type), each row's ⋯ always there (no hover to find it), and no
   // Hide sidebar: the sheet closes by a swipe, its backdrop or a row. The tree's buttons that work the
   // page (the project's name, a row's ⋯) are outside the shell's root here, so they are handled here:
-  // a row's ⋯ opens that variant's decide sheet over the tree.
+  // a row's ⋯ opens that variant's decide sheet over the tree. The path to the page doesn't stick
+  // here: on a phone's short sheet its stacked rows would cover most of the list.
   const treeSheetBody = () => createElement('div', {
-    'data-tree-touch': '', className: 'flex min-h-0 flex-1 flex-col [&_[data-tree-row]]:h-10 [&_[data-tree-row]]:text-[14px] [&_[data-act^="vm:"]]:opacity-100 ',
+    'data-tree-touch': '', className: 'flex min-h-0 flex-1 flex-col [&_[data-tree-row]]:h-10 [&_[data-tree-row]]:text-[14px] [&_[data-tree-stuck]]:static [&_[data-act^="vm:"]]:opacity-100 ',
     onClickCapture: (e: { target: EventTarget; preventDefault(): void; stopPropagation(): void }) => {
       const el = (e.target as Element).closest<HTMLElement>('[data-act]')
       if (!el) return
