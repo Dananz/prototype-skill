@@ -8,8 +8,8 @@ allowed-tools:
 # Prototype
 
 Each project gets **one live prototype app**, and every agent conversation in that project works
-in it. The user gets its link once, at the start, and watches every prototype appear and fill in
-as you write the files: the page updates through hot module replacement, never a reload.
+in it. A direct link lets the user watch the requested prototype fill in as you write the
+files. The page updates through hot module replacement.
 Everything the user asks for, in this conversation and the ones before it, lives in that one app:
 **project › prototype › variant**. Each conversation is a session in it: it owns the prototypes it
 makes, and comments on them wake it.
@@ -133,7 +133,7 @@ If the harness cannot inspect images, report that visual QA is blocked rather th
 that screenshots match. Connect the session's comment listener immediately after `proto up`,
 before building or ending the first turn. Follow the startup step below for every provider.
 
-## 1. Start the session app, then send the link
+## 1. Start the session app
 
 Before reading the codebase or designing anything:
 
@@ -149,11 +149,14 @@ Name the session in that language. The designs are separate: they follow the pro
 to left below). The user can override the page's language in Settings.
 
 It creates the app on the first call in a session, restarts it if it stopped, and prints
-`url …` and `link …`. Send the `link` to the user right away in one short message ("Live link: … it
-fills in as I build"): it names this conversation (`?c=`), so its tab shows and follows this
-conversation's work while others share the app. Links to a prototype are the ones `proto add`
-prints, which name it too. Then continue. On later requests in the same session run `proto up` again
-(same app, same link) and don't resend the link unless the user lost it.
+the session's `link …`. Run `proto up` again on later requests in the same session.
+
+**Send one live link for the user's current task.** For a prototype, wait for `proto add`
+and send its direct link as soon as it prints, so the user can watch the variants fill in.
+For an existing prototype or variant, use its direct route and keep the conversation query (`?c=`).
+Use the session link from `proto up` only when the user needs the session page itself, such as
+to answer intake questions or to browse the whole session. Once you send a link, repeat it only
+when the user asks for it again.
 
 **Connect comments now, including in Codex.** `proto up` prints the listener's status.
 **Read `references/listener.md` now**, before building or ending this turn. The listener
@@ -204,7 +207,7 @@ the page opens on **this conversation**: with the project tree on, the menu on t
 conversation, Whole project · N, Favorites; the scope is written under the name) scopes the tree and the gallery together. The gallery
 lists the earlier conversations as one line each, and opening one scopes the page to it, with a way
 back; a link to an exploration of another conversation widens the scope to that one. The choice is
-kept in the browser. Send the user links to what this conversation made; nothing else needs saying.
+kept in the browser.
 
 `proto up` also keeps the skill current, checking at most every six hours. A plain git clone
 on `main` updates itself and prints `skill: updated the prototype skill …`: re-read this file
@@ -230,9 +233,10 @@ proto intake set <questions.json>      # then connect the session's single comme
 
 The page shows the questions as a screen of their own over the whole app, on one page, with a small
 demonstration on each visual choice, and the answers come back as an `intake` batch in `proto inbox`.
-**Don't build, plan or write a variant before they arrive.** Say in one line that the questions are in
-the page. Read `references/intake.md` first: what to ask (three to six questions, each one a decision
-you would otherwise guess), how to write the demonstrations, and how to use the answers.
+**Don't build, plan or write a variant before they arrive.** Give the user the session link to
+answer the questions, following the link rule in step 1. Read `references/intake.md` first: what to
+ask (three to six questions, each one a decision you would otherwise guess), how to write the
+demonstrations, and how to use the answers.
 
 When the batch arrives: its printed answers are the brief's facts (a question the user left to you
 is yours to decide, and you say what you picked). Files they dropped are saved next to the batch:
@@ -825,10 +829,9 @@ never moves (a background, a blurred shadow) every frame (draw that once, on a l
 
 ## 6. Pick one and say why
 
-Choose the best variant yourself (never Current; if nothing beats it, say so). The reply always
-includes:
+Choose the best variant yourself (never Current; if nothing beats it, say so). Include:
 
-1. The live link, at the top.
+1. The direct prototype link at the top if you have yet to send it (see step 1).
 2. With a Current, its `-vs-ref.png` sheet first, so the user sees it matches. Then the last
    round's contact sheet as an image with its absolute path
    (`![Hero sections](/abs/path/hero-sheet.png)`), and `-sheet-dark.png` too when the variants
