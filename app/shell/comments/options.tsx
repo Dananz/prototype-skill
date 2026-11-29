@@ -494,7 +494,7 @@ export function HoldOriginal({ compact = false, big = false }: { compact?: boole
       onPointerUp={() => hold(false)} onPointerCancel={() => hold(false)} onLostPointerCapture={() => hold(false)}
       onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); hold(true) } }} onKeyUp={() => hold(false)} onBlur={() => hold(false)}
       onContextMenu={e => e.preventDefault()}
-      className={`flex shrink-0 touch-none select-none items-center gap-1.5 rounded-full font-medium ${big ? 'h-10 px-3 text-[14px]' : 'h-8 px-2.5 text-[12px]'} ${on ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' : 'text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10'}`}>
+      className={`flex shrink-0 touch-none select-none items-center gap-1.5 rounded-full font-medium ${big ? 'h-9 px-3 text-[12px]' : 'h-8 px-2.5 text-[12px]'} ${on ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' : 'text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10'}`}>
       <Icon name="original" className="size-3.5" />{!compact && (on ? t('This is the original') : t('Original'))}
     </button>
   )
@@ -536,14 +536,14 @@ export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
       onPreview={preview(i)} onPick={pick(i)} />
   ))
   const more = optAct.asking('more', spot.key), promoting = optAct.asking('promote', spot.key), promoted = optAct.promoted(spot.key)
-  const h = big ? 'h-10 text-[14px]' : 'h-8 text-[12px]'
+  const h = big ? 'h-9 text-[12px]' : 'h-8 text-[12px]'
   return (
     <div className="flex flex-col gap-2">
       {spot.facets.length > 1 && (
         <div role="tablist" className="flex rounded-xl bg-zinc-900/[.05] p-0.5 dark:bg-white/[.07]">
           {spot.facets.map((x, i) => (
             <button key={x.key} type="button" role="tab" aria-selected={tab === i} data-option-tab={i} onClick={() => optAct.setTab(i)}
-              className={`relative flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-2 font-medium ${big ? 'h-9 text-[14px]' : 'h-7 text-[12px]'} ${tab === i ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white' : 'text-zinc-500'}`}>
+              className={`relative flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-2 font-medium ${big ? 'h-9 text-[12px]' : 'h-7 text-[12px]'} ${tab === i ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white' : 'text-zinc-500'}`}>
               <span className="shrink-0">{x.kind === 'words' ? t('Words') : x.label}</span>
               <span dir="auto" className="min-w-0 truncate text-zinc-400">· {nameOf(st, x)}</span>
               {isChanged(st, x) && <span className="size-1.5 shrink-0 rounded-full bg-proto-primary" />}
@@ -631,11 +631,11 @@ export function AskBody({ el, big }: { el: HTMLElement; big?: boolean }) {
       <div className="flex flex-wrap gap-1">
         {KINDS.map(k => (
           <button key={k} type="button" data-option-kind={k} aria-pressed={kinds.includes(k)} onClick={() => setKinds(x => x.includes(k) ? x.filter(y => y !== k) : [...x, k])}
-            className={`rounded-full px-3 font-medium ${big ? 'h-10 text-[14px]' : 'h-7 text-[12px]'} ${kinds.includes(k) ? 'bg-proto-primary-soft text-proto-primary-soft-fg ring-1 ring-proto-primary/40' : 'bg-zinc-900/[.05] text-zinc-600 dark:bg-white/[.07] dark:text-zinc-300'}`}>{name(k)}</button>
+            className={`rounded-full px-3 font-medium ${big ? 'h-9 text-[12px]' : 'h-7 text-[12px]'} ${kinds.includes(k) ? 'bg-proto-primary-soft text-proto-primary-soft-fg ring-1 ring-proto-primary/40' : 'bg-zinc-900/[.05] text-zinc-600 dark:bg-white/[.07] dark:text-zinc-300'}`}>{name(k)}</button>
         ))}
       </div>
       <button type="button" data-option-ask="" disabled={!kinds.length || s.sending} onClick={() => { void optAct.ask('ask', { el, kinds: kinds.map(k => k.toLowerCase()) }).then(() => optAct.close()) }}
-        className={`flex items-center justify-center gap-1.5 rounded-xl font-semibold disabled:opacity-40 ${PRIMARY} ${big ? 'h-11 text-[15px]' : 'h-9 text-[13px]'}`}>
+        className={`flex items-center justify-center gap-1.5 rounded-xl font-semibold disabled:opacity-40 ${PRIMARY} ${big ? 'h-10 text-[12px]' : 'h-9 text-[12px]'}`}>
         <Icon name="sparkle" className="size-3.5" /><AgentSays say={a => t('Ask {agent} for options', { agent: a })} />
       </button>
     </div>
@@ -1114,22 +1114,11 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
 }
 
 // ---------- the changes, in the comments island ----------
-/** The small picture of what a changed element now shows: its chosen option, or a dot for words. */
-function ChipPic({ spot, big }: { spot: Spot; big?: boolean }) {
-  const { optStore } = useCtx()
-  const st = optStore.get().stage!
-  const f = spot.facets.find(x => isChanged(st, x) && x.kind !== 'words')
-  const el = spot.els[0]
-  const pic = f && el ? pictureOf(keyOf(st, spot, f), chosen(st, f)) : undefined
-  const sz = big ? 28 : 20
-  return (
-    <span className={`grid shrink-0 place-items-center overflow-hidden rounded-full ring-1 ring-black/[.08] dark:ring-white/10 ${big ? 'size-7' : 'size-5'}`} style={{ background: el ? backdropOf(el) : undefined }}>
-      {f?.kind === 'color' && typeof choiceOf(st, f) === 'string'
-        ? <span className="size-3 rounded-full" style={{ background: choiceOf(st, f) as string }} />
-        : still(pic) && !pic.text ? <Pic pic={pic} w={sz + 6} k={fitOf([pic], sz + 6, sz + 4)} />
-        : <span className="size-1.5 rounded-full bg-proto-primary" />}
-    </span>
-  )
+/** Color value of a changed color facet on this element, if any. */
+function swatchOf(st: HTMLElement, spot: Spot): string | null {
+  const f = spot.facets.find(x => isChanged(st, x) && x.kind === 'color')
+  const v = f ? choiceOf(st, f) : null
+  return typeof v === 'string' ? v : null
 }
 
 /** Whether the tray has anything to show, for the island's width. */
@@ -1156,16 +1145,16 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
   if (!pending.length && phase === 'idle' && !asks.length) return null
   const spots = spotsOf(st)
   const changedSpots = spots.filter(sp => pending.some(p => p.spot.key === sp.key))
-  const h = phone ? 'h-9 text-[13px]' : 'h-7 text-[12px]'
+  const h = phone ? 'h-8 text-[12px]' : 'h-7 text-[12px]'
   const row = `flex items-center gap-1 px-2 ${phone ? 'overflow-x-auto py-2 [scrollbar-width:none]' : 'flex-wrap py-1.5'}`
   return (
     <div data-options-tray="" className="border-b border-black/[.06] dark:border-white/[.08]">
       {phase === 'sent' && s.rec.sent && (
         <div className={row}>
-          <span className={`shrink-0 px-1 font-medium text-zinc-500 ${phone ? 'text-[13px]' : 'text-[11px]'}`}>{t('Sent:')}</span>
+          <span className={`shrink-0 px-1 font-medium text-zinc-500 ${phone ? 'text-[12px]' : 'text-[11px]'}`}>{t('Sent:')}</span>
           {s.rec.sent.items.map(i => (
             <span key={i.facet} className={`flex shrink-0 items-center gap-1.5 rounded-full bg-zinc-900/[.05] pe-2.5 ps-1 opacity-80 dark:bg-white/[.07] ${h}`}>
-              <span className={`grid shrink-0 place-items-center rounded-full ring-1 ring-black/[.08] dark:ring-white/10 ${phone ? 'size-7' : 'size-5'}`}><Icon name="spinner" className="size-3 animate-spin text-amber-600" /></span>
+              <span className={`grid shrink-0 place-items-center rounded-full ring-1 ring-black/[.08] dark:ring-white/10 ${phone ? 'size-6' : 'size-5'}`}><Icon name="spinner" className="size-3 animate-spin text-amber-600" /></span>
               <span dir="auto" className="text-zinc-500">{i.label}</span><span dir="auto" className="font-medium">{i.choice}</span>
             </span>
           ))}
@@ -1175,7 +1164,7 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
         </div>
       )}
       {phase === 'applied' && !pending.length && s.rec.sent && (
-        <div className={`flex items-center gap-1.5 px-3 text-emerald-700 dark:text-emerald-300 ${phone ? 'py-2 text-[13px]' : 'py-1.5 text-[12px]'}`}>
+        <div className={`flex items-center gap-1.5 px-3 text-[12px] text-emerald-700 dark:text-emerald-300 ${phone ? 'py-2' : 'py-1.5'}`}>
           <Icon name="check" className="size-3.5 shrink-0" />
           <span className="shrink-0 font-medium">{s.rec.sent.undo ? t('Put back:') : t('Set in the design:')}</span>
           <span dir="auto" className="min-w-0 flex-1 truncate text-zinc-600 dark:text-zinc-300">{[...new Set(s.rec.sent.items.map(i => i.label))].join(' · ')}</span>
@@ -1184,34 +1173,35 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
         </div>
       )}
       {asks.length > 0 && (
-        <div className={`flex items-center gap-1.5 px-3 text-zinc-500 dark:text-zinc-400 ${phone ? 'py-2 text-[13px]' : 'py-1.5 text-[12px]'}`}>
+        <div className={`flex items-center gap-1.5 px-3 text-[12px] text-zinc-500 dark:text-zinc-400 ${phone ? 'py-2' : 'py-1.5'}`}>
           <Icon name="spinner" className="size-3.5 shrink-0 animate-spin text-proto-primary" />
           <span dir="auto" className="min-w-0 truncate">{asks.map(a => a.kind === 'more' ? t('More options for {label}', { label: a.label }) : a.kind === 'promote' ? t('A prototype of {label}', { label: a.label }) : t('Options for {label}', { label: a.label })).join(' · ')}</span>
         </div>
       )}
       {pending.length > 0 && (
-        <div className={row}>
-          <span className={`shrink-0 px-1 font-medium text-zinc-500 ${phone ? 'text-[13px]' : 'text-[11px]'}`}>{tn(changedSpots.length, '{n} change:', '{n} changes:')}</span>
-          {changedSpots.map(sp => (
-            <button key={sp.key} type="button" data-options-chip={sp.key} onClick={() => optAct.open(sp.key, Math.max(0, sp.facets.findIndex(f => isChanged(st, f))))}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full bg-zinc-900/[.05] pe-2.5 ps-1 hover:bg-zinc-900/[.09] dark:bg-white/[.07] dark:hover:bg-white/[.12] ${h}`}>
-              <ChipPic spot={sp} big={phone} />
-              <span dir="auto" className="text-zinc-500 dark:text-zinc-400">{sp.label}</span>
-              <span dir="auto" className="font-medium">{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</span>
-            </button>
-          ))}
-          {!phone && <span className="ms-auto flex shrink-0 items-center gap-1">
-            <HoldOriginal compact />
-            <SendButton n={pending.length} sending={s.sending} onSend={() => void optAct.send()} />
-          </span>}
-        </div>
-      )}
-      {/* A phone: the chips scroll on their own row, and these sit under them. */}
-      {pending.length > 0 && phone && (
-        <div className="flex items-center justify-end gap-1 px-2 pb-2">
-          <HoldOriginal big />
-          <SendButton n={pending.length} sending={s.sending} phone onSend={() => void optAct.send()} />
-        </div>
+        <>
+          <p className={`font-medium text-zinc-500 ${phone ? 'px-4 pt-3 text-[12px]' : 'px-3 pt-2.5 text-[11px]'}`}>{tn(changedSpots.length, '{n} change', '{n} changes')}</p>
+          <ul className={`overflow-y-auto px-2 ${phone ? 'mb-2 max-h-40 pt-1' : 'mb-1.5 max-h-36 pt-0.5'}`}>
+            {changedSpots.map(sp => {
+              const swatch = swatchOf(st, sp)
+              return (
+                <li key={sp.key}>
+                  <button type="button" data-options-chip={sp.key} onClick={() => optAct.open(sp.key, Math.max(0, sp.facets.findIndex(f => isChanged(st, f))))}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 text-start hover:bg-zinc-900/[.05] active:bg-zinc-900/[.05] dark:hover:bg-white/[.07] dark:active:bg-white/[.07] ${phone ? 'h-10 text-[13px]' : 'h-8 text-[12px]'}`}>
+                    <span className="min-w-0 flex-1 truncate text-zinc-500 dark:text-zinc-400"><bdi>{sp.label}</bdi></span>
+                    {swatch && <span className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15" style={{ background: swatch }} />}
+                    <span className="max-w-[55%] shrink-0 truncate font-semibold"><bdi>{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</bdi></span>
+                    <Icon name="right" className="size-3.5 shrink-0 text-zinc-400" />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          <div className="flex items-center justify-end gap-1 px-2 pb-2">
+            <HoldOriginal big={phone} />
+            <SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} />
+          </div>
+        </>
       )}
       {s.error && !s.open && <p role="alert" className="mx-2 mb-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300">{s.error}</p>}
     </div>
@@ -1219,10 +1209,11 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
 }
 
 export function SendButton({ n, sending, phone = false, onSend }: { n: number; sending: boolean; phone?: boolean; onSend(): void }) {
+  const agent = useAgentName()
   return (
     <button type="button" data-options-send="" disabled={sending} onClick={onSend}
-      className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 font-semibold disabled:opacity-60 ${PRIMARY} ${phone ? 'h-10 text-[14px]' : 'h-8 text-[12px]'}`}>
-      <Icon name="send" className="size-3.5" />{sending ? t('Sending…') : tn(n, 'Send {n} choice', 'Send {n} choices')}
+      className={`flex shrink-0 items-center gap-1.5 rounded-full font-semibold disabled:opacity-60 ${PRIMARY} ${phone ? 'h-9 px-3.5 text-[12px]' : 'h-8 px-3 text-[12px]'}`}>
+      <Icon name="send" className="size-3.5" />{sending ? t('Sending…') : tn(n, 'Send {n} choice', 'Send {n} choices', { agent })}
     </button>
   )
 }

@@ -226,7 +226,7 @@ function Board(p: Props) {
               progress !== null ? h('button', { type: 'button', className: button, onClick: cancel }, t('Stop')) : null,
               large && !files.length && navigator.canShare && matchMedia('(max-width:639px)').matches ? h('button', { type: 'button', disabled: !ready || progress !== null, className: button, onClick: () => void save(true) }, icon('share'), t('Prepare share')) : null,
               files.length && navigator.canShare?.({ files }) ? h('button', { type: 'button', disabled: progress !== null, className: button, onClick: shareFiles }, icon('share'), t('Share files')) : null,
-              h('button', { type: 'button', 'data-share-download': '', disabled: !ready || progress !== null, onClick: () => void save(), className: 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-proto-primary px-4 text-sm font-medium text-proto-primary-fg hover:bg-proto-primary-hover disabled:opacity-40' }, icon('download'), tn(jobs.length, 'Download {n} PNG', 'Download {n} PNGs')))),
+              h('button', { type: 'button', 'data-share-download': '', disabled: !ready || progress !== null, onClick: () => void save(), className: 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-proto-primary px-4 text-xs font-medium text-proto-primary-fg hover:bg-proto-primary-hover disabled:opacity-40' }, icon('download'), tn(jobs.length, 'Download {n} PNG', 'Download {n} PNGs')))),
           progress !== null ? h('progress', { value: progress, max: jobs.length, 'aria-label': t('Download progress'), className: 'block h-1 w-full accent-proto-primary' }) : null))))
 }
 

@@ -626,7 +626,7 @@ function SendChoices({ n, sending, sent, reply, listening, onSend, className = '
     <div className={`flex flex-col gap-2 ${className}`}>
       {waiting && reply ? <Reply text={reply.text} by={reply.by} /> : (
         <button type="button" data-shoot="send-copy" disabled={!n || sending} onClick={onSend}
-          className={`inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold transition-colors disabled:cursor-default ${n && !sending ? PRIMARY : 'bg-zinc-900/[.06] text-zinc-400 dark:bg-white/10 dark:text-zinc-500'}`}>
+          className={`inline-flex h-11 items-center justify-center gap-2 rounded-full px-5 text-xs font-semibold transition-colors disabled:cursor-default ${n && !sending ? PRIMARY : 'bg-zinc-900/[.06] text-zinc-400 dark:bg-white/10 dark:text-zinc-500'}`}>
           <Icon name="send" className="size-4" />
           {sending ? t('Sending…') : waiting ? t('Sent to {agent}', { agent }) : n ? tn(n, 'Send {n} choice to {agent}', 'Send {n} choices to {agent}', { agent }) : t('Nothing changed yet')}
         </button>
