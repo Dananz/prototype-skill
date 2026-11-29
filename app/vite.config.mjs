@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import tailwind from '@tailwindcss/vite'
 import { prototypeServer } from './server.mjs'
+import { resumeHmr } from './resume.mjs'
 import { reactSource, vueSource } from './source.mjs'
 import { inlineShellIcons, phosphorIcons } from './icons.mjs'
 
@@ -29,7 +30,7 @@ async function shareMode() {
 export default defineConfig(async ({ mode }) => ({
   // In a share the share plugins come before Tailwind's, which must see shell.css with its
   // sources narrowed to what is shared.
-  plugins: mode === 'share' ? [framework, ...await shareMode(), tailwind()] : [phosphorIcons(fileURLToPath(new URL('.', import.meta.url))), inlineShellIcons(fileURLToPath(new URL('.', import.meta.url))), framework, tailwind(), prototypeServer(session), reactSource()],
+  plugins: mode === 'share' ? [framework, ...await shareMode(), tailwind()] : [phosphorIcons(fileURLToPath(new URL('.', import.meta.url))), inlineShellIcons(fileURLToPath(new URL('.', import.meta.url))), framework, tailwind(), prototypeServer(session), resumeHmr(fileURLToPath(new URL('.', import.meta.url))), reactSource()],
   // An inline config stops Vite from loading the project's own PostCSS config from above.
   css: { postcss: {} },
   resolve: { alias: { '@project': session.project } },

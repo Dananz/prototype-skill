@@ -1,4 +1,6 @@
 import '../shell/shell.css'
+import { onSync } from './resume'
+import { createSyncBar } from '../shell/sync-bar'
 import { createShell } from '../shell/shell'
 import { refOfPath } from '../shell/building'
 import { SHARE, shareInfo } from '../shell/mode'
@@ -58,4 +60,7 @@ if (import.meta.hot && shell) {
   import.meta.hot.on('proto:shares', tray => shell.setShares(tray))
   import.meta.hot.on('vite:ws:disconnect', () => shell.setLive(false))
   import.meta.hot.on('vite:ws:connect', () => shell.setLive(true))
+  // The line at the top while the page is away or catching up; a device view's inner page leaves
+  // it to the page around it.
+  if (window.top === window) { const bar = createSyncBar(); onSync(bar.set) }
 }
