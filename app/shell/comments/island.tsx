@@ -328,7 +328,12 @@ export function Island({ dock }: { dock: HTMLElement }) {
     </div>
   )
 
-  const placeholder = picking ? (s.wholeTag ? t('Click what to tag') : phone ? t('Tap an element') : t('Click what to comment on')) : (typing || phone || onCard || !!chosen) && !sendShown && fits ? wholeLabel : t('Comment…')
+  // When an element is highlighted by touch in pick mode, the bar's input turns into a direct
+  // trigger to comment on (or tag) it, opening the same composer as the outline's Comment button.
+  const tapSelected = picking && s.inspected && empty
+  const placeholder = tapSelected ? (s.wholeTag ? t('Tag selected element') : t('Comment on selected element'))
+    : picking ? (s.wholeTag ? t('Click what to tag') : phone ? t('Tap an element') : t('Click what to comment on'))
+    : (typing || phone || onCard || !!chosen) && !sendShown && fits ? wholeLabel : t('Comment…')
   const bar = (
     <div className={`relative flex shrink-0 items-end ${phone ? 'gap-2 p-2' : 'gap-1.5 p-1.5'}`}>
       {!onCard && <button type="button" data-act="comment:toggle" data-shoot="comment" aria-pressed={picking} aria-label={t('Select an element to comment on')}
@@ -337,11 +342,15 @@ export function Island({ dock }: { dock: HTMLElement }) {
         <Icon name={phone ? (picking ? 'tap-on' : 'tap') : picking ? 'select-on' : 'select'} className={phone ? 'size-5' : 'size-4'} />
       </button>}
       <div className="relative min-w-0 flex-1">
-        <div {...field.props} data-shoot="whole-input" enterKeyHint="enter"
+        <div {...field.props} data-shoot="whole-input" enterKeyHint="enter" inert={tapSelected} aria-hidden={tapSelected || undefined}
           aria-label={wholeLabel} aria-placeholder={placeholder} title={`${onCard ? wholeLabel : t('Comment on the whole variant')} · ⇧C`}
           onFocus={() => { setFocus(true); act.wholeFocus(true) }} onBlur={() => { field.props.onBlur(); setFocus(false); act.wholeFocus(false) }}
-          className={`max-h-[116px] w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} bg-zinc-900/[.05] dark:bg-white/[.08] ${phone ? '' : 'focus:ring-2 focus:ring-proto-primary-ring'}`} />
-        {empty && <span aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 truncate text-start text-zinc-400 ${phone ? 'px-4 py-2 text-base leading-6' : 'px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'}`}>{placeholder}</span>}
+          className={`max-h-[116px] w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} bg-zinc-900/[.05] dark:bg-white/[.08] ${phone ? '' : 'focus:ring-2 focus:ring-proto-primary-ring'} ${tapSelected ? 'opacity-0' : ''}`} />
+        {empty && !tapSelected && <span aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 truncate text-start text-zinc-400 ${phone ? 'px-4 py-2 text-base leading-6' : 'px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'}`}>{placeholder}</span>}
+        {tapSelected && <button type="button" data-shoot="pick-input" onClick={() => act.confirmInspect()}
+          className={`absolute inset-0 flex w-full items-center bg-proto-primary-soft text-start text-proto-primary-soft-fg ring-1 ring-inset ring-proto-primary-ring/40 transition-colors active:bg-proto-primary/[.14] ${phone ? 'rounded-[20px] px-4 text-base leading-6' : 'rounded-2xl px-3 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'}`}>
+          <span className="truncate">{placeholder}</span>
+        </button>}
       </div>
       <div inert={!act1} className="relative shrink-0"
         style={{ width: act1 === 'send' || fan ? pillW : act1 ? (phone ? 40 : 32) : 0, marginInlineStart: act1 ? 0 : phone ? -8 : -6, transition: `width .42s ${SOFT}, margin .42s ${SOFT}` }}>

@@ -80,6 +80,13 @@ export function Layer() {
     onGuard: act.guard,
   })
   const verb = tagging || s.wholeTag ? t('Tag') : held ? t('Continue your comment') : t('Comment')
+  // While a finger has inspected an element in pick mode, the comments island mirrors it so tapping
+  // the bar's input opens the same composer (or confirms the tag) without reaching the small outline tab.
+  const touchInspected = !!hover?.touch && m.kind === 'pick' && !!s.place
+  useEffect(() => {
+    act.setInspect(touchInspected ? confirm : null)
+    return () => act.setInspect(null)
+  }, [touchInspected, confirm, act])
 
   // Hover-only parts of the design (hover.ts): while picking, whatever a hover made appear stays up
   // while the pointer is on it; from the moment a comment's pin goes down until it is closed, the

@@ -1,7 +1,7 @@
 // Looking at the design without using it: the outline that follows the pointer (or a finger),
 // the guard that keeps every press from reaching the design while commenting, and the live boxes
 // pins and outlines are drawn from.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { climb, whole, describe, find, frameOf, inFrame, region, regionAt, seen, spot, spotAt, openerOf, passing, shows, routeOf, seeThrough } from './dom'
 import { Icon } from './ui'
 import type { Box, Target } from './types'
@@ -413,8 +413,8 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
       stage.removeEventListener('scroll', scroll, true)
     }
   }, [on, guard, host])
-  /** Acts on what a finger inspected, from the outline's own button. */
-  const confirm = () => { if (cur.current) act.current(cur.current) }
+  /** Acts on what a finger inspected, from the outline's own button or the island bar. */
+  const confirm = useCallback(() => { if (cur.current) act.current(cur.current) }, [])
   return { hover, hold, drag, confirm, up: () => raise.current(), down: () => lower.current() }
 }
 
