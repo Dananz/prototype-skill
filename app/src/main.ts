@@ -1,4 +1,5 @@
 import '../shell/shell.css'
+import './resume'
 import { createShell } from '../shell/shell'
 import { refOfPath } from '../shell/building'
 import { SHARE, shareInfo } from '../shell/mode'
