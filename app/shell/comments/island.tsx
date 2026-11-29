@@ -14,10 +14,10 @@ import { lang, rtl, t, tn } from '../i18n'
 import { useAgentName, useCtx } from './ctx'
 import { islandPrefs, useIslandPrefs, type IslandPrefs } from './island-prefs'
 import { useEdgeDrag, type Side } from './island-drag'
-import { CommentList, Notices, useRows } from './list'
+import { CommentList, Notices, PhoneReplyBox, REPLY_TAG_OWNER, useRows } from './list'
 import { linksNew } from './links'
 import { Icon, Listening, plain } from './ui'
-import { useKeyboard } from './keyboard'
+import { useKeyboardInsets } from './keyboard'
 import { usePhoneDrawer } from './phone-drawer'
 import type { Chosen, CState } from './types'
 import { useTagField } from './tag-field'
@@ -155,19 +155,40 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const card = useRef<HTMLDivElement>(null)
   const lastPanel = useRef(0)
   const cap = useRef<HTMLDivElement>(null)
-  // Docked, the list is always shown, in the panel.
-  const open = s.island || docked
+  const listScroll = useRef<HTMLDivElement>(null)
+  const [replyBox, setReplyBox] = useState<HTMLSpanElement | null>(null)
+  // Keep the reply mounted while the phone's picker has the stage.
+  const replyPicking = phone && s.wholeTag && s.tagOwner?.startsWith(REPLY_TAG_OWNER)
+  const open = (s.island && !replyPicking) || docked
   // Typing on a phone, the bar rides the keyboard and the pill row under it steps aside (shell.ts).
-  const kb = useKeyboard(phone && focus)
-  const drawer = usePhoneDrawer(phone, open, cap, kb, () => act.openIsland(false))
+  const { top: keyboardTop, bottom: kb } = useKeyboardInsets(phone && (focus || (open && !!replyBox)))
+  const phoneTyping = phone && (focus || kb > 0 || keyboardTop > 0)
+  const drawer = usePhoneDrawer(phone, s.island, cap, keyboardTop, kb, () => act.openIsland(false))
+  const expandDrawer = drawer.expand
+  useLayoutEffect(() => {
+    const list = listScroll.current
+    if (!phone || !open || !replyBox || !list) return
+    expandDrawer()
+    const revealReply = () => {
+      const view = list.getBoundingClientRect(), box = replyBox.getBoundingClientRect()
+      // Scroll within the comments, leaving the page and the keyboard's viewport in place.
+      if (box.top < view.top || box.height + 12 > view.height) list.scrollTop += box.top - view.top
+      else if (box.bottom + 12 > view.bottom) list.scrollTop += box.bottom + 12 - view.bottom
+    }
+    revealReply()
+    const observer = new ResizeObserver(revealReply)
+    observer.observe(list)
+    observer.observe(replyBox)
+    return () => observer.disconnect()
+  }, [phone, open, replyBox, expandDrawer])
   useEffect(() => {
     const zone = cap.current?.closest('[data-zone]')
-    zone?.toggleAttribute('data-typing', phone && focus)
+    zone?.toggleAttribute('data-typing', phoneTyping)
     return () => zone?.removeAttribute('data-typing')
-  }, [phone, focus])
+  }, [phoneTyping])
   const picking = s.mode.kind === 'pick'
   // Selecting an element to comment on (the button or C), or to tag in the box: the open list folds
-  // away, so the whole design is free to point at. A tag for a reply in the list keeps it open.
+  // away, so the whole design is free to point at. A reply manages its own temporary fold above.
   useEffect(() => { if (picking && s.island && (!s.wholeTag || s.tagOwner === 'island')) act.openIsland(false) }, [picking])
   // ⇧C, or a sidebar row's Comment on this: the cursor goes in the box. A tick later, so the key
   // that asked (⇧C) has finished and its letter cannot land in the box.
@@ -313,7 +334,9 @@ export function Island({ dock }: { dock: HTMLElement }) {
     {/* The list fades out at its own foot, so the fade never lies over what comes after it (a notice,
         the tags over the box). */}
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4"><CommentList /></div>
+      <div ref={listScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
+        <PhoneReplyBox.Provider value={phone ? setReplyBox : null}><CommentList /></PhoneReplyBox.Provider>
+      </div>
       <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-white to-transparent dark:from-zinc-900" />
     </div>
     <div className="shrink-0 space-y-2 px-2 empty:hidden"><Notices /></div>
@@ -400,12 +423,14 @@ export function Island({ dock }: { dock: HTMLElement }) {
     {open && <button type="button" aria-label={t('Collapse the comments')} onClick={() => act.openIsland(false)} className="pointer-events-auto absolute inset-0 bg-black/30" />}
     <div ref={cap} data-island data-comment-ui="" data-open={open || undefined}
       className="pointer-events-auto absolute inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[22px] border-t border-black/10 bg-white pb-[calc(var(--pill-h,0px)-var(--isl-h,0px))] text-zinc-900 shadow-[0_-10px_30px_-18px_rgb(0_0_0/.35)] transition-[padding-bottom,bottom,border-radius] duration-300 ease-out dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 [[data-fold]_&]:pb-[max(.5rem,env(safe-area-inset-bottom))] [[data-tweaks-up]_&]:rounded-t-none [[data-tweaks-up]_&]:border-t-transparent [[data-tweaks-up]_&]:shadow-none"
-      style={{ ...(kb || focus ? { bottom: kb, paddingBottom: 4 } : {}), ...(edge ? { boxShadow: `inset 0 2px ${edge}, inset 2px 0 ${edge}, inset -2px 0 ${edge}` } : {}) }}>
+      style={{ ...(kb || phoneTyping ? { bottom: kb, paddingBottom: 4 } : {}), ...(edge ? { boxShadow: `inset 0 2px ${edge}, inset 2px 0 ${edge}, inset -2px 0 ${edge}` } : {}) }}>
       {list}
-      {newsRow}
-      <RoundTray phone /><OptionsTray phone />
-      {bar}
-      {field.pictures}
+      {replyPicking ? (
+        <div className="flex min-h-14 items-center justify-between gap-2 px-4 text-sm">
+          <span className="text-zinc-600 dark:text-zinc-300">{t('Tap an element')}</span>
+          <button type="button" data-shoot="comment-answer-tag-cancel" onClick={() => act.wholeTagDone(null)} className="h-10 rounded-full px-3 font-medium hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
+        </div>
+      ) : <>{newsRow}<RoundTray phone /><OptionsTray phone />{bar}{field.pictures}</>}
     </div>
     {field.menu}
   </>)

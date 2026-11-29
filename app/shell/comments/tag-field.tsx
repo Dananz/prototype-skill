@@ -113,13 +113,18 @@ export function useTagField(opts: Opts) {
   const ref = (el: HTMLDivElement | null) => {
     input.current = el
     if (!el || lastBox.current === el) return
-    if (lastBox.current) el.append(...lastBox.current.childNodes)
-    else {
-      const initial = optsRef.current.initial
-      if (initial) fill(el, initial.body, initial.shots ?? [], i => chipNode(tagsRef.current[i], i))
-      if (optsRef.current.autoFocus) window.setTimeout(() => { el.focus({ preventScroll: true }); const sel = getSelection(); sel?.selectAllChildren(el); sel?.collapseToEnd() }, 0)
-    }
+    const previous = lastBox.current
     lastBox.current = el
+    if (previous) el.append(...previous.childNodes)
+    else {
+      const { initial, autoFocus } = optsRef.current
+      if (initial) fill(el, initial.body, initial.shots ?? [], i => chipNode(tagsRef.current[i], i))
+      if (autoFocus) window.setTimeout(() => {
+        if (input.current !== el || document.activeElement === el) return
+        el.focus({ preventScroll: true })
+        getSelection()?.collapse(el, el.childNodes.length)
+      }, 0)
+    }
   }
   const changed = () => {
     const el = input.current
@@ -128,7 +133,8 @@ export function useTagField(opts: Opts) {
     // shows; lines started with Enter are kept.
     if (!el.textContent && el.childNodes.length === 1 && el.firstChild!.nodeName === 'BR') el.replaceChildren()
     relabel(el)
-    setEmpty(!el.innerText.trim() && !el.querySelector('[data-img]'))
+    // A picked tag can land before the drawer has finished opening. The DOM already has its contents.
+    setEmpty(!el.textContent?.trim() && !el.querySelector('[data-img]'))
     optsRef.current.onChange?.(read())
   }
   const caret = useRef<{ node: Node; offset: number } | null>(null)
@@ -175,9 +181,9 @@ export function useTagField(opts: Opts) {
     const tag = picked && about && at && (about.proto !== at.proto || about.variant !== at.variant) && !picked.source ? { ...picked, source: { proto: at.proto, variant: at.variant, ...(at.state ? { state: at.state } : {}) } } : picked
     const wait = optsRef.current.reopen?.() ?? 0
     window.setTimeout(() => {
-      if (tag) return insert(tag, false)
       const el = input.current
       if (!el) return
+      if (tag) return insert(tag, false)
       el.focus({ preventScroll: true })
       place(atCaret(false))
     }, wait)
@@ -186,15 +192,18 @@ export function useTagField(opts: Opts) {
   // The @ menu's rows: the variants it can mention, narrowed by what follows the @, then Tag an element.
   const elements = !optsRef.current.noElements && !!s.place
   const choices = useMemo(() => menuAt ? host.variantMentions?.() ?? [] : [], [!!menuAt]) // eslint-disable-line react-hooks/exhaustive-deps
-  const choose = (c: Target | null, close = true) => {
-    if (!mention) return
-    // A tap on the shelf stays open for another; its @ is gone, so what is typed next closes it.
-    setMention(close ? null : { query: '', index: 0 })
-    if (c) { insert(c, true); return }
-    // The @ goes now; the element picked on the design comes back where it was.
-    const r = atCaret(true)
-    caret.current = { node: r.startContainer, offset: r.startOffset }
-    changed()
+  const pickElement = () => {
+    const el = input.current
+    if (!elements || !el) return
+    saveCaret()
+    if (mention) {
+      // The element picked on the design comes back where the mention was.
+      const r = atCaret(true)
+      caret.current = { node: r.startContainer, offset: r.startOffset }
+      changed()
+    }
+    setMention(null)
+    el.blur()
     act.tagWhole(owner)
   }
   const shelfOpts = {
@@ -204,13 +213,18 @@ export function useTagField(opts: Opts) {
       input.current?.querySelectorAll<HTMLElement>('[data-tag]').forEach(n => { const r = tagsRef.current[Number(n.dataset.tag)]?.variantRef; if (r) keys.add(`${r.proto}/${r.variant}`) })
       return keys
     },
-    onPick: (c: Target, close: boolean) => choose(c, close),
+    onPick: (c: Target, close: boolean) => {
+      if (!mention) return
+      // A tap on the shelf stays open for another; its @ is gone, so what is typed next closes it.
+      setMention(close ? null : { query: '', index: 0 })
+      insert(c, true)
+    },
     onDrop: (c: Target) => {
       const r = c.variantRef!
       input.current?.querySelectorAll<HTMLElement>('[data-tag]').forEach(n => { const v = tagsRef.current[Number(n.dataset.tag)]?.variantRef; if (v?.proto === r.proto && v.variant === r.variant) n.remove() })
       changed(); setMention(m => m && { ...m })
     },
-    ...(elements ? { onElement: () => choose(null) } : {}),
+    ...(elements && mention ? { onElement: pickElement } : {}),
   }
   const shelf = useMentionShelf(shelfOpts)
   // Rows dragged in from the project tree: a chip each where the caret was (at the end when it never
@@ -280,6 +294,7 @@ export function useTagField(opts: Opts) {
   </span> : null
   return {
     props, menu, adding, empty: adding || (empty && !shots.length), picking,
+    tagElement: elements ? pickElement : undefined,
     pictures,
     el: () => input.current,
     focus: () => input.current?.focus({ preventScroll: true }),

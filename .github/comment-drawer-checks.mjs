@@ -2,12 +2,14 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { commentsKey } from './comments-key.mjs'
 
 export async function commentDrawerChecks({ proto, app, local, openPage, fail }) {
   const wait = ms => new Promise(r => setTimeout(r, ms))
   const assert = (ok, why) => { if (!ok) fail(`comment drawer: ${why}`) }
   proto(['add', 'drawerfx', '--title', 'Comment drawer', '--variants', 'A:Plain'])
-  writeFileSync(join(app, 'src/protos/drawerfx/A.tsx'), 'export default function V() { return <main style={{padding:24}}><h1>Review this screen</h1><p>Drag the comments up to read more.</p></main> }\n')
+  writeFileSync(join(app, 'src/protos/drawerfx/A.tsx'), 'export default function V() { return <main style={{padding:24}}><h1>Review this screen</h1><button data-shoot="reply-target">Preview target</button></main> }\n')
+  await replyChecks({ proto, app, local, openPage, assert, wait })
   for (const [lang, tree] of [['en', '0'], ['he', '1']]) {
     const page = await openPage(`${local}drawerfx/A?lang=${lang}&tree=${tree}&theme=dark`, { width: 390, height: 844, phone: true })
     try {
@@ -75,5 +77,106 @@ export async function commentDrawerChecks({ proto, app, local, openPage, fail })
     } finally { page.close() }
   }
   proto(['archive', 'drawerfx'])
-  console.log('OK: mobile comments expand, scroll, snap, cancel, collapse and reopen in English and Hebrew')
+  console.log('OK: mobile comments expand, scroll, snap, cancel, collapse, reopen and make room for replies')
+}
+
+async function replyChecks({ proto, app, local, openPage, assert, wait }) {
+  const shots = process.env.PROTO_DRAWER_SHOTS
+  const page = await openPage(`${local}drawerfx/A?lang=he&tree=1&theme=light`, { width: 390, height: 844, phone: true })
+  try {
+    const until = `const until = async f => {
+      for (let n=0;n<200;n++) {
+        const found = f(); if (found) return found;
+        await new Promise(r=>setTimeout(r,50))
+      }
+    }`
+    const batch = await page.run(`(async () => {
+      ${until}
+      const box = await until(() => document.querySelector('[data-shoot=whole-input]'))
+      box.textContent = 'אפשר לפתוח קצת יותר רווח בין האפשרויות במסך הזה?';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      (await until(() => document.querySelector('[data-shoot=whole-add]'))).click();
+      (await until(() => document.querySelector('[data-shoot=send]'))).click();
+      return until(() => JSON.parse(localStorage.getItem('${commentsKey(app)}') ?? '{}').items?.[0]?.sent?.batch)
+    })()`)
+    assert(batch, 'the fixture comment must reach the agent')
+    assert(proto(['inbox'], { stdout: true }).includes(`batch ${batch} `), 'the agent must take the fixture comment')
+    proto(['reply', `${batch}/1`, 'הגדלתי את הרווח בין האפשרויות כדי שיהיה קל יותר לקרוא אותן. אפשר לבדוק את הגרסה המעודכנת ולהגיד לי אם גם הכותרת צריכה מרווח נוסף.', '--done', '--as', 'codex'])
+    const ready = await page.run(`(async () => {
+      ${until}
+      document.querySelector('[data-shoot=island-open]').click();
+      const row = await until(() => document.querySelector('[data-shoot=comment-row] button[aria-expanded]:not([aria-haspopup])'));
+      row?.click();
+      return !!(await until(() => document.querySelector('[data-shoot=comment-answer]')))
+    })()`)
+    assert(ready, 'the finished thread must offer Reply')
+    await wait(450)
+    const rect = selector => page.run(`document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().toJSON()`)
+    const comments = '[data-shoot=comments]'
+    const half = await rect(comments)
+    if (shots) await page.screenshot(join(shots, 'thread.png'))
+    const editor = '[data-shoot=comment-answer-box] [contenteditable=true]'
+    const tap = async selector => {
+      const box = await rect(selector)
+      assert(box, `missing touch target ${selector}`)
+      await page.touch('touchStart', [[box.left + box.width / 2, box.top + box.height / 2]])
+      await page.touch('touchEnd', [])
+    }
+    await page.run(`document.addEventListener('click', function checkReplyFocus(event) {
+      if (!event.target.closest('[data-shoot=comment-answer]')) return;
+      document.documentElement.dataset.replyFocusInClick = String(document.activeElement?.matches('${editor}'));
+      document.removeEventListener('click', checkReplyFocus);
+    })`)
+    await tap('[data-shoot=comment-answer]')
+    assert(await page.run(`document.documentElement.dataset.replyFocusInClick === 'true'`), 'Reply must focus within the tap so Safari opens its keyboard')
+    assert(await page.run(`(async () => { ${until}; return !!(await until(() => document.activeElement?.matches('${editor}'))) })()`), 'tapping Reply must focus its editor')
+    assert(await page.run(`getComputedStyle(document.activeElement).direction === 'rtl'`), 'the empty Hebrew editor and its placeholder must start on the right')
+    await wait(450)
+    if (shots) await page.screenshot(join(shots, 'reply.png'))
+    const full = await rect(comments)
+    assert(full.height > half.height + 100, `Reply must expand the list (was ${half.height}, now ${full.height})`)
+    const editorVisible = async () => {
+      const box = await rect('[data-shoot=comment-answer-box]')
+      const list = await rect(`${comments} .overflow-y-auto`)
+      return box.top >= list.top - 1 && box.bottom <= list.bottom - 4
+    }
+    assert(await editorVisible(), 'the editor and its actions must fit in the expanded list')
+    // Chrome's mobile emulation has no on-screen keyboard. Shrink only the visual viewport,
+    // as iOS does when its keyboard covers the foot of the page.
+    await page.run(`Object.defineProperties(visualViewport, {
+      height: { configurable: true, value: innerHeight - 310 },
+      pageTop: { configurable: true, value: 180 }
+    }); visualViewport.dispatchEvent(new Event('resize'))`)
+    await wait(450)
+    const drawer = await rect('[data-island]')
+    assert(drawer.bottom <= 715 && drawer.top >= 180, 'the expanded drawer must fit in the visible viewport after the keyboard pans it')
+    assert(await editorVisible(), 'the keyboard must leave the reply editor and actions visible')
+    await page.key('Escape')
+    await page.run(`delete visualViewport.height; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('resize'))`)
+    await wait(450)
+    assert(!await rect(editor), 'Escape must close the reply editor')
+    assert(Math.abs((await rect('[data-island]')).bottom - 844) < 2, 'the drawer must return to the foot after closing the editor')
+
+    await tap('[data-shoot=comment-answer]')
+    await page.run(`document.execCommand('insertText', false, 'Please adjust this ')`)
+    assert(await page.run(`getComputedStyle(document.activeElement).direction === 'ltr'`), 'English entered in the Hebrew editor must keep its direction')
+    const pick = '[data-shoot=comment-answer-tag]'
+    const untilPage = expr => page.run(`(async () => { ${until}; return !!(await until(() => ${expr})) })()`)
+    await tap(pick)
+    assert(await untilPage(`document.querySelector('[data-shoot=comment-answer-tag-cancel]') && !document.querySelector('[data-island][data-open]')`), 'tagging must uncover the design in pick mode')
+    await tap('[data-shoot=comment-answer-tag-cancel]')
+    assert(await untilPage(`document.activeElement?.matches('${editor}') && document.activeElement.textContent === 'Please adjust this '`), 'cancelling the picker must restore the draft and focus')
+    await wait(350)
+    await tap(pick)
+    await wait(350)
+    await tap('[data-shoot=reply-target]')
+    await tap('[data-shoot=reply-target]')
+    assert(await untilPage(`document.activeElement?.matches('${editor}') && document.activeElement.querySelector('[data-tag]')?.textContent === '@Preview target'`), 'the chosen element must appear as a tag in the same focused draft')
+    if (shots) await page.screenshot(join(shots, 'reply-tagged.png'))
+    await wait(350)
+    await tap('[data-shoot=comment-answer-send]')
+    assert(await untilPage(`JSON.parse(localStorage.getItem('${commentsKey(app)}') ?? '{}').items?.some(item => item.re && item.tags?.length === 1)`), 'the follow-up must save the element tag')
+    const inbox = proto(['inbox'], { stdout: true })
+    assert(inbox.includes('Please adjust this') && inbox.includes('Preview target'), 'the follow-up and its tag must reach the agent')
+  } finally { page.close() }
 }

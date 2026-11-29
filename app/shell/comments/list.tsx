@@ -3,7 +3,8 @@
 // folds to one line each and opens to show what Claude said. The bottom bar is Add and Send.
 // A comment and the follow-ups answering Claude about it are one row, a thread, in the section of
 // its last turn: an answer to a done comment brings it back to With Claude.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react'
+import { flushSync } from 'react-dom'
 import { Menu } from '@base-ui/react/menu'
 import { uiBox } from '../portals'
 import { t, tn } from '../i18n'
@@ -147,6 +148,7 @@ function Thread({ r, onEdit }: { r: Row; onEdit?: (id: string) => void }) {
 function Answer({ r }: { r: Row }) {
   const agent = useAgentName()
   const { store } = useCtx()
+  const box = useRef<HTMLSpanElement>(null)
   const empty = { open: false, note: { body: [], tags: [] } as Note, busy: false, error: '' }
   const { open } = useStore(store).replies[r.item.id] ?? empty
   const update = (patch: Partial<typeof empty>) => store.set(s => s.items.some(i => i.id === r.item.id)
@@ -154,15 +156,32 @@ function Answer({ r }: { r: Row }) {
     : {})
   const last = r.turns[r.turns.length - 1]
   if (!last.item.sent || (!last.reply && last.state !== 'done')) return null
-  if (!open) return <button data-shoot="comment-answer" onClick={() => update({ open: true })} title={t('Answer {agent}\'s reply', { agent })} className="mt-1.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-800 dark:hover:bg-white/10 dark:hover:text-zinc-200"><Icon name="comment" className="size-3" />{t('Reply')}</button>
-  return <AnswerBox r={r} empty={empty} update={update} />
+  const openReply = () => {
+    // Mount first, then focus while Safari still treats this as part of the tap.
+    flushSync(() => update({ open: true }))
+    const editor = box.current?.querySelector<HTMLElement>('[contenteditable=true]')
+    if (!editor) return
+    editor.focus({ preventScroll: true })
+    getSelection()?.collapse(editor, editor.childNodes.length)
+  }
+  if (!open) return <button data-shoot="comment-answer" onClick={openReply} title={t('Answer {agent}\'s reply', { agent })} className="mt-1.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-800 dark:hover:bg-white/10 dark:hover:text-zinc-200"><Icon name="comment" className="size-3" />{t('Reply')}</button>
+  return <AnswerBox r={r} box={box} empty={empty} update={update} />
 }
 
+export const PhoneReplyBox = createContext<Dispatch<SetStateAction<HTMLSpanElement | null>> | null>(null)
+export const REPLY_TAG_OWNER = 'reply:'
+
 /** The open reply: what is written is kept with the thread (its words and tags), so closing the row loses nothing. */
-function AnswerBox({ r, empty, update }: { r: Row; empty: { open: boolean; note: Note; busy: boolean; error: string }; update: (patch: Partial<typeof empty>) => void }) {
+function AnswerBox({ r, box, empty, update }: { r: Row; box: RefObject<HTMLSpanElement | null>; empty: { open: boolean; note: Note; busy: boolean; error: string }; update: (patch: Partial<typeof empty>) => void }) {
   const agent = useAgentName()
   const { act, store } = useCtx()
   const { note, busy, error } = useStore(store).replies[r.item.id] ?? empty
+  const setPhoneReply = useContext(PhoneReplyBox)
+  useLayoutEffect(() => {
+    const el = box.current
+    // A focus change is not dispatched when the focused editor is removed with its row.
+    return () => setPhoneReply?.(current => current === el ? null : current)
+  }, [box, setPhoneReply])
   const cancel = () => { field.clear(); update({ open: false, note: empty.note, error: '' }) }
   const send = async () => {
     const n = field.read()
@@ -173,6 +192,7 @@ function AnswerBox({ r, empty, update }: { r: Row; empty: { open: boolean; note:
     finally { update({ busy: false }) }
   }
   const field = useTagField({
+    owner: REPLY_TAG_OWNER + r.item.id,
     initial: note, autoFocus: true, about: { proto: r.item.proto, variant: r.item.variant },
     onChange: n => update({ note: n }),
     onKey: e => {
@@ -181,12 +201,19 @@ function AnswerBox({ r, empty, update }: { r: Row; empty: { open: boolean; note:
     },
   })
   return (
-    <span data-shoot="comment-answer-box" className="mt-2 block rounded-xl border border-black/10 bg-white p-1.5 dark:border-white/15 dark:bg-zinc-900">
+    <span ref={box} data-shoot="comment-answer-box" className="mt-2 block rounded-xl border border-black/10 bg-white p-1.5 dark:border-white/15 dark:bg-zinc-900">
       <span {...field.props} aria-label={t('Answer {agent}', { agent })} data-placeholder={t('Answer {agent}…', { agent })}
-        className={`block max-h-32 min-h-9 w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1.5 py-1 text-[12.5px] leading-[18px] text-zinc-900 outline-none dark:text-zinc-100 ${PLACEHOLDER}`} />
+        onFocus={() => setPhoneReply?.(box.current)}
+        onBlur={() => { field.props.onBlur(); setPhoneReply?.(current => current === box.current ? null : current) }}
+        className={`block max-h-32 w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1.5 py-1 text-start text-zinc-900 outline-none empty:[direction:inherit] dark:text-zinc-100 ${setPhoneReply ? 'min-h-12 text-base leading-6' : 'min-h-9 text-[12.5px] leading-[18px]'} ${PLACEHOLDER}`} />
       {field.pictures}{field.menu}
       {error && <span role="alert" className="block px-1.5 pb-1 text-[11px] text-rose-600 dark:text-rose-400">{error}</span>}
-      <span className="flex items-center justify-end gap-1">
+      <span onMouseDown={e => e.preventDefault()} className="flex items-center justify-end gap-1">
+        {field.tagElement && <button type="button" data-shoot="comment-answer-tag" aria-pressed={field.picking}
+          onClick={field.picking ? () => act.wholeTagDone(null) : field.tagElement}
+          className={`me-auto inline-flex items-center gap-1.5 rounded-lg px-2 text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10 ${setPhoneReply ? 'h-9 text-xs' : 'h-7 text-[11px]'}`}>
+          <Icon name="target" className="size-4" />{t('Tag an element')}
+        </button>}
         <button onClick={cancel} className="h-7 rounded-lg px-2 text-[11px] font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
         <button data-shoot="comment-answer-send" onClick={() => void send()} disabled={field.empty || busy} title={`${t('Send to {agent}', { agent })} · ${sendKeyLabel()}`} className={`inline-flex h-7 items-center gap-1 rounded-lg ps-2 pe-2.5 text-[11px] font-semibold disabled:opacity-40 ${PRIMARY}`}><Icon name="send" className="size-3" />{busy ? t('Sending…') : t('Send')}</button>
       </span>
