@@ -401,10 +401,10 @@ export function Tile({ f, i, pic, k, bg, big, drawing, chosenNow, previewed, num
       onPointerMove={enter} onFocus={() => onPreview(true)} onBlur={() => onPreview(false)} onClick={onPick}
       className={`flex w-full items-center gap-2.5 rounded-xl px-1.5 py-1 text-start disabled:opacity-50 ${previewed ? 'bg-zinc-900/[.05] dark:bg-white/[.07]' : 'hover:bg-zinc-900/[.04] dark:hover:bg-white/[.05]'}`}>
       {num !== undefined && <span className="w-3 shrink-0 text-center text-[11px] font-medium tabular-nums text-zinc-400">{num}</span>}
-      <span className={`flex min-w-0 flex-1 items-center rounded-lg px-3 ${ring} ${big ? 'min-h-12 py-2 text-[16px]' : 'min-h-11 py-1.5 text-[15px]'}`} style={{ background: bg }}>
-        <span dir="auto" className="line-clamp-2 font-semibold leading-snug text-zinc-900 dark:text-zinc-100">{o.name}</span>
+      <span className={`flex min-w-0 flex-1 items-center rounded-lg bg-white px-3 dark:bg-zinc-800 ${ring} ${big ? 'min-h-12 py-2 text-[16px]' : 'min-h-11 py-1.5 text-[15px]'}`}>
+        <span dir="auto" className="line-clamp-2 min-w-0 flex-1 font-semibold leading-snug text-zinc-900 dark:text-zinc-100">{o.name}</span>
+        {today && <span className={`ms-2 shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium leading-4 text-zinc-500 ring-1 ring-current dark:text-zinc-400`}>{t('Now')}</span>}
       </span>
-      <span className="w-12 shrink-0 text-[11px] text-zinc-400">{today ? t('Now') : ''}</span>
     </button>
   )
   const swatch = f.kind === 'color' && (!pic || pic === 'failed') && typeof o.value === 'string'
