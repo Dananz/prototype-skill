@@ -33,7 +33,7 @@ export default {
   '{n} not yet': '{n} עוד לא',
   '{agent} left {n} small decision': '{agent} השאיר {n} החלטה קטנה',
   '{agent} left {n} small decisions': '{agent} השאיר {n} החלטות קטנות',
-  '{n} change so far': '{n} שינוי עד עכשיו',
+  '{n} change so far': 'שינוי אחד עד עכשיו',
   '{n} changes so far': '{n} שינויים עד עכשיו',
   'Put the round of decisions away': 'להסתיר את סבב ההחלטות',
   'Back to the round of decisions': 'חזרה לסבב ההחלטות',

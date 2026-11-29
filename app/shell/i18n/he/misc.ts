@@ -87,6 +87,6 @@ export default {
   'Step': 'לדלג',
   'Change this preview': 'שנה תצוגה מקדימה זו',
   'Close tweaks': 'סגור כוונונים',
-  '{n} change': '{n} שינוי',
+  '{n} change': 'שינוי אחד',
   '{n} changes': '{n} שינויים',
 } satisfies Record<string, string>

@@ -188,7 +188,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
     const tile = 'flex h-[76px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-[12px] font-medium active:scale-[.97] disabled:opacity-50 transition-transform'
     const off = 'bg-zinc-900/[.04] text-zinc-800 dark:bg-white/[.06] dark:text-zinc-100'
     const badge = 'flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium'
-    const quiet = 'flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1 text-[13px] text-zinc-600 active:bg-zinc-900/5 disabled:opacity-50 dark:text-zinc-300 dark:active:bg-white/10'
+    const quiet = 'flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1 text-[12px] text-zinc-600 active:bg-zinc-900/5 disabled:opacity-50 dark:text-zinc-300 dark:active:bg-white/10'
     return (
       <div data-decide-tiles className="px-2">
         <div className="flex min-w-0 items-center gap-1.5 text-[17px] font-semibold"><span className="shrink-0 tabular-nums">{v}</span><span dir="auto" className="min-w-0 truncate">{subject.name}</span></div>
@@ -198,7 +198,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
           {tiles.comments > 0 && <span className={`${badge} bg-zinc-900/[.05] text-zinc-600 dark:bg-white/10 dark:text-zinc-300`}><Icon name="chat-circle" className="size-3.5" />{tiles.comments === 1 ? t('1 comment') : t('{n} comments', { n: tiles.comments })}</span>}
           {!picked && !tiles.fav && !tiles.comments && <span className="text-[12px]">{t('Not picked yet')}</span>}
         </div>
-        {tiles.onOpen && <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-proto-primary text-[14px] font-semibold text-proto-primary-fg"><Icon name="open-out" className="size-4" />{t('Open {v}', { v })}</button>}
+        {tiles.onOpen && <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-proto-primary text-[12px] font-semibold text-proto-primary-fg"><Icon name="open-out" className="size-4" />{t('Open {v}', { v })}</button>}
         <div className="mt-3 grid grid-cols-3 gap-2">
           <button data-tile="pick" onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} aria-label={pickTitle} className={`${tile} ${picked ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : off}`}><Icon name={picked ? 'picked' : 'pick'} className="size-6" />{picked ? t('Picked') : t('Pick')}</button>
           <button data-tile="fav" onClick={tiles.onFav} aria-pressed={tiles.fav} className={`${tile} ${tiles.fav ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300' : off}`}><Icon name={tiles.fav ? 'star-fill' : 'star'} className="size-6" />{t('Favorite')}</button>
@@ -220,7 +220,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
   }
   if (sheet) {
     // Labels stay whole (a word cut short reads as broken) and the buttons stay 44 px tall for a thumb.
-    const btn = 'inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl text-[13px] font-medium ring-1 ring-inset disabled:opacity-50'
+    const btn = 'inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl text-[12px] font-medium ring-1 ring-inset disabled:opacity-50'
     const quiet = `${btn} bg-white text-zinc-700 ring-black/[.08] active:bg-zinc-50 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-white/10 dark:active:bg-zinc-700`
     return (
       <div className="px-1">

@@ -345,11 +345,11 @@ export function Island({ dock }: { dock: HTMLElement }) {
       </div>
       <div inert={!act1} className="relative shrink-0"
         style={{ width: act1 === 'send' || fan ? pillW : act1 ? (phone ? 40 : 32) : 0, marginInlineStart: act1 ? 0 : phone ? -8 : -6, transition: `width .42s ${SOFT}, margin .42s ${SOFT}` }}>
-        <span ref={pillRef} aria-hidden className={`invisible absolute flex items-center gap-1.5 whitespace-nowrap px-3 font-semibold ${phone ? 'text-sm' : 'text-xs'}`}><Icon name="send" className="size-3.5" />{pillText}</span>
+        <span ref={pillRef} aria-hidden className="invisible absolute flex items-center gap-1.5 whitespace-nowrap px-3 text-xs font-semibold"><Icon name="send" className="size-3.5" />{pillText}</span>
         <button type="button" data-shoot={shownAct === 'send' ? 'send' : 'whole-add'} onClick={shownAct === 'send' ? act.send : fan ? addSend : add} disabled={shownAct === 'send' && s.sending}
           aria-label={shownAct === 'send' || fan ? undefined : t('Add the comment')}
           title={fan ? `${tn(chosenOn!.length, 'Send one comment to each of the {n} to {agent}', 'Send one comment to each of the {n} to {agent}', { agent })} · ${sendKeyLabel()}` : shownAct === 'send' ? `${tn(drafts, 'Send {n} to {agent}', 'Send {n} to {agent}', { agent })} · ${sendKeyLabel()}` : s.live ? `${t('Add the comment')} · ${sendKeyLabel()}` : t('Add, to send with the rest · {key} adds and sends to {agent}', { key: sendKeyLabel(), agent })}
-          className={`flex w-full items-center justify-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full bg-proto-primary font-semibold text-proto-primary-fg hover:bg-proto-primary-hover disabled:opacity-60 ${phone ? 'h-10 text-sm' : 'h-8 text-xs'}`}
+          className={`flex w-full items-center justify-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full bg-proto-primary text-xs font-semibold text-proto-primary-fg hover:bg-proto-primary-hover disabled:opacity-60 ${phone ? 'h-10' : 'h-8'}`}
           style={act1
             // In, it pops a little past its size as its room opens; out, it shrinks and fades a beat ahead of the room closing.
             ? { transform: 'none', opacity: 1, transition: `transform .5s cubic-bezier(.3,1.5,.5,1) 60ms, opacity .2s ease-out 60ms, background-color .15s` }
@@ -360,7 +360,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
       </div>
       {/* Upright, the panel has its own fold button and the count is its header's. */}
       {(phone || (!side && !docked)) && <button type="button" data-shoot="island-open" onClick={() => { read(); openList() }} aria-expanded={open} aria-label={open ? t('Collapse the comments') : tn(total, 'Open {n} comment', 'Open all {n} comments')}
-        className={`flex shrink-0 items-center rounded-full ${phone ? 'size-10 justify-center gap-0.5 text-sm' : 'h-8 gap-1.5 px-2 text-xs'} text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10`}>
+        className={`flex shrink-0 items-center rounded-full text-xs ${phone ? 'size-10 justify-center gap-0.5' : 'h-8 gap-1.5 px-2'} text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10`}>
         {/* Wide, the count is the comments icon with its badge, as on the side tab. A phone has no room
             for it: the count itself takes the news colour, lined up over the pill's end button. */}
         {phone ? <span className="tabular-nums" data-link-badge={fromLinks > 0 ? fromLinks : undefined} style={dot ? { color: dot } : undefined}>{total}</span> : <span className="me-0.5">{mark}</span>}

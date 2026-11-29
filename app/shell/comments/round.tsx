@@ -292,7 +292,7 @@ function StepCard({ x, phone }: { x: Step; phone: boolean }) {
       num={phone || j > 8 ? undefined : j + 1}
       onPreview={preview(j)} onPick={() => roundAct.pick(j, !phone)} />
   ))
-  const h = phone ? 'h-10 text-[14px]' : 'h-8 text-[13px]'
+  const h = phone ? 'h-9 text-[12px]' : 'h-8 text-[12px]'
   return (
     <div data-round-step={f.key}>
       <div className="flex items-start gap-2 pe-2 ps-4 pt-2.5">
@@ -325,7 +325,7 @@ function StepCard({ x, phone }: { x: Step; phone: boolean }) {
         <button type="button" data-round-keep="" onClick={roundAct.keepAsIs} disabled={sent}
           className={`rounded-full px-3 font-medium text-zinc-700 hover:bg-zinc-900/5 disabled:opacity-40 dark:text-zinc-200 dark:hover:bg-white/10 ${h}`}>{t('Keep as is')}</button>
         {phone && settled
-          ? <button type="button" data-round-next="" onClick={roundAct.next} className={`flex h-11 items-center gap-1 rounded-full px-4 text-[14px] font-semibold ${PRIMARY}`}>{i === list.length - 1 || s.back ? t('To the summary') : t('Next')}<Icon name="right" className="size-3.5" /></button>
+          ? <button type="button" data-round-next="" onClick={roundAct.next} className={`flex h-10 items-center gap-1 rounded-full px-4 text-[12px] font-semibold ${PRIMARY}`}>{i === list.length - 1 || s.back ? t('To the summary') : t('Next')}<Icon name="right" className="size-3.5" /></button>
           : <button type="button" data-round-skip="" onClick={roundAct.skip} className={`rounded-full px-3 font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10 ${h}`}>{t('Skip')}</button>}
         {!phone && <span className="ms-auto whitespace-nowrap pe-1 text-[11px] text-zinc-400">{t('{range} to pick · Enter next', { range: `\u20661–${Math.min(9, n)}\u2069` })}</span>}
         <span className={phone ? 'ms-auto' : ''}><HoldOriginal compact={phone} big={phone} /></span>
@@ -427,7 +427,7 @@ function SummaryCard({ phone }: { phone: boolean }) {
           {pending.length > 0 && !sent && <HoldOriginal big={phone} />}
           {pending.length > 0
             ? <SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send().then(() => { if (!optStore.get().error) roundAct.leave() })} />
-            : <button type="button" data-round-done="" onClick={roundAct.leave} className={`rounded-full bg-zinc-900/[.05] px-4 font-medium dark:bg-white/[.07] ${phone ? 'h-10 text-[14px]' : 'h-8 text-[12px]'}`}>{t('Done')}</button>}
+            : <button type="button" data-round-done="" onClick={roundAct.leave} className={`rounded-full bg-zinc-900/[.05] px-4 text-[12px] font-medium dark:bg-white/[.07] ${phone ? 'h-9' : 'h-8'}`}>{t('Done')}</button>}
         </span>
       </div>
       {s.error && <p role="alert" className="mx-3 mb-2 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300">{s.error}</p>}
@@ -451,7 +451,7 @@ function BrowseBar({ phone }: { phone: boolean }) {
       {pending.length > 0 && phase !== 'sent' && <HoldOriginal compact big={phone} />}
       {pending.length > 0
         ? <SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} />
-        : <button type="button" data-round-start="" onClick={roundAct.start} className={`flex shrink-0 items-center gap-1 rounded-full px-3 font-semibold ${PRIMARY} ${phone ? 'h-10 text-[14px]' : 'h-8 text-[12px]'}`}>{t('To the round')}<Icon name="right" className="size-3" /></button>}
+        : <button type="button" data-round-start="" onClick={roundAct.start} className={`flex shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-semibold ${PRIMARY} ${phone ? 'h-9' : 'h-8'}`}>{t('To the round')}<Icon name="right" className="size-3" /></button>}
       <button type="button" data-round-close="" onClick={roundAct.leave} aria-label={t('Close')} title={`${t('Close')} · Esc`} className={`${IB} rounded-full ${phone ? '!size-10' : ''}`}><Icon name="x" className="size-4" /></button>
     </div>
   )
@@ -484,7 +484,7 @@ export function RoundTray({ phone = false }: { phone?: boolean }) {
   const changedN = list.filter(x => isChanged(st, x.f)).length
   const title = doneN === 0 ? tn(spotsN, '{agent} left {n} small decision', '{agent} left {n} small decisions', { agent }) : doneN >= list.length ? t('The round is done') : t('Stopped at step {k} of {n}', { k: at, n: spotsN })
   const sub = doneN === 0 ? t('One after another, about a minute') : changedN ? tn(changedN, '{n} change so far', '{n} changes so far') : t('No changes so far')
-  const btn = phone ? 'h-10 text-[14px]' : 'h-8 text-[12px]'
+  const btn = phone ? 'h-9 text-[12px]' : 'h-8 text-[12px]'
   return (
     <div data-round-rest="" className={`animate-[proto-isl-rise_.3s_ease-out] border-b border-black/[.06] dark:border-white/[.08] ${phone ? 'px-3 pb-2 pt-2.5' : 'p-1.5 pb-2'}`}>
       <div className="flex items-center gap-2 ps-1.5">
@@ -502,8 +502,8 @@ export function RoundTray({ phone = false }: { phone?: boolean }) {
       {doneN > 0 && <div className="px-1.5 pt-1"><Progress steps={list} cur={null} /></div>}
       {phone && (
         <div className="flex items-center gap-1.5 pt-2">
-          {doneN < list.length && <button type="button" data-round-start="" onClick={roundAct.start} disabled={phase === 'sent'} className={`flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full text-[15px] font-semibold disabled:opacity-40 ${PRIMARY}`}>{doneN === 0 ? t('Start') : t('Continue')}<Icon name="right" className="size-3.5" /></button>}
-          <button type="button" data-round-see-all="" onClick={doneN === 0 ? roundAct.seeAll : roundAct.summary} className={`h-11 rounded-full px-3 text-[14px] font-medium text-zinc-600 dark:text-zinc-300 ${doneN >= list.length ? 'flex-1 bg-zinc-900/[.05] dark:bg-white/[.07]' : ''}`}>{doneN === 0 ? t('See all') : t('To the summary')}</button>
+          {doneN < list.length && <button type="button" data-round-start="" onClick={roundAct.start} disabled={phase === 'sent'} className={`flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full text-[12px] font-semibold disabled:opacity-40 ${PRIMARY}`}>{doneN === 0 ? t('Start') : t('Continue')}<Icon name="right" className="size-3.5" /></button>}
+          <button type="button" data-round-see-all="" onClick={doneN === 0 ? roundAct.seeAll : roundAct.summary} className={`h-10 rounded-full px-3 text-[12px] font-medium text-zinc-600 dark:text-zinc-300 ${doneN >= list.length ? 'flex-1 bg-zinc-900/[.05] dark:bg-white/[.07]' : ''}`}>{doneN === 0 ? t('See all') : t('To the summary')}</button>
         </div>
       )}
     </div>

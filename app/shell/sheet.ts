@@ -198,7 +198,7 @@ function TrySheet(p: TrySheetProps & { container: HTMLElement }) {
               h(Drawer.Title, { className: 'flex min-w-0 items-center gap-2 text-[17px] font-semibold' }, KEY, t('Try it'),
                 p.count ? h('span', { className: 'text-[15px] font-normal tabular-nums text-zinc-400' }, String(p.count)) : null),
               h('span', { className: 'ms-auto' }),
-              p.fill ? h('button', { type: 'button', 'data-hint': 'fill', title: t('Type the values into this design’s fields'), className: 'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-zinc-900/[.05] px-3.5 text-[13px] font-medium text-zinc-700 active:bg-zinc-900/10 dark:bg-white/[.08] dark:text-zinc-200 dark:active:bg-white/15', dangerouslySetInnerHTML: { __html: p.fill } }) : null,
+              p.fill ? h('button', { type: 'button', 'data-hint': 'fill', title: t('Type the values into this design’s fields'), className: 'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-zinc-900/[.05] px-3.5 text-[12px] font-medium text-zinc-700 active:bg-zinc-900/10 dark:bg-white/[.08] dark:text-zinc-200 dark:active:bg-white/15', dangerouslySetInnerHTML: { __html: p.fill } }) : null,
               h(Drawer.Close, { 'aria-label': t('Close'), className: 'grid size-9 shrink-0 place-items-center rounded-full text-zinc-500 active:bg-zinc-900/5 dark:active:bg-white/10' }, X)),
             h('div', { 'data-try-list': '', className: '-mx-3 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1' }),
             h('div', { 'data-try-foot': '', className: '-mx-3 shrink-0' }))))))

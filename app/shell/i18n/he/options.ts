@@ -35,8 +35,6 @@ export default {
   'Changes all {n} of them together': 'משנה את כל ה־{n} יחד',
   '{n} property': 'תכונה אחת',
   '{n} properties': '{n} תכונות',
-  '{n} change:': 'שינוי אחד:',
-  '{n} changes:': '{n} שינויים:',
   'Send {n} choice': 'שליחה ל־{agent}',
   'Send {n} choices': 'שליחה ל־{agent}',
   'Shown': 'מוצג',
