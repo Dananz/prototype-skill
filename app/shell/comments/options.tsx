@@ -5,12 +5,12 @@
 // and the panel stays open to compare; the panel and the dot stay where they opened while the element
 // changes size. Shift-click on a dot (or the arrows on a focused dot) steps to the next option without
 // opening anything. Tabs when the element has several facets (its words and its size). The footer asks
-// the agent for more options, turns them into a prototype, or shows the original while held (\ too).
+// the agent for more options (in the user's words, if any), or shows the original while held (\ too).
 // The comments island lists what changed (OptionsTray) and sends it in one batch: one comment per
 // changed facet on its element, for the agent to make it the element's value and take the control out.
 // While sent, the dots of those elements wait; when the agent is done, the tray says it is set.
 // An element with no options can ask for some (its right-click menu), and waits for them.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react'
 import { Drawer } from '@base-ui/react/drawer'
 import { rtl, t, tn } from '../i18n'
 import { copy } from '../copy'
@@ -203,15 +203,16 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
     },
     dismiss() { const b = get().rec.sent?.batch; if (b) os.keep(r => ({ ...r, dismissed: b })) },
     /** A request about one facet, or one element: sent at once, waited for on the element. */
-    async ask(kind: AskKind, about: { spot?: Spot; facet?: Facet; el?: HTMLElement; kinds?: string[] }) {
+    async ask(kind: AskKind, about: { spot?: Spot; facet?: Facet; el?: HTMLElement; kinds?: string[]; note?: string }) {
       const st = stage()
       if (!st || get().sending) return
       const { spot, facet: f, el, kinds } = about
+      const note = about.note?.trim()
       const target = spot ? targetOf(spot) : el ? describe(st, el) : undefined
       const label = spot ? spot.label : (el?.innerText?.trim().split('\n')[0].slice(0, 40) || el?.tagName.toLowerCase() || '')
       const names = f ? f.options.map(o => o.name).join(', ') : ''
       const text = kind === 'more' && f
-        ? `${f.label} (${f.from === 'copy' ? `useCopy ${f.id}` : `useTweaks ${f.id}`}): add 3 more options, different from these: ${names}`
+        ? `${f.label} (${f.from === 'copy' ? `useCopy ${f.id}` : `useTweaks ${f.id}`}): add 3 more options, different from these: ${names}${note ? `. The user asks: “${note}”` : ''}`
         : kind === 'promote' && f
           ? `${f.label} (${f.from === 'copy' ? `useCopy ${f.id}` : `useTweaks ${f.id}`}): make its options a prototype, one variant per option, Current first: ${names}`
           : `Options for this element: ${(kinds ?? []).join(', ') || 'color'}`
@@ -502,7 +503,7 @@ export function HoldOriginal({ compact = false, big = false }: { compact?: boole
 
 /** The panel's body, for the popover and the sheet: tabs, the tiles, and the footer. */
 export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
-  const { host, optStore, optAct } = useCtx()
+  const { optStore, optAct } = useCtx()
   const s = useOptState(optStore)
   useValues()
   const phase = usePhase()
@@ -535,8 +536,6 @@ export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
       chosenNow={now === i} previewed={pv?.key === f.key && pv.index === i && now !== i}
       onPreview={preview(i)} onPick={pick(i)} />
   ))
-  const more = optAct.asking('more', spot.key), promoting = optAct.asking('promote', spot.key), promoted = optAct.promoted(spot.key)
-  const h = big ? 'h-9 text-[12px]' : 'h-8 text-[12px]'
   return (
     <div className="flex flex-col gap-2">
       {spot.facets.length > 1 && (
@@ -561,27 +560,82 @@ export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
               : <div className={big ? 'grid gap-1.5' : 'flex gap-1'} style={big ? { gridTemplateColumns: `repeat(${Math.max(3, n)}, minmax(0,1fr))` } : undefined}>{tiles}</div>}
       </div>
       {spot.els.length > 1 && <p className="px-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">{tn(spot.els.length, 'Changes all {n} of them together', 'Changes all {n} of them together')}</p>}
-      <div className={`flex items-center gap-1 border-t border-black/[.06] pt-1.5 dark:border-white/[.08] ${big ? '-mx-1' : '-mx-0.5'}`}>
-        {more
-          ? <span data-option-asking="more" className={`flex min-w-0 flex-1 items-center gap-1.5 px-2 text-zinc-500 ${h}`}><Icon name="spinner" className="size-3.5 shrink-0 animate-spin text-proto-primary" /><span className="truncate"><AgentSays say={a => t('{agent} is adding options', { agent: a })} /></span></span>
-          : <button type="button" data-option-more="" disabled={phase === 'sent' || s.sending} onClick={() => void optAct.ask('more', { spot, facet: f })}
-              className={`flex items-center gap-1.5 rounded-full px-2.5 font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-white/10 ${h}`}>
-              <Icon name="sparkle" className="size-3.5 text-proto-primary" />{t('More options')}
-            </button>}
-        {!more && <span className="flex-1" />}
-        {promoting
-          ? <span className={`flex shrink-0 items-center gap-1.5 px-2 text-amber-700 dark:text-amber-300 ${h}`}><Icon name="spinner" className="size-3.5 animate-spin" />{t('Building')}</span>
-          : promoted
-            ? <span data-option-promoted="" className={`flex shrink-0 items-center gap-1.5 px-2 font-medium text-emerald-700 dark:text-emerald-300 ${h}`}><Icon name="check" className="size-3.5" />{t('In the tree')}</span>
-            : <button type="button" data-option-promote="" disabled={phase === 'sent' || s.sending} onClick={() => void optAct.ask('promote', { spot, facet: f })} title={t('A full variant for each option, in a prototype inside this variant')}
-                className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-white/10 ${h}`}>
-                <Icon name="stack" className="size-3.5" />{t('To prototype')}
-              </button>}
-        <HoldOriginal big={big} />
+      <OptionsFooter key={f.key} spot={spot} facet={f} big={big} />
+    </div>
+  )
+}
+
+/** Keep both rows in place while their heights and opacity trade off. Only the active row accepts input. */
+function OptionsFooter({ spot, facet, big }: { spot: Spot; facet: Facet; big?: boolean }) {
+  const { optAct, optStore } = useCtx()
+  const { sending } = useOptState(optStore)
+  const phase = usePhase()
+  const more = optAct.asking('more', spot.key)
+  const [note, setNote] = useState<string | null>(null)
+  const composing = note !== null && !more
+  const box = useRef<HTMLTextAreaElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
+  const noteId = useId()
+  useLayoutEffect(() => {
+    if (composing) box.current?.focus({ preventScroll: true })
+    if (!composing && returnFocus.current) {
+      returnFocus.current = false
+      trigger.current?.focus({ preventScroll: true })
+    }
+  }, [composing])
+  const cancel = () => {
+    returnFocus.current = true
+    setNote(null)
+  }
+  const send = () => {
+    if (note === null || sending) return
+    void optAct.ask('more', { spot, facet, note }).then(() => setNote(null))
+  }
+  const h = big ? 'h-9 text-[12px]' : 'h-8 text-[12px]'
+  const row = (on: boolean) => `grid transition-[grid-template-rows,opacity] duration-[240ms] ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none ${on ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`
+  const prompt = t('What should the new options try? (optional)')
+  return (
+    <div className={`border-t border-black/[.06] pt-1.5 dark:border-white/[.08] ${big ? '-mx-1' : '-mx-0.5'}`}>
+      <div className={row(!composing)} inert={composing}>
+        <div className="min-h-0 overflow-clip">
+          <div className="flex items-center gap-1">
+            {more
+              ? <span data-option-asking="more" className={`flex min-w-0 flex-1 items-center gap-1.5 px-2 text-zinc-500 ${h}`}><Icon name="spinner" className="size-3.5 shrink-0 animate-spin text-proto-primary" /><span className="truncate"><AgentSays say={a => t('{agent} is adding options', { agent: a })} /></span></span>
+              : <button ref={trigger} type="button" data-option-more="" aria-controls={noteId} aria-expanded={composing} disabled={phase === 'sent' || sending} onClick={() => setNote('')}
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-white/10 ${h}`}>
+                  <Icon name="sparkle" className="size-3.5 text-proto-primary" />{t('More options')}
+                </button>}
+            {!more && <span className="flex-1" />}
+            <HoldOriginal big={big} />
+          </div>
+        </div>
+      </div>
+      <div id={noteId} data-option-more-box="" className={row(composing)} inert={!composing}>
+        <div className="min-h-0 overflow-clip">
+          <div className="flex flex-col gap-1.5 pt-0.5">
+            <textarea ref={box} data-option-more-note="" rows={2} value={note ?? ''} dir="auto" maxLength={1000} aria-label={prompt} placeholder={prompt}
+              onChange={e => setNote(e.target.value)}
+              onKeyDown={e => {
+                e.stopPropagation()
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Escape') { e.preventDefault(); cancel() }
+                else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+              }}
+              className={`w-full resize-none rounded-xl bg-zinc-900/[.05] px-3 py-2 text-zinc-900 outline-none placeholder:text-zinc-400 focus-visible:shadow-[inset_0_0_0_1.5px_var(--proto-focus)] dark:bg-white/[.07] dark:text-zinc-100 dark:placeholder:text-zinc-500 ${big ? 'text-[16px]' : 'text-[12px]'}`} />
+            <div className="flex items-center justify-end gap-1">
+              <button type="button" data-option-more-cancel="" onClick={cancel} className={`rounded-full px-3 font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10 ${h}`}>{t('Cancel')}</button>
+              <button type="button" data-option-more-send="" disabled={sending} onClick={send} className={`${PRIMARY} flex items-center gap-1.5 rounded-full px-3.5 font-semibold disabled:opacity-40 ${h}`}>
+                <Icon name="sparkle" className="size-3.5" /><AgentSays say={a => t('Ask {agent} for options', { agent: a })} />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   )
 }
+
 /**
  * The pictures of a facet's options, drawn once per option (pictures.ts) and kept until the design
  * changes around them. The key they are kept under is frozen while they are drawn (the element shows
@@ -988,7 +1042,7 @@ function Popover({ spot, el, box, design }: { spot?: Spot; el?: HTMLElement; box
   const side = useRef<{ key: string; where: 'below' | 'above' | 'end' | 'start' | 'd-end' | 'd-start' | 'under'; at?: number } | null>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const id = spot?.key ?? ASK
-  useLayoutEffect(() => {
+  const place = useCallback(() => {
     const p = ref.current
     if (!p) return
     const W = host.layer.clientWidth, H = host.layer.clientHeight
@@ -1024,7 +1078,16 @@ function Popover({ spot, el, box, design }: { spot?: Spot; el?: HTMLElement; box
       : w === 'under' ? { left: clampX(box.x + box.w / 2 - pw / 2), top: side.current.at ?? box.y + box.h + gap }
       : { left: clampX(right ? box.x + box.w + gap : box.x - gap - pw), top: clampY(box.y) }
     setPos(was => was && Math.abs(was.left - next.left) < 0.5 && Math.abs(was.top - next.top) < 0.5 ? was : next)
-  })
+  }, [box, design, el, host.layer, id, s.stage, spot])
+  useLayoutEffect(() => {
+    const p = ref.current
+    if (!p) return
+    place()
+    // The footer can grow between renders. Keep the popover anchored throughout the transition.
+    const resize = new ResizeObserver(place)
+    resize.observe(p)
+    return () => resize.disconnect()
+  }, [place])
   useEffect(() => { ref.current?.focus({ preventScroll: true }) }, [id])
   const st = s.stage!
   const f = spot ? spot.facets[Math.min(s.tab, spot.facets.length - 1)] : undefined
@@ -1078,20 +1141,27 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
     const st = s.stage
     if (!st) return
     if (!open || !el) { liftDesign(st, 'sheet', 0); return }
-    const f = requestAnimationFrame(() => {
+    const place = () => {
       const top = container.getBoundingClientRect().bottom - (sheet.current?.offsetHeight ?? 0)
       // Where it would be without this lift.
       const r = drawn(el, el.getBoundingClientRect())
       const by = Math.max(0, r.bottom - liftShown(st) + 24 - top)
       liftDesign(st, 'sheet', -by)
+    }
+    const resize = new ResizeObserver(place)
+    const f = requestAnimationFrame(() => {
+      place()
+      if (sheet.current) resize.observe(sheet.current)
     })
-    return () => cancelAnimationFrame(f)
+    return () => { cancelAnimationFrame(f); resize.disconnect() }
   }, [open, el, s.stage, container, s.tab])
   useEffect(() => () => { if (s.stage) liftDesign(s.stage, 'sheet', 0) }, [s.stage])
   const keep = spot ?? (shown && s.stage ? spotsOf(s.stage).find(x => x.key === shown.key) ?? null : null)
   const askEl = s.open === ASK ? s.askEl : shown?.key === ASK ? shown.el : null
   if (!keep && !askEl) return null
   const n = keep ? keep.facets[Math.min(s.tab, keep.facets.length - 1)].options.length : 0
+  // A tap keeps an option at once: once the element differs from its original, the way out says so.
+  const changed = !!keep && !!s.stage && keep.facets.some(f => isChanged(s.stage!, f))
   return (
     <Drawer.Root open={open} onOpenChange={o => { if (!o) optAct.close() }} modal={false} disablePointerDismissal>
       <Drawer.Portal container={container}>
@@ -1102,7 +1172,9 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
               <div className="flex items-center gap-1.5 pb-2 ps-1.5">
                 <Drawer.Title className="min-w-0 truncate text-[15px] font-semibold">{keep ? keep.label : t('Options for this element')}</Drawer.Title>
                 {keep && <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{keep.facets.length > 1 ? tn(keep.facets.length, '{n} property', '{n} properties') : tn(n, '{n} option', '{n} options')}</span>}
-                <Drawer.Close aria-label={t('Close')} className="ms-auto grid size-9 place-items-center rounded-full text-zinc-500 active:bg-zinc-900/5 dark:active:bg-white/10"><Icon name="x" /></Drawer.Close>
+                {changed
+                  ? <Drawer.Close data-options-keep="" className={`${PRIMARY} ms-auto flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[12px] font-semibold`}><Icon name="check" className="size-4" />{t('Keep')}</Drawer.Close>
+                  : <Drawer.Close aria-label={t('Close')} className="ms-auto grid size-9 place-items-center rounded-full text-zinc-500 active:bg-zinc-900/5 dark:active:bg-white/10"><Icon name="x" /></Drawer.Close>}
               </div>
               {keep ? <OptionsBody spot={keep} big /> : askEl ? <AskBody el={askEl} big /> : null}
             </Drawer.Content>

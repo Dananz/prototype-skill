@@ -9,9 +9,6 @@ export default {
   'Original': 'המצב הקודם',
   'Words': 'נוסח',
   '{agent} is adding options': '{agent} מכין עוד אפשרויות',
-  'In the tree': 'בעץ',
-  'A full variant for each option, in a prototype inside this variant': 'וריאנט מלא לכל אפשרות, בפרוטוטייפ בתוך הווריאנט הזה',
-  'To prototype': 'לפרוטוטייפ',
   'Color': 'צבע',
   'Size': 'גודל',
   'Weight': 'משקל',
@@ -37,6 +34,8 @@ export default {
   '{n} properties': '{n} תכונות',
   'Send {n} choice': 'שליחה ל־{agent}',
   'Send {n} choices': 'שליחה ל־{agent}',
+  'Keep': 'שמירה',
+  'What should the new options try? (optional)': 'מה לנסות באפשרויות החדשות? (לא חובה)',
   'Shown': 'מוצג',
   'Hidden': 'מוסתר',
 }

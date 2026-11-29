@@ -245,24 +245,29 @@ export default function Variant() {
     proto(['reply', batch, 'Set both as the defaults', '--done'])
     await until(page, `!!document.querySelector('[data-options-tray] [data-options-undo]')`, 'the agent\'s reply did not show as applied', 15000)
 
-    // More options and To prototype: asked at once, waited for, and settled by the agent's reply.
+    // More options: a box for the user's words, sent at once, waited for, and settled by the agent's reply.
     const seen = new Set([batch])
-    const latest = () => { const id = [...proto(['inbox'], { stdout: true }).matchAll(/batch (\S+)/g)].map(m => m[1]).find(x => !seen.has(x)); if (id) seen.add(id); return id }
+    let read = ''
+    const latest = () => { read = proto(['inbox'], { stdout: true }); const id = [...read.matchAll(/batch (\S+)/g)].map(m => m[1]).find(x => !seen.has(x)); if (id) seen.add(id); return id }
     await click(page, '[data-option-dot="tweak:cta"]')
-    await until(page, `!!document.querySelector('[data-options-pop] [data-option-promote]')`, 'the button style panel did not open')
+    await until(page, `!!document.querySelector('[data-options-pop] [data-option-more]')`, 'the button style panel did not open')
+    assert(await page.run(`!document.querySelector('[data-option-promote]')`), 'the panel still offers To prototype')
     await click(page, '[data-options-pop] [data-option-more]')
-    await until(page, `!!document.querySelector('[data-options-pop] [data-option-asking="more"]')`, 'More options does not wait for the agent')
+    await until(page, `document.activeElement?.matches?.('[data-options-pop] [data-option-more-note]')`, 'More options did not open a focused text box')
+    await page.key('Escape')
+    await until(page, `document.activeElement?.matches?.('[data-options-pop] [data-option-more]') && !!document.querySelector('[data-option-more-box][inert]')`, 'Escape did not close the text box and return focus to More options')
+    await until(page, `document.querySelector('[data-option-more-box]').offsetHeight === 0`, 'the footer did not finish collapsing the text box')
+    await page.enter()
+    await until(page, `document.activeElement?.matches?.('[data-options-pop] [data-option-more-note]') && document.querySelector('[data-option-more-box]').getAnimations().length === 0`, 'More options did not finish opening the text box with the keyboard')
+    await page.run(`(() => { const a = document.querySelector('[data-option-more-note]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(a, 'rounder, softer'); a.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await click(page, '[data-options-pop] [data-option-more-send]')
+    await until(page, `!!document.querySelector('[data-options-pop] [data-option-asking="more"]') && !!document.querySelector('[data-option-more-box][inert]')`, 'More options does not wait for the agent')
     let more
     for (let i = 0; i < 40 && !more; i++) { more = latest(); if (!more) await wait(250) }
     assert(more, 'More options sent nothing')
+    assert(/The user asks: “rounder, softer”/.test(read), `More options did not send the user's words: ${read.slice(0, 800)}`)
     proto(['reply', more, 'Added three', '--done'])
     await until(page, `!document.querySelector('[data-options-pop] [data-option-asking="more"]')`, 'the More options wait did not end with the reply', 15000)
-    await click(page, '[data-options-pop] [data-option-promote]')
-    let promote
-    for (let i = 0; i < 40 && !promote; i++) { promote = latest(); if (!promote) await wait(250) }
-    assert(promote, 'To prototype sent nothing')
-    proto(['reply', promote, 'Built options-check-cta', '--done'])
-    await until(page, `!!document.querySelector('[data-options-pop] [data-option-promoted]')`, 'To prototype did not say it is in the tree after the reply', 15000)
     await page.key('Escape')
     await until(page, `!!document.querySelector('[data-option-dot="tweak:cta"] [class*="proto-option-pulse"]') || !!document.querySelector('[data-option-dot="tweak:cta"] span[class*=pulse]')`, 'the dot whose options arrived does not pulse')
 
@@ -351,16 +356,41 @@ export default function Variant() {
   } finally { asked.close() }
 
   // A phone: a tap on a dot opens the sheet with the same tiles.
-  const phone = await openPage(`${local}options-check/A`, { width: 390, height: 844, phone: true })
+  const phone = await openPage(`${local}options-check/A?lang=he`, { width: 390, height: 844, phone: true })
   try {
     await until(phone, `document.querySelectorAll('[data-option-dot]').length >= 4`, 'the phone has no dots')
     const d = await box(phone, '[data-option-dot="tweak:row-icon"]')
     await phone.touch('touchStart', [[d.cx, d.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `document.querySelectorAll('[data-options-sheet] [data-option-tile]').length === 5`, 'the phone sheet did not open with the tiles')
     await until(phone, `document.querySelectorAll('[data-options-sheet] [data-option-picture]').length === 5`, 'the phone sheet tiles have no pictures')
+    const sheet = '[data-options-sheet]'
+    const tap = async sel => {
+      const b = await box(phone, `${sheet} ${sel}`)
+      assert(b, `nothing to tap at ${sel}`)
+      await phone.touch('touchStart', [[b.cx, b.cy]])
+      await phone.touch('touchEnd', [])
+    }
+    await until(phone, `document.querySelector('${sheet}').getAnimations().length === 0`, 'the phone sheet did not finish opening')
+    const closed = await box(phone, sheet)
+    await phone.run(`(() => {
+      const noteBox = document.querySelector('[data-option-more-box]')
+      window.noteTransitions = []
+      noteBox.addEventListener('transitionrun', e => window.noteTransitions.push(e.propertyName))
+    })()`)
+    await tap('[data-option-more]')
+    await until(phone, `document.activeElement?.matches?.('${sheet} [data-option-more-note]') && document.querySelector('[data-option-more-box]').getAnimations().length === 0`, 'the phone text box did not open and receive focus')
+    const expanded = await box(phone, sheet)
+    assert(expanded.h > closed.h && Math.abs(expanded.y + expanded.h - closed.y - closed.h) < 1, 'the phone sheet did not grow up from its bottom edge')
+    assert(await phone.run(`window.noteTransitions.includes('grid-template-rows') && window.noteTransitions.includes('opacity') && !!document.querySelector('[data-option-more]').closest('[inert]')`), 'the text box did not expand and fade in while replacing the buttons')
+    await tap('[data-option-more-cancel]')
+    await until(phone, `document.activeElement?.matches?.('${sheet} [data-option-more]') && document.querySelector('[data-option-more-box]').offsetHeight === 0`, 'Cancel did not restore the phone buttons')
     const t2 = await box(phone, '[data-options-sheet] [data-option-tile="2"]')
     await phone.touch('touchStart', [[t2.cx, t2.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `${design('icon')} === 'Ring'`, 'a tap on a tile in the sheet did not keep it')
+    await until(phone, `!!document.querySelector('[data-options-sheet] [data-options-keep]')`, 'a changed element has no Keep button in the sheet')
+    const kb = await box(phone, '[data-options-sheet] [data-options-keep]')
+    await phone.touch('touchStart', [[kb.cx, kb.cy]]); await phone.touch('touchEnd', [])
+    await until(phone, `!document.querySelector('[data-options-sheet]') && ${design('icon')} === 'Ring'`, 'Keep did not close the sheet with the choice kept')
   } finally { phone.close() }
   console.log('OK: options in place')
 }
