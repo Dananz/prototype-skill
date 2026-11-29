@@ -28,6 +28,7 @@ export function createActions(store: Store, host: Host) {
   const get = store.get, set = store.set
   const here = (i: Pick<Item, 'proto' | 'variant' | 'state'>) => { if (host.visible?.(i)) return true; const p = get().place; return !!p && i.proto === p.proto && i.variant === p.variant && (i.state ?? '') === (p.state ?? '') }
   let opening = 0
+  let inspectConfirm: (() => void) | null = null
   // The tweaks the user had changed on the variant as they wrote: the comment is about what they saw.
   const tweaksOf = (p: { proto: string; variant: string; state?: string }) => { const list = p.variant ? host.tweaks?.(p) ?? [] : []; return { tweaks: list.length ? list : undefined } }
   // A comment's words trimmed at both ends; the tags stay where they were written among them.
@@ -105,6 +106,20 @@ export function createActions(store: Store, host: Host) {
     /** The element picked for the whole-variant box (null: picking was called off). */
     wholeTagDone(picked: Target | null) { opening++; set({ mode: { kind: 'idle' }, wholeTag: false, wholePicked: picked }) },
     wholeTagTaken() { if (get().wholePicked || get().tagOwner) set({ wholePicked: null, tagOwner: null }) },
+    /** Registers or clears the touch-inspected element's confirm handler while picking. */
+    setInspect(confirm: (() => void) | null) {
+      inspectConfirm = confirm
+      const on = !!confirm
+      if (get().inspected !== on) set({ inspected: on })
+    },
+    /** Confirms the currently touch-inspected element (same as tapping Comment / Tag on its outline). */
+    confirmInspect() {
+      const fn = inspectConfirm
+      if (!fn || get().mode.kind !== 'pick') return
+      inspectConfirm = null
+      if (get().inspected) set({ inspected: false })
+      fn()
+    },
     /** `quote`: the words highlighted on the design, which start the comment as a quote. */
     begin(target: Target, quote?: string, trail?: Target[]) { opening++; set({ mode: { kind: 'compose', target, ...(quote ? { quote } : {}), ...(trail?.length ? { trail } : {}) }, active: null, wholeTag: false }) },
     /**

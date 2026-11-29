@@ -217,6 +217,8 @@ export type State = {
   focusAsk: boolean
   /** Picking an element to tag in a comment box (its @ menu's Tag an element), not to comment on. */
   wholeTag: boolean
+  /** A touch-inspected element is currently highlighted while picking (ready to confirm from the bar). */
+  inspected: boolean
   /** The box that asked (tag-field.tsx): the pick, or its cancel, goes back to it. */
   tagOwner: string | null
   /** The element picked for it, waiting for the box to take it as a chip. */

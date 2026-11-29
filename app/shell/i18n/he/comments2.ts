@@ -121,6 +121,8 @@ export default {
   'Stop selecting · Esc': 'הפסק לבחור · Esc',
   'Click what to comment on': 'לחץ על מה שתרצה להעיר עליו',
   'Tap an element': 'הקש על רכיב',
+  'Comment on selected element': 'הגב על הרכיב שנבחר',
+  'Tag selected element': 'תייג את הרכיב שנבחר',
   'Comment…': 'הערה…',
   'Send {n}': 'שלח {n}',
   'Collapse the comments': 'כווץ את ההערות',
