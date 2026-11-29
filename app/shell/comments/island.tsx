@@ -357,26 +357,49 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const placeholder = tapSelected ? (s.wholeTag ? t('Tag selected element') : t('Comment on selected element'))
     : picking ? (s.wholeTag ? t('Click what to tag') : phone ? t('Tap an element') : t('Click what to comment on'))
     : (typing || phone || onCard || !!chosen) && !sendShown && fits ? wholeLabel : t('Comment…')
-  const bar = (
+  // Typing on a phone, the box takes the whole width: the select button, Send and the count fold out
+  // of the row, Select and Send open in the box's foot and the count over it. A draft left at rest
+  // folds to its first line, so the row keeps its height.
+  const lift = phone && focus && !replyPicking
+  const rest1 = phone && !focus && !empty && !tapSelected
+  const phoneFold = (gone: boolean, w: number) => ({ width: gone ? 0 : w, marginInlineStart: gone ? -8 : 0, opacity: gone ? 0 : 1, transition: `width .42s ${SOFT}, margin .42s ${SOFT}, opacity .25s ease-out` })
+  const row = (
     <div className={`relative flex shrink-0 items-end ${phone ? 'gap-2 p-2' : 'gap-1.5 p-1.5'}`}>
-      {!onCard && <button type="button" data-act="comment:toggle" data-shoot="comment" aria-pressed={picking} aria-label={t('Select an element to comment on')}
+      {!onCard && <div inert={lift} className="shrink-0 overflow-hidden" style={phone ? phoneFold(lift, 40) : undefined}><button type="button" data-act="comment:toggle" data-shoot="comment" aria-pressed={picking} aria-label={t('Select an element to comment on')}
         title={picking ? t('Stop selecting · Esc') : `${t('Select an element to comment on')} · C`}
         className={`grid shrink-0 place-items-center rounded-full transition-colors ${phone ? 'size-10' : 'size-8'} ${picking ? 'bg-proto-primary text-proto-primary-fg' : 'bg-zinc-900/[.05] text-zinc-600 hover:bg-zinc-900/10 hover:text-zinc-900 dark:bg-white/[.08] dark:text-zinc-300 dark:hover:bg-white/15 dark:hover:text-white'}`}>
         <Icon name={phone ? (picking ? 'tap-on' : 'tap') : picking ? 'select-on' : 'select'} className={phone ? 'size-5' : 'size-4'} />
-      </button>}
-      <div className="relative min-w-0 flex-1">
+      </button></div>}
+      <div className={`relative min-w-0 flex-1 ${phone ? 'rounded-[20px] bg-zinc-900/[.05] dark:bg-white/[.08]' : ''}`}>
         <div {...field.props} data-shoot="whole-input" enterKeyHint="enter" inert={tapSelected} aria-hidden={tapSelected || undefined}
           aria-label={wholeLabel} aria-placeholder={placeholder} title={`${onCard ? wholeLabel : t('Comment on the whole variant')} · ⇧C`}
           onFocus={() => { setFocus(true); act.wholeFocus(true) }} onBlur={() => { field.props.onBlur(); setFocus(false); act.wholeFocus(false) }}
-          className={`max-h-[116px] w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} bg-zinc-900/[.05] dark:bg-white/[.08] ${phone ? '' : 'focus:ring-2 focus:ring-proto-primary-ring'} ${tapSelected ? 'opacity-0' : ''}`} />
+          style={phone ? { transition: `max-height .42s ${SOFT}` } : undefined}
+          className={`${lift ? 'max-h-[264px]' : rest1 ? 'max-h-10 !overflow-hidden line-clamp-1 [mask-image:linear-gradient(#000_32px,transparent_32px)]' : 'max-h-[116px]'} w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} ${phone ? '' : 'bg-zinc-900/[.05] focus:ring-2 focus:ring-proto-primary-ring dark:bg-white/[.08]'} ${tapSelected ? 'opacity-0' : ''}`} />
         {empty && !tapSelected && <span aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 truncate text-start text-zinc-400 ${phone ? 'px-4 py-2 text-base leading-6' : 'px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'}`}>{placeholder}</span>}
         {tapSelected && <button type="button" data-shoot="pick-input" onClick={() => act.confirmInspect()}
           className={`absolute inset-0 flex w-full items-center bg-proto-primary-soft text-start text-proto-primary-soft-fg ring-1 ring-inset ring-proto-primary-ring/40 transition-colors active:bg-proto-primary/[.14] ${phone ? 'rounded-[20px] px-4 text-base leading-6' : 'rounded-2xl px-3 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'}`}>
           <span className="truncate">{placeholder}</span>
         </button>}
+        {phone && <div inert={!lift} className="grid" style={{ gridTemplateRows: lift ? '1fr' : '0fr', opacity: lift ? 1 : 0, transition: `grid-template-rows .42s ${SOFT}, opacity .3s ease-out` }}>
+          <div className="min-h-0 overflow-hidden">
+            <div className="flex items-center justify-between px-1.5 pb-1.5">
+              {onCard ? <span /> : <button type="button" data-act="comment:toggle" data-shoot="comment-foot" aria-label={t('Select an element to comment on')}
+                onMouseDown={e => e.preventDefault()} onPointerDown={e => e.preventDefault()} onClick={() => field.el()?.blur()}
+                className="grid size-[34px] place-items-center rounded-full bg-zinc-900/[.05] text-zinc-600 dark:bg-white/[.08] dark:text-zinc-300">
+                <Icon name="tap" className="size-[18px]" />
+              </button>}
+              <button type="button" data-shoot="whole-add-foot" onMouseDown={e => e.preventDefault()} onPointerDown={e => e.preventDefault()}
+                onClick={fanLabel ? addSend : add} disabled={empty} aria-label={fanLabel ? undefined : t('Add the comment')}
+                className={`flex h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-proto-primary text-xs font-semibold text-proto-primary-fg transition-colors duration-200 ease-out disabled:bg-zinc-900/[.06] disabled:text-zinc-500 motion-reduce:transition-none dark:disabled:bg-white/10 dark:disabled:text-zinc-400 ${fanLabel ? 'px-3' : 'w-[34px]'}`}>
+                <Icon name="send" className={fanLabel ? 'size-3.5' : 'size-4'} />{fanLabel}
+              </button>
+            </div>
+          </div>
+        </div>}
       </div>
-      <div inert={!act1} className="relative shrink-0"
-        style={{ width: act1 === 'send' || fan ? pillW : act1 ? (phone ? 40 : 32) : 0, marginInlineStart: act1 ? 0 : phone ? -8 : -6, transition: `width .42s ${SOFT}, margin .42s ${SOFT}` }}>
+      <div inert={!act1 || lift} className="relative shrink-0"
+        style={{ width: lift ? 0 : act1 === 'send' || fan ? pillW : act1 ? (phone ? 40 : 32) : 0, marginInlineStart: act1 && !lift ? 0 : phone ? -8 : -6, opacity: lift ? 0 : 1, transition: `width .42s ${SOFT}, margin .42s ${SOFT}, opacity .25s ease-out` }}>
         <span ref={pillRef} aria-hidden className="invisible absolute flex items-center gap-1.5 whitespace-nowrap px-3 text-xs font-semibold"><Icon name="send" className="size-3.5" />{pillText}</span>
         <button type="button" data-shoot={shownAct === 'send' ? 'send' : 'whole-add'} onClick={shownAct === 'send' ? act.send : fan ? addSend : add} disabled={shownAct === 'send' && s.sending}
           aria-label={shownAct === 'send' || fan ? undefined : t('Add the comment')}
@@ -391,8 +414,8 @@ export function Island({ dock }: { dock: HTMLElement }) {
         </button>
       </div>
       {/* Upright, the panel has its own fold button and the count is its header's. */}
-      {(phone || (!side && !docked)) && <button type="button" data-shoot="island-open" onClick={() => { read(); openList() }} aria-expanded={open} aria-label={open ? t('Collapse the comments') : tn(total, 'Open {n} comment', 'Open all {n} comments')}
-        className={`flex shrink-0 items-center rounded-full text-xs ${phone ? 'size-10 justify-center gap-0.5' : 'h-8 gap-1.5 px-2'} text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10`}>
+      {(phone || (!side && !docked)) && <button type="button" data-shoot="island-open" onClick={() => { read(); openList() }} aria-expanded={open} inert={lift} style={phone ? phoneFold(lift, 40) : undefined} aria-label={open ? t('Collapse the comments') : tn(total, 'Open {n} comment', 'Open all {n} comments')}
+        className={`flex shrink-0 items-center rounded-full text-xs ${phone ? 'size-10 justify-center gap-0.5 overflow-hidden' : 'h-8 gap-1.5 px-2'} text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10`}>
         {/* Wide, the count is the comments icon with its badge, as on the side tab. A phone has no room
             for it: the count itself takes the news colour, lined up over the pill's end button. */}
         {phone ? <span className="tabular-nums" data-link-badge={fromLinks > 0 ? fromLinks : undefined} style={dot ? { color: dot } : undefined}>{total}</span> : <span className="me-0.5">{mark}</span>}
@@ -400,6 +423,24 @@ export function Island({ dock }: { dock: HTMLElement }) {
       </button>}
     </div>
   )
+
+  const bar = phone ? (
+    <div className="flex shrink-0 flex-col">
+      <div inert={!lift} className="grid" style={{ gridTemplateRows: lift ? '1fr' : '0fr', opacity: lift ? 1 : 0, transition: `grid-template-rows .42s ${SOFT}, opacity .3s ease-out` }}>
+        <div className="min-h-0 overflow-hidden">
+          <div className="flex justify-end px-4 pt-2.5">
+            <button type="button" data-shoot="island-open-top" aria-expanded={open}
+              onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}
+              onClick={() => { field.el()?.blur(); read(); openList() }}
+              className="flex items-center gap-1 text-[13px] text-zinc-500 dark:text-zinc-400">
+              <span className="tabular-nums" style={dot ? { color: dot } : undefined}>{total}</span>{t('Comments')}<Icon name="caret-up" className="size-3 opacity-60" />
+            </button>
+          </div>
+        </div>
+      </div>
+      {row}
+    </div>
+  ) : row
 
   // Docked, the panel's Comments tab: the list, what needs saying, and the same bar at its foot. The
   // panel's tab already names it, so no title; who is listening goes under the bar.

@@ -69,6 +69,7 @@ import { goChecks } from './go-checks.mjs'
 import { shareDesignChecks } from './share-design-checks.mjs'
 import { focusChecks } from './focus-checks.mjs'
 import { commentDrawerChecks } from './comment-drawer-checks.mjs'
+import { phoneComposerChecks } from './phone-composer-checks.mjs'
 import { commentPickInputChecks } from './comment-pick-input-checks.mjs'
 import { islandTreeChecks } from './island-tree-checks.mjs'
 import { tagDragChecks } from './tag-drag-checks.mjs'
@@ -276,6 +277,14 @@ if (process.argv.includes('--comment-drawer-only')) {
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   console.log('OK: focused comment drawer checks')
+  process.exit(0)
+}
+if (process.argv.includes('--phone-composer-only')) {
+  const out = join(keepShots, 'phone-composer')
+  await phoneComposerChecks({ proto, app, local, openPage, fail, shots: out })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  console.log(`OK: focused phone composer checks (shots in ${out})`)
   process.exit(0)
 }
 if (process.argv.includes('--comment-pick-input-only')) {
@@ -573,6 +582,7 @@ await roundChecks({ proto, app, local, openPage, fail })
 
 await commentParentChecks({ proto, app, openPage, fail })
 await commentWholeChecks({ proto, app, openPage, fail })
+await phoneComposerChecks({ proto, app, local, openPage, fail, shots: join(keepShots, 'phone-composer') })
 await islandSendChecks({ proto, app, openPage, fail })
 await editSentChecks({ proto, app, openPage, fail })
 await commentImagesChecks({ proto, app, openPage, fail })
