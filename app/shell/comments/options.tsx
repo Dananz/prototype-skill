@@ -1122,12 +1122,18 @@ function ChipPic({ spot, big }: { spot: Spot; big?: boolean }) {
   const el = spot.els[0]
   const pic = f && el ? pictureOf(keyOf(st, spot, f), chosen(st, f)) : undefined
   const sz = big ? 28 : 20
+  const swatch = f?.kind === 'color' && typeof choiceOf(st, f) === 'string'
+  // Nothing to picture (words, a hidden element, a change with no drawing yet): the shell's own badge, saying what changed.
+  if (!swatch && !(still(pic) && !pic.text && !(f?.kind === 'toggle' && choiceOf(st, f) === false))) return (
+    <span className={`grid shrink-0 place-items-center rounded-full bg-proto-primary-soft text-proto-primary-soft-fg ${big ? 'size-7' : 'size-5'}`}>
+      <Icon name={f ? 'pen' : 'text'} className={big ? 'size-3.5' : 'size-3'} />
+    </span>
+  )
   return (
     <span className={`grid shrink-0 place-items-center overflow-hidden rounded-full ring-1 ring-black/[.08] dark:ring-white/10 ${big ? 'size-7' : 'size-5'}`} style={{ background: el ? backdropOf(el) : undefined }}>
-      {f?.kind === 'color' && typeof choiceOf(st, f) === 'string'
-        ? <span className="size-3 rounded-full" style={{ background: choiceOf(st, f) as string }} />
-        : still(pic) && !pic.text ? <Pic pic={pic} w={sz + 6} k={fitOf([pic], sz + 6, sz + 4)} />
-        : <span className="size-1.5 rounded-full bg-proto-primary" />}
+      {swatch
+        ? <span className="size-3 rounded-full" style={{ background: choiceOf(st, f!) as string }} />
+        : <Pic pic={pic!} w={sz + 6} k={fitOf([pic!], sz + 6, sz + 4)} />}
     </span>
   )
 }
@@ -1194,10 +1200,12 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
           <span className={`shrink-0 px-1 font-medium text-zinc-500 ${phone ? 'text-[13px]' : 'text-[11px]'}`}>{tn(changedSpots.length, '{n} change:', '{n} changes:')}</span>
           {changedSpots.map(sp => (
             <button key={sp.key} type="button" data-options-chip={sp.key} onClick={() => optAct.open(sp.key, Math.max(0, sp.facets.findIndex(f => isChanged(st, f))))}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full bg-zinc-900/[.05] pe-2.5 ps-1 hover:bg-zinc-900/[.09] dark:bg-white/[.07] dark:hover:bg-white/[.12] ${h}`}>
+              className={`flex shrink-0 items-center gap-2 rounded-2xl bg-zinc-900/[.05] pe-3 ps-1.5 text-start hover:bg-zinc-900/[.09] dark:bg-white/[.07] dark:hover:bg-white/[.12] ${phone ? 'min-h-11 py-1' : 'min-h-8 py-0.5'}`}>
               <ChipPic spot={sp} big={phone} />
-              <span dir="auto" className="text-zinc-500 dark:text-zinc-400">{sp.label}</span>
-              <span dir="auto" className="font-medium">{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</span>
+              <span className="flex flex-col items-start leading-tight">
+                <span className={`text-zinc-500 dark:text-zinc-400 ${phone ? 'text-[11px]' : 'text-[10px]'}`}><bdi>{sp.label}</bdi></span>
+                <span className={`font-semibold ${phone ? 'text-[14px]' : 'text-[12px]'}`}><bdi>{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</bdi></span>
+              </span>
             </button>
           ))}
           {!phone && <span className="ms-auto flex shrink-0 items-center gap-1">
@@ -1219,10 +1227,11 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
 }
 
 export function SendButton({ n, sending, phone = false, onSend }: { n: number; sending: boolean; phone?: boolean; onSend(): void }) {
+  const agent = useAgentName()
   return (
     <button type="button" data-options-send="" disabled={sending} onClick={onSend}
       className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 font-semibold disabled:opacity-60 ${PRIMARY} ${phone ? 'h-10 text-[14px]' : 'h-8 text-[12px]'}`}>
-      <Icon name="send" className="size-3.5" />{sending ? t('Sending…') : tn(n, 'Send {n} choice', 'Send {n} choices')}
+      <Icon name="send" className="size-3.5" />{sending ? t('Sending…') : tn(n, 'Send {n} choice', 'Send {n} choices', { agent })}
     </button>
   )
 }
