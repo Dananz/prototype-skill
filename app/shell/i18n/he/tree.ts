@@ -20,6 +20,8 @@ export default {
   'Working on {name}': 'עובדים על {name}',
   'Server stopped': 'השרת נעצר',
   'Reconnecting': 'מתחבר מחדש',
+  'Catching up': 'מסתנכרן',
+  'Up to date': 'מעודכן',
   'edited {when}': 'נערך {when}',
   'This conversation': 'מהשיחה הזו',
   'Explorations on no screen': 'סבבים בלי מסך',

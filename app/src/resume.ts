@@ -2,6 +2,13 @@
 // drops it in the background), the page catches up on what changed instead of reloading.
 type Hello = { boot?: string; seq?: number; reload?: boolean }
 type Resume = (connect: () => Promise<void>) => void
+export type Sync = 'offline' | 'syncing' | 'done' | 'live'
+
+// Where the page stands with the server, for the line at the top of the screen
+// (shell/sync-bar.ts): away, catching up, caught up a moment ago.
+const listeners = new Set<(s: Sync) => void>()
+export const onSync = (f: (s: Sync) => void) => { listeners.add(f) }
+const tell = (s: Sync) => listeners.forEach(f => f(s))
 
 if (import.meta.hot) {
   const hot = import.meta.hot
@@ -10,6 +17,7 @@ if (import.meta.hot) {
   let seen: number | undefined
   let pending: number | undefined
   let waiting = 0
+  let resuming = false
   const reload = () => location.reload()
   // Once when the page starts (its first socket opened before this module ran), and after each
   // reconnect; the answer is what stops the reload below.
@@ -18,9 +26,13 @@ if (import.meta.hot) {
   hot.on('proto:hello', (d: Hello) => {
     if (d.reload) return reload()
     clearTimeout(waiting)
+    if (resuming) { resuming = false; tell('done') }
     boot = d.boot
     seen = d.seq
   })
+  // Only a page that knows its server shows the line: before the first answer, a lost socket
+  // reloads anyway.
+  hot.on('vite:ws:disconnect', () => { if (boot !== undefined) tell('offline') })
   hot.on('proto:seq', (d: { seq: number }) => { pending = d.seq })
   hot.on('vite:afterUpdate', () => { if (seen !== undefined && pending !== undefined) seen = Math.max(seen, pending) })
   // Called by Vite's client (patched in resume.mjs) once the server answers again. A server that
@@ -28,6 +40,8 @@ if (import.meta.hot) {
   ;(globalThis as { __protoResume?: Resume }).__protoResume = connect => {
     if (boot === undefined) return reload()
     clearTimeout(waiting)
+    resuming = true
+    tell('syncing')
     waiting = window.setTimeout(reload, 8000)
     connect().then(hello, reload)
   }
