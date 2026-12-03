@@ -1,7 +1,7 @@
 // The page's side of resume.mjs: when the socket to the dev server comes back (Safari on a phone
 // drops it in the background), the page catches up on what changed instead of reloading.
 type Hello = { boot?: string; seq?: number; reload?: boolean }
-type Resume = (connect: () => Promise<void>) => void
+type Resume = (connect: (receivedHello: () => void) => Promise<void>) => void
 export type Sync = 'offline' | 'syncing' | 'done' | 'live'
 
 // Where the page stands with the server, for the line at the top of the screen
@@ -42,7 +42,9 @@ if (import.meta.hot) {
     clearTimeout(waiting)
     resuming = true
     tell('syncing')
-    waiting = window.setTimeout(reload, 8000)
-    connect().then(hello, reload)
+    const timeout = waiting = window.setTimeout(reload, 8000)
+    // Stop the handshake timer when the socket receives the answer. The queued hello above
+    // still runs after Vite applies the replay, so a slow import keeps the sync indicator active.
+    connect(() => clearTimeout(timeout)).then(hello, reload)
   }
 }

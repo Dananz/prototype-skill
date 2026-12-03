@@ -11,7 +11,13 @@ import { join } from 'node:path'
 
 const CLIENT = /[/\\]vite[/\\]dist[/\\]client[/\\]client\.mjs$/
 const RELOAD = /(await waitForSuccessfulPing\(url\.href\);\s*)location\.reload\(\);/
-const RECONNECT = '$1(globalThis.__protoResume ?? (() => location.reload()))(() => transport.connect(createHMRHandler(handleMessage)));'
+const RECONNECT = `$1(globalThis.__protoResume ?? (() => location.reload()))(receivedHello => {
+  const queued = createHMRHandler(handleMessage);
+  return transport.connect(payload => {
+    if (payload.type === "custom" && payload.event === "proto:hello") receivedHello();
+    return queued(payload);
+  });
+});`
 const KEEP = 2000
 // Two files saved together can have their numbers sent before either update, so the page may
 // count one it never got. Changes this close to the last one the page took are sent again.

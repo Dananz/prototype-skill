@@ -77,6 +77,7 @@ import { headerChecks } from './header-checks.mjs'
 import { phoneFrameChecks } from './phone-frame-checks.mjs'
 import { phoneOneDesignChecks } from './phone-one-design-checks.mjs'
 import { brokenGlobalChecks } from './broken-global-checks.mjs'
+import { resumeChecks } from './resume-checks.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
 // Each run has a folder of its own (under RUNNER_TEMP when set), so two runs on one machine never
@@ -136,7 +137,7 @@ const pngs = dir => existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.
 // failed loads), read back with errors().
 // args: more Chrome switches (the online checks take wrangler dev's self-signed certificate).
 // classic: false opens it as a browser that never chose, so the project tree is on.
-async function openPage(url, { width = 1440, height = 900, phone = false, errors = false, args = [], classic = true } = {}) {
+async function openPage(url, { width = 1440, height = 900, phone = false, errors = false, args = [], classic = true, init } = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'proto-smoke-'))
   const chrome = startChrome([`--user-data-dir=${profile}`, '--no-first-run', ...args])
   let ws
@@ -176,6 +177,7 @@ async function openPage(url, { width = 1440, height = 900, phone = false, errors
     // The project tree is the page's default; the checks written for the classic sidebar open as a
     // browser that turned it off, unless the address asks (?tree=1) or the check wants the default.
     if (classic) { await send('Page.enable', {}, sessionId); await send('Page.addScriptToEvaluateOnNewDocument', { source: "try { if (localStorage.getItem('proto-tree') === null) localStorage.setItem('proto-tree', '0'); if (localStorage.getItem('proto-conv') === null) localStorage.setItem('proto-conv', '0') } catch {}" }, sessionId) }
+    if (init) await send('Page.addScriptToEvaluateOnNewDocument', { source: init }, sessionId)
     await send('Page.navigate', { url }, sessionId)
     // A page that stops answering (a render loop) fails the check instead of hanging the run.
     const run = async (expr, ms = 30_000) => {
@@ -237,6 +239,12 @@ let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
 // its own connection: the spawnSync calls block this script for many seconds, long enough for
 // the server to close an idle kept-alive socket without fetch noticing.
 // A focused run uses the same real browser/server harness as the full suite.
+if (process.argv.includes('--resume-only')) {
+  await resumeChecks({ proto, app, local, openPage, fail })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
 if (process.argv.includes('--tweaks-only')) {
   await tweaksRegistryChecks({ local, openPage, fail })
   await tweaksChecks({ proto, app, local, openPage, fail })
@@ -568,6 +576,7 @@ await css()
 await virtualWindowChecks({ local, openPage, fail })
 await virtualReactChecks({ proto, app, local, openPage, fail })
 await virtualVariantsChecks({ proto, app, local, openPage, fail })
+await resumeChecks({ proto, app, local, openPage, fail })
 await shareRepairChecks({ proto, app, local, openPage, fail, keepShots })
 await shareChecks({ proto, app, local, openPage, fail })
 await shareLinkChecks({ proto, app, local, openPage, fail })
