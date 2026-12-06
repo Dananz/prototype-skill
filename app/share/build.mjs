@@ -60,7 +60,7 @@ function run(cmd, args, options) {
 /** Content hash of all inputs that affect the compiled Vite bundle (excluding version/title/updatedAt). */
 function bundleCacheKey(sessionDir, session, scope, fork) {
   const h = createHash('sha256')
-  h.update(JSON.stringify({ scope, fork: fork !== false, lang: session.lang || 'en', stack: session.stack }))
+  h.update(JSON.stringify({ dir: realpathSync(sessionDir), scope, fork: fork !== false, lang: session.lang || 'en', stack: session.stack }))
   const addStat = p => {
     try { const st = statSync(p); h.update(`\0${p}:${Math.trunc(st.mtimeMs)}:${st.size}`) } catch {}
   }
@@ -99,7 +99,7 @@ export async function buildShare({ sessionDir, scope, info, localOnly = false })
   const session = JSON.parse(readFileSync(join(sessionDir, 'session.json'), 'utf8'))
   const fullInfo = { ...info, updatedAt: new Date().toISOString() }
   const cacheKey = process.env.PROTO_NO_CACHE === '1' ? null : bundleCacheKey(sessionDir, session, scope, info.fork)
-  const cacheDir = cacheKey ? join(sessionDir, '.proto', 'shares', '.build-cache', cacheKey) : null
+  const cacheDir = cacheKey ? join(homedir(), '.prototypes', '_cache', 'share-builds', cacheKey) : null
   const finalize = (templateHtml, reportData, files, started) => {
     const html = stampShareHtml(templateHtml, scope, fullInfo, session.lang)
     const gz = gzipSync(html, { level: 6 })
