@@ -1,0 +1,10 @@
+# Shell UI reference
+
+The prototype app already provides all browser chrome around your variants—you only write variant files. Read this file only if the user asks how the shell UI works.
+
+- **Navigation:** Switcher in the bar opens the session as columns; sidebar has one line per level with the current level as two columns; stepper walks variants. On a phone, a solid bar at the foot holds the comments island over a draggable pill (with a menu for page tools and columns as a sheet; with the project tree on, a two-line bar with menu mark, tree sheet, and Pick tiles). Edge arrows, focus mode with dock, light/dark toggle, phone frames, "editing" dots, and a working-variant strip are all built in.
+- **Multi-select & side by side:** Cmd/Ctrl-click tree rows (Shift-click for a range, Esc to clear; phone row `⋯` → Select) to copy links/IDs or star together. On wide screens, 2+ variants of the open prototype open side by side (grid from 5), with a chip pill over the comments island to target whole-variant comments.
+- **Share screenshots board:** Variant context menu (`⋯` or right-click) or phone pill menu → Share screenshots (No name, With name, Canvas; As shown, Phone, Tablet, Desktop). Previews actual PNGs and downloads with progress/Stop (or system share sheet on phones).
+- **Settings:** System/Light/Dark appearance, instant comment sending (off by default), comments island dock/legacy panel, Grid/List overviews, Show where to click, keyboard shortcuts, and Session info (folder, public URL, live dot, idle/delete timers, Keep, Stop, restart message).
+- **Layout & zoom:** Phone/Tablet/Desktop presets with real device placards (`[` and `]` step devices), dotted desk on wide screens (web variants laid out at >=1024px on desktop windows and scaled to fit), 10%–400% zoom, pinch/Space-drag/middle-drag, Mod+0/Fit reset.
+- **Comments island:** Floating bar (Select/C, whole-variant box, Send, count). Edge-dockable on wide screens; unified foot bar on phones. Supports element pick, region drag, phone long-press, `@` variant shelf (Nearby/Picks/All), tree-row drag-and-drop tagging, inline pasted/dropped images, and hover-hold while commenting.
