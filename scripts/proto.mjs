@@ -108,7 +108,7 @@
 // Reply identity: --as claude|codex|agent, then PROTO_AGENT, then the detected agent (or agent).
 // Optional PROTO_AGENT_PID (or CLAUDE_PID) identifies the long-lived agent for comment recovery.
 
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { adoptListener, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
@@ -124,7 +124,7 @@ import { snapshot, versionLabel, versionsOf } from '../app/history.mjs'
 import { writeBrief } from '../app/brief.mjs'
 import { report as reportShared } from '../app/share/owner.mjs'
 import { sharedLines } from '../app/share/viewer-text.mjs'
-import { BASE, SHELL, STACKS, syncApp } from './app-sync.mjs'
+import { BASE, SHELL, STACKS, installApp, syncApp } from './app-sync.mjs'
 import { skillUpdate } from './self-update.mjs'
 import { legacySessions, locked as lockApp, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
@@ -337,6 +337,33 @@ async function localPort(s) {
   for (let p = LOCAL_PORTS[0]; p <= LOCAL_PORTS[1]; p++) if (!taken.has(p) && await portFree(p)) return p
   die('no free local port in 5180-5279')
 }
+function execAsync(bin, args, timeout = 8000) {
+  return new Promise(ok => {
+    execFile(bin, args, { encoding: 'utf8', timeout }, (err, stdout) => {
+      ok({ status: err ? (err.code ?? 1) : 0, stdout: stdout || '' })
+    })
+  })
+}
+async function tailnetAsync() {
+  if (!has('tailscale')) return null
+  const [st, serve] = await Promise.all([
+    execAsync('tailscale', ['status', '--json']),
+    execAsync('tailscale', ['serve', 'status', '--json']),
+  ])
+  if (st.status !== 0) return null
+  let host = ''
+  try { host = JSON.parse(st.stdout).Self?.DNSName?.replace(/\.$/, '') || '' } catch { return null }
+  if (!host) return null
+  let cfg = {}
+  try { cfg = serve.status === 0 && serve.stdout.trim() ? JSON.parse(serve.stdout) : {} } catch {}
+  const rules = {}
+  for (const [hostPort, web] of Object.entries(cfg.Web || {})) {
+    const port = hostPort.split(':').pop()
+    const proxy = Object.values(web.Handlers || {})[0]?.Proxy || ''
+    rules[port] = Number(proxy.split(':').pop()) || 0
+  }
+  return { host, rules, tcp: new Set(Object.keys(cfg.TCP || {})) }
+}
 function tailnet() {
   if (!has('tailscale')) return null
   const st = run('tailscale', ['status', '--json'])
@@ -428,11 +455,7 @@ async function update(dir) {
 
 function install(dir) {
   const t = Date.now()
-  const pnpm = has('pnpm')
-  const r = pnpm
-    ? runCli('pnpm', ['install', '--ignore-workspace', '--prefer-offline', '--reporter=silent'], { cwd: dir, stdio: 'inherit' })
-    : runCli('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: dir, stdio: 'inherit' })
-  if (r.status !== 0) die('installing the prototype app failed (see above)')
+  if (!installApp(dir)) die('installing the prototype app failed (see above)')
   console.log(`installed in ${((Date.now() - t) / 1000).toFixed(1)}s`)
 }
 
@@ -466,8 +489,21 @@ async function up() {
   if (flags['no-serve']) return console.log(`dir ${dir}`)
   if (!existsSync(join(dir, 'node_modules', 'vite')) || depsMoved) install(dir)
 
+  // Check if already running (and in parallel verify existing tailnet URL to skip tailscale CLI calls on warm `proto up`).
+  const existingLocal = s.port ? `http://127.0.0.1:${s.port}/` : null
+  const canFastTailnet = !!s.port && alive(s.pid) && !!s.url && s.url !== existingLocal && !!s.tailnetPort
+  const [liveNow, tailnetOk] = await Promise.all([
+    running(s),
+    canFastTailnet ? answers(`${s.url}__proto/status`, 2000) : Promise.resolve(false),
+  ])
+  let isLive = liveNow
+  let url = isLive && tailnetOk ? s.url : null
+
+  // Overlap tailscale discovery with Vite startup when we need to start or verify tailnet.
+  const netPromise = url ? Promise.resolve(null) : tailnetAsync()
+
   // A port another session took meanwhile (its server bound it first): again on the next free one.
-  for (let tries = 0; tries < 8 && !await running(s); tries++) {
+  for (let tries = 0; tries < 8 && !isLive; tries++) {
     const port = await localPort(s)
     s = patchSession(dir, { port, stoppedAt: null, stopReason: null })
     mkdirSync(join(dir, '.proto'), { recursive: true })
@@ -477,23 +513,28 @@ async function up() {
     const child = spawn(process.execPath, [`--max-old-space-size=${MAX_HEAP_MB}`, join(dir, 'node_modules', 'vite', 'bin', 'vite.js')], { cwd: dir, detached: true, windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, PROTO_SKILL: SKILL } })
     child.unref()
     s = patchSession(dir, { pid: child.pid })
-    for (let i = 0; i < 60 && alive(child.pid) && !await serves(port, child.pid, 1000); i++) await sleep(250)
-    if (await running(s)) break
+    for (let i = 0; i < 375 && alive(child.pid); i++) {
+      if (await serves(port, child.pid, 1000)) { isLive = true; break }
+      await sleep(40)
+    }
+    if (isLive) break
     if (alive(child.pid) || await portFree(port)) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
   }
-  if (!await running(s)) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
+  if (!isLive) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
 
   const localUrl = `http://127.0.0.1:${s.port}/`
-  let url = localUrl
-  const net = tailnet()
-  if (net) {
-    const tport = tailnetPort(s, net)
-    if (net.rules[tport] !== s.port) run('tailscale', ['serve', '--bg', `--https=${tport}`, `http://127.0.0.1:${s.port}`])
-    url = `https://${net.host}:${tport}/`
-    s = patchSession(dir, { tailnetPort: tport })
-    if (!await answers(url, 10000)) die(`${url} did not answer. Local link: ${localUrl}`)
+  if (!url) {
+    url = localUrl
+    const net = await netPromise
+    if (net) {
+      const tport = tailnetPort(s, net)
+      if (net.rules[tport] !== s.port) run('tailscale', ['serve', '--bg', `--https=${tport}`, `http://127.0.0.1:${s.port}`])
+      url = `https://${net.host}:${tport}/`
+      s = patchSession(dir, { tailnetPort: tport })
+      if (!await answers(`${url}__proto/status`, 10000)) die(`${url} did not answer. Local link: ${localUrl}`)
+    }
   }
-  patchSession(dir, { url, localUrl })
+  if (s.url !== url || s.localUrl !== localUrl) patchSession(dir, { url, localUrl })
   console.log(`url ${url}`)
   console.log(`link ${linkFor(url)}`)
   if (url !== localUrl) console.log(`local ${localUrl}`)

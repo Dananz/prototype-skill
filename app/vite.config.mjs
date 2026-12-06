@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
@@ -49,7 +50,7 @@ export default defineConfig(async ({ mode }) => ({
     // Vite checks a file's real path, so a project reached through a link (macOS /tmp is
     // /private/tmp) is allowed by both names.
     fs: {
-      allow: [session.project, realpathSync(session.project)],
+      allow: [session.project, realpathSync(session.project), join(homedir(), '.prototypes', '_cache')],
       // Keep Vite's default sensitive-file exclusions and the server-only wakeup credentials (one per conversation).
       deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.proto/inbox/listener.json*', '**/.proto/inbox/listeners/**'],
     },
