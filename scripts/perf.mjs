@@ -21,10 +21,10 @@
 // taken from the design's own frames, a page slow on every frame set its own budget and read as
 // smooth (45 ms of work per frame: 22 fps against "20 Hz", nothing dropped). Frames missed are
 // the ones the screen had time for and the page did not draw.
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { classicShell, startChrome, stopChrome, waitReady } from './chrome.mjs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { classicShell, connectChrome, waitReady } from './chrome.mjs'
 
 const argv = process.argv.slice(2)
 const flags = Object.fromEntries(argv.filter(a => a.startsWith('--') && !a.startsWith('--click=')).map(a => { const [k, ...v] = a.slice(2).split('='); return [k, v.join('=')] }))
@@ -36,44 +36,28 @@ if (flags.hz && !(hz >= 20 && hz <= 500)) { console.error('perf: --hz is the scr
 const secs = Math.min(20, Math.max(1, +(flags.seconds || 3)))
 const [W, H] = (flags.size || '1440x900').split('x').map(Number)
 const dpr = +(flags.dpr || 2)
+const sessionDir = flags['session-dir'] ? resolve(flags['session-dir']) : null
 
-const profile = mkdtempSync(join(tmpdir(), 'proto-perf-'))
-const chrome = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', `--window-size=${W},${H}`])
-const cleanup = () => { stopChrome(chrome); try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* temp dir */ } }
+const conn = await connectChrome(sessionDir, { prefix: 'proto-perf-' })
+const cleanup = () => conn.close()
 const timer = setTimeout(() => { console.error('perf: timed out'); cleanup(); process.exit(1) }, 60_000 + secs * 1000)
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { cleanup(); process.exit(1) })
 
+let targetId = null
 try {
-  const wsUrl = await new Promise((ok, fail) => {
-    let buf = ''
-    chrome.stderr.on('data', d => { buf += d; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) ok(m[1]) })
-    chrome.on('exit', () => fail(new Error('Chrome exited before DevTools was ready')))
-  })
-  const ws = new WebSocket(wsUrl)
-  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail })
-  let nextId = 0
-  const pending = new Map(), events = []
+  const { send, onEvent } = conn
+  const events = []
   let traced = () => {}
-  ws.onmessage = e => {
-    const msg = JSON.parse(e.data)
+  onEvent(msg => {
     if (msg.method === 'Tracing.dataCollected') events.push(...msg.params.value)
     else if (msg.method === 'Tracing.tracingComplete') traced()
-    else if (msg.id && pending.has(msg.id)) {
-      const { ok, fail } = pending.get(msg.id)
-      pending.delete(msg.id)
-      msg.error ? fail(new Error(msg.error.message)) : ok(msg.result)
-    }
-  }
-  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
-    const id = ++nextId
-    pending.set(id, { ok, fail })
-    ws.send(JSON.stringify({ id, method, params, sessionId }))
   })
   const sleep = ms => new Promise(r => setTimeout(r, ms))
 
   // A window of its own, told it has focus: headless Chrome holds back the frames of a tab that is
   // not in front, which would read as the design dropping them.
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
+  const created = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
+  targetId = created.targetId
   const { sessionId: s } = await send('Target.attachToTarget', { targetId, flatten: true })
   await classicShell(send, s)
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }, s)
@@ -83,10 +67,21 @@ try {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
     return r.result.value
   }
-  // The screen's frame interval, from the blank tab with nothing to draw (the median of a second).
-  const screen = hz ? 1000 / hz : await ev(`new Promise(r => { const d = []; let last = 0
-    const f = t => { if (last) d.push(t - last); last = t; if (d.length < 60) requestAnimationFrame(f); else { d.sort((a, b) => a - b); r(d[d.length >> 1]) } }
+  // The screen's frame interval: cached per machine (1 h TTL) so perf skips the blank-tab wait.
+  const hzCacheFile = join(homedir(), '.prototypes', '_cache', 'screen-hz.json')
+  let cachedScreen = 0
+  if (!hz) {
+    try {
+      const c = JSON.parse(readFileSync(hzCacheFile, 'utf8'))
+      if (c?.screen > 1 && c?.screen < 100 && Date.now() - (c.at || 0) < 3600_000) cachedScreen = c.screen
+    } catch {}
+  }
+  const screen = hz ? 1000 / hz : cachedScreen || await ev(`new Promise(r => { const d = []; let last = 0
+    const f = t => { if (last) d.push(t - last); last = t; if (d.length < 30) requestAnimationFrame(f); else { d.sort((a, b) => a - b); r(d[d.length >> 1]) } }
     requestAnimationFrame(f) })`)
+  if (!hz && !cachedScreen && screen > 1 && screen < 100) {
+    try { mkdirSync(join(homedir(), '.prototypes', '_cache'), { recursive: true }); writeFileSync(hzCacheFile, JSON.stringify({ screen, at: Date.now() })) } catch {}
+  }
   const url = new URL(rawUrl)
   url.pathname = '/' + route.replace(/^\/+/, '')
   // As proto shoot: no artboard frame (the page's design in its own iframe since the stage's
@@ -94,7 +89,18 @@ try {
   url.searchParams.set('hints', '0')
   await send('Page.navigate', { url: url.href }, s)
   await waitReady(ev)
-  await sleep(1500)   // past the design's entrance and first layout
+  // Smart settle past first layout & entrance animations (instead of unconditional 1.5 s sleep).
+  await ev(`(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(r)), end = performance.now() + 400
+    await new Promise(r => setTimeout(r, 80))
+    await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2000))])
+    while (performance.now() < end) {
+      const moving = document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+      if (!moving && [...document.images].every(i => i.complete)) break
+      await frame()
+    }
+    await frame()
+  })()`)
   const inStage = sel => `document.querySelector('[data-layers]')?.querySelector(${JSON.stringify(sel)})`
   // A step that can't be taken means the state to measure was never reached: an error, not a
   // measurement of something else.
@@ -183,10 +189,12 @@ try {
   console.log(`  ${verdict}`)
   if (top.length) console.log(top.map(([k, us]) => `  ${ms(us).toFixed(1).padStart(5)} ms/s  ${k}`).join('\n'))
   console.log(`  ${ms(other).toFixed(1).padStart(5)} ms/s  the browser and the framework`)
+  if (targetId) await send('Target.closeTarget', { targetId }).catch(() => {})
   clearTimeout(timer)
   cleanup()
   process.exit(0)
 } catch (e) {
+  if (targetId) await conn.send('Target.closeTarget', { targetId }).catch(() => {})
   console.error(`perf: ${e.message}`)
   cleanup()
   process.exit(1)

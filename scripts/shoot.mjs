@@ -44,11 +44,10 @@
 //
 // Drives Chrome over the DevTools protocol so the phone shot is a real 390px mobile
 // viewport, and waits for the page to say it is ready instead of sleeping.
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { classicShell, startChrome, stopChrome, waitReady } from './chrome.mjs'
+import { classicShell, connectChrome, waitReady } from './chrome.mjs'
 import { numberOf } from '../app/numbers.mjs'
 
 const args = process.argv.slice(2)
@@ -306,47 +305,38 @@ const fit = (n, ratio, fixed, most, high = SHEET) => {
 }
 
 mkdirSync(outDir, { recursive: true })
-// Tabs shooting at once. Measured on a 7-variant sheet (14 shots): 8.8 s one after the other, 4.7-4.9 s four at a time.
-const TABS = 4
-const profile = mkdtempSync(join(tmpdir(), 'proto-shoot-'))
-const chrome = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars'])
-const cleanup = () => {
-  stopChrome(chrome)
-  // Chrome can still be writing its profile for a moment after the kill.
-  try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* temp dir, the OS clears it */ }
+// Tabs shooting at once: 6 lets a 3-variant sheet (desktop + mobile) run in one wave.
+const TABS = 6
+// Infer sessionDir for warm headless Chrome reuse (explicit --session-dir, or parent of .proto/).
+const inferSessionDir = () => {
+  if (flags['session-dir']) return resolve(flags['session-dir'])
+  const abs = resolve(outDir)
+  const p = dirname(abs)
+  return basename(p) === '.proto' ? dirname(p) : null
 }
+const conn = await connectChrome(inferSessionDir(), { prefix: 'proto-shoot-' })
+const cleanup = () => conn.close()
 // A long sheet run (every prototype in a session) gets more time; the usual calls keep 3 minutes.
 const timer = setTimeout(() => { console.error('shoot: timed out'); cleanup(); process.exit(1) }, Math.max(180_000, routes.length * 6_000))
-// Chrome has a process group of its own, so a stop that reaches only this script must take it along.
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { cleanup(); process.exit(1) })
 
 try {
-  const wsUrl = await new Promise((ok, fail) => {
-    let buf = ''
-    chrome.stderr.on('data', d => { buf += d; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) ok(m[1]) })
-    chrome.on('exit', () => fail(new Error('Chrome exited before DevTools was ready')))
-  })
-  const ws = new WebSocket(wsUrl)
-  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail })
-  let nextId = 0
-  const pending = new Map()
-  ws.onmessage = e => {
-    const msg = JSON.parse(e.data)
-    if (msg.id && pending.has(msg.id)) {
-      const { ok, fail } = pending.get(msg.id)
-      pending.delete(msg.id)
-      msg.error ? fail(new Error(msg.error.message)) : ok(msg.result)
-    }
-  }
-  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
-    const id = ++nextId
-    pending.set(id, { ok, fail })
-    ws.send(JSON.stringify({ id, method, params, sessionId }))
-  })
+  const { send } = conn
   const sleep = ms => new Promise(r => setTimeout(r, ms))
   const inPage = sessionId => expression => send('Runtime.evaluate', { expression, returnByValue: true }, sessionId).then(r => r.result?.value)
   // A --click reaches inside the stage, and the copy picker's list of a line's options.
   const clickIn = sel => `(() => { const el = document.querySelector('[data-layers]').querySelector(${JSON.stringify(sel)}) ?? document.querySelector('[data-copy-list]')?.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el })()`
+  // Smart post-click settle: waits two frames, then until non-looping transitions/animations finish (capped at 400 ms).
+  const settleClick = sessionId => send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(r)), end = performance.now() + 400
+    await frame(); await frame()
+    while (performance.now() < end) {
+      const moving = document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+      if (!moving && [...document.images].every(i => i.complete)) break
+      await frame()
+    }
+    await frame()
+  })()` }, sessionId)
   // With --copy, waits until the bar under the stage has slid in and stopped growing (at most 2 s),
   // and says whether copy mode is on. A design with no copy options (no [data-copy]) has no copy
   // mode: no wait, and its shot is named as one at rest, with one line saying so.
@@ -368,13 +358,10 @@ try {
     if (!result.value && !plain.has(route)) { plain.add(route); console.error(`shoot: ${route} has no copy options (no [data-copy]), so it is shot without --copy`) }
     return result.value
   }
-  // Waits, at most 400 ms, until the page's images are in and nothing is still moving (the
-  // first crossfade, a design's entrance), then two frames. The first 200 ms always pass, so a
-  // reveal a design starts from a timer has begun by the time it is looked for. Looping
-  // animations (a spinner, a pulsing placeholder) never finish, so they don't count.
+  // Waits, at most 400 ms, until stylesheets, web fonts, images, and non-looping animations settle.
   const settle = sessionId => send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
     const frame = () => new Promise(r => requestAnimationFrame(r)), end = performance.now() + 400
-    await new Promise(r => setTimeout(r, 200))
+    await frame(); await frame()
     // A design's font() adds a Google Fonts stylesheet when its module runs. document.fonts.ready
     // resolves at once while that stylesheet is still on its way (no face is loading yet), so a
     // busy network shot the page in the fallback serif: wait for the sheets, then the faces.
@@ -386,28 +373,22 @@ try {
       if (!moving && [...document.images].every(i => i.complete)) break
       await frame()
     }
-    await frame(); await frame()
+    await frame()
   })()` }, sessionId)
-  // Renders a page of local images to one PNG: a tab of its own, every image decoded first, the
-  // whole page captured however tall it is. Every path in the page goes through pathToFileURL.
-  // prepare: an expression run once the images are decoded and before the page is measured.
+  // Renders a page of images to one PNG via Page.setDocumentContent (no temp HTML file or file:// round-trip).
   const compose = async (html, file, width, height, prepare = '') => {
-    const page = join(dirname(file), `.${basename(file, '.png')}.html`)
-    writeFileSync(page, html)
     const t = await send('Target.createTarget', { url: 'about:blank' })
     const { sessionId: sid } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true })
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sid)
-    await send('Page.navigate', { url: pathToFileURL(page).href }, sid)
+    await send('Page.setDocumentContent', { frameId: t.targetId, html }, sid)
     const { result: size } = await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
-      while (document.readyState !== 'complete') await new Promise(r => setTimeout(r, 50))
-      await Promise.all([...document.images].map(i => i.decode()))
+      await Promise.all([...document.images].map(i => i.complete ? i.decode().catch(() => {}) : new Promise(r => { i.onload = () => i.decode().catch(() => {}).then(r); i.onerror = r })))
       ${prepare}
       return [document.body.scrollWidth, document.body.scrollHeight]
     })()` }, sid)
     const [w, h] = size.value
     const sheet = await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: w, height: h, scale: 1 }, captureBeyondViewport: true }, sid)
     writeFileSync(file, Buffer.from(sheet.data, 'base64'))
-    rmSync(page)
     await send('Target.closeTarget', { targetId: t.targetId })
   }
 
@@ -468,7 +449,7 @@ try {
         const { data } = await send('Page.captureScreenshot', { format: 'png', clip: { x: cut.x, y: cut.y, width: cut.w, height: cut.h, scale: 1 } }, sessionId)
         const file = resolve(outDir, `${fileOf(route)}-${size.name}-at-${t}${sfx}.png`)
         writeFileSync(file, Buffer.from(data, 'base64'))
-        shots.push({ t, file })
+        shots.push({ t, file, dataUri: `data:image/png;base64,${data}` })
         if (!many) console.log(file)
       }
       const curves = many && await page('window.__protoMotion.curves(120)')
@@ -491,7 +472,7 @@ try {
         ${curves.tracks.map(tr => tr.lines.map((l, i) => `<path d="${path(l)}" fill="none" stroke="${tr.color}" stroke-width="${i ? 2 : 3}" stroke-opacity="${i ? 0.55 : 1}" stroke-linecap="round" stroke-linejoin="round"/>`).join('')).join('')}
         <text x="${X(0)}" y="${top - 2}" fill="#a1a1aa" font-size="15">0 s</text><text x="${X(D)}" y="${top - 2}" fill="#a1a1aa" font-size="15" text-anchor="end">${(D / 1000).toFixed(2)} s</text></svg>`
       const legend = curves.tracks.map(tr => `<div style="display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden"><span style="flex:none;width:16px;height:3px;border-radius:2px;background:${tr.color}"></span><span dir="auto" style="overflow:hidden;text-overflow:ellipsis">${esc(tr.name)} <span style="color:#a1a1aa">${esc(tr.props)}</span></span></div>`).join('')
-      const cell = ({ t, file }, i) => `<figure style="margin:0;width:${w}px"><figcaption style="height:${LABEL}px;display:flex;align-items:center;gap:10px"><b>${i + 1}</b><span style="color:#d4d4d8">${(t / 1000).toFixed(2)} s</span></figcaption><img src="${pathToFileURL(file).href}" style="display:block;width:${w}px;margin-top:${INNER}px;outline:1px solid #3f3f46"></figure>`
+      const cell = ({ t, file, dataUri }, i) => `<figure style="margin:0;width:${w}px"><figcaption style="height:${LABEL}px;display:flex;align-items:center;gap:10px"><b>${i + 1}</b><span style="color:#d4d4d8">${(t / 1000).toFixed(2)} s</span></figcaption><img src="${dataUri || pathToFileURL(file).href}" style="display:block;width:${w}px;margin-top:${INNER}px;outline:1px solid #3f3f46"></figure>`
       const head = `${route} · ${many} frames, ${(a / 1000).toFixed(2)}–${(b / 1000).toFixed(2)} s of a ${(D / 1000).toFixed(2)} s take`
       const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;padding:${PAD}px;width:max-content;background:#18181b;color:#fafafa;font:500 22px/1.2 system-ui,sans-serif">
         <div style="width:${width}px;height:${HEAD}px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600">${esc(head)}</div>
@@ -706,7 +687,8 @@ try {
           // that the sheet stays within 2000 px across).
           const refs = (p.images || []).filter(im => existsSync(im.file))
           if (refs.length) {
-            const fig = (label, src) => `<figure style="margin:0;flex:none"><figcaption style="height:${LABEL}px;display:flex;align-items:center;white-space:nowrap">${esc(label)}</figcaption><img data-fit src="${pathToFileURL(src).href}" style="display:block;height:600px;margin-top:${INNER}px;outline:1px solid #3f3f46"></figure>`
+            const dataUriOf = f => `data:image/png;base64,${readFileSync(f).toString('base64')}`
+            const fig = (label, src) => `<figure style="margin:0;flex:none"><figcaption style="height:${LABEL}px;display:flex;align-items:center;white-space:nowrap">${esc(label)}</figcaption><img data-fit src="${dataUriOf(src)}" style="display:block;height:600px;margin-top:${INNER}px;outline:1px solid #3f3f46"></figure>`
             const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;padding:${PAD}px;width:max-content;background:#18181b;color:#fafafa;font:500 22px/1.2 system-ui,sans-serif">
               <div style="max-width:1100px;height:${HEAD}px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600">${esc(`${p.batch}/${p.n} · ${p.route}${p.text ? ` · ${p.text.split('\n')[0]}` : ''}`)}</div>
               <div style="display:flex;gap:${GAP}px;align-items:flex-start">${fig('now', shot)}${refs.map((im, k) => fig(`reference ${k + 1}${im.name ? ` · ${im.name}` : ''}`, im.file)).join('')}</div></body>`
@@ -736,26 +718,26 @@ try {
     console.log(said.join('\n\n'))
   }
   if (pins) await shootPins()
-  // Every shot is a fresh tab, and most of its time is the page loading and settling, not Chrome
-  // working, so a few run at once. They are listed, and their sheet columns kept, in the order the
-  // loop used to take them (desktop before phone), whichever tab finishes first.
-  const jobs = (flags.ref || motion || pins ? [] : SIZES).flatMap((size, order) =>
-    routes.filter(r => size.mobile || size.every || !phoneOnly(r)).map(route => ({ size, route, order })))
+  // One tab per route (capturing desktop then resizing in-place to mobile cuts Chrome windows and
+  // Vite/React boots in half). Output order stays identical: all desktop shots, then all mobile shots.
+  const routeJobs = (flags.ref || motion || pins ? [] : routes).map((route, routeIdx) => ({
+    route,
+    routeIdx,
+    sizes: SIZES.map((size, order) => ({ size, order })).filter(({ size }) => size.mobile || size.every || !phoneOnly(route)),
+  }))
   const printed = []
-  const shootOne = async ({ size, route, order }, i) => {
-    // A fresh tab per shot: the page reads its route and theme only at load. Each in a window of
-    // its own and told it has focus: headless Chrome holds back the frames of a tab that is not in
-    // front, and with several open some waited 1-6 s for the design to say it was ready (5 s is
-    // when the page stops waiting, so a shot could catch it unfinished). Measured both ways.
+  const shootRoute = async ({ route, routeIdx, sizes }) => {
+    if (!sizes.length) return
+    const first = sizes[0].size
     const at = [performance.now()]
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
     await classicShell(send, sessionId)
     await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
     await send('Emulation.setDeviceMetricsOverride', {
-      width: size.width, height: size.height, deviceScaleFactor: size.deviceScaleFactor, mobile: size.mobile,
+      width: first.width, height: first.height, deviceScaleFactor: first.deviceScaleFactor, mobile: first.mobile,
     }, sessionId)
-    if (size.mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId)
+    if (first.mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId)
     const url = new URL(base)
     url.pathname = '/' + route.replace(/^\/+/, '')
     at.push(performance.now())
@@ -772,45 +754,56 @@ try {
     for (const sel of clicks) {
       const { result } = await send('Runtime.evaluate', { expression: clickIn(sel), returnByValue: true }, sessionId)
       if (!result.value) console.error(`shoot: nothing matches ${sel} on ${route}`)
-      await sleep(400)
+      await settleClick(sessionId)
     }
     at.push(performance.now())
-    // The stage, and the copy picker's bar under it when copy mode is on: together they are the
-    // stage's own size, so a shot in copy mode lines up with one at rest.
-    const { result: stage } = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
-      document.querySelector('[data-overlay]')?.style.setProperty('display', 'none')
-      const r = document.querySelector('[data-layers]').getBoundingClientRect()
-      const bar = document.querySelector('[data-copy-bar]')?.getBoundingClientRect().height ?? 0
-      return { x: r.x, y: r.y, width: r.width, height: r.height + bar, scale: 1 }
-    })()` }, sessionId)
-    const { data } = await send('Page.captureScreenshot', { format: 'png', clip: stage.value }, sessionId)
-    const file = resolve(outDir, `${fileOf(route)}-${size.name}${flags.copy && !copyOn ? suffix.replace('-copy', '') : suffix}.png`)
-    writeFileSync(file, Buffer.from(data, 'base64'))
-    // For a sheet, the singles are kept for it and summed up in one line after it. A phone
-    // prototype's sheet shows the phone alone, cut from its shot: in a phone-size page it sits
-    // small in the middle of the stage, and five of them uncut would be half their size.
-    if (sheets) {
-      const { result: phone } = phoneOnly(route) ? await send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
-        const r = document.querySelector('[data-layers] [data-phone]')?.getBoundingClientRect()
-        return r && { x: r.x, y: r.y, w: r.width, h: r.height }
-      })()` }, sessionId) : {}
-      const { x, y, width, height } = stage.value, p = phone?.value, m = 6
-      const [x0, y0] = p ? [Math.max(0, p.x - x - m), Math.max(0, p.y - y - m)] : [0, 0]
-      const [x1, y1] = p ? [Math.min(width, p.x - x + p.w + m), Math.min(height, p.y - y + p.h + m)] : [width, height]
-      taken.set(route, [...taken.get(route) || [], { order, file, x: x0, y: y0, w: x1 - x0, h: y1 - y0, full: width, px: (x1 - x0) * size.deviceScaleFactor }])
-    } else printed[i] = file
+
+    for (let sIdx = 0; sIdx < sizes.length; sIdx++) {
+      const { size, order } = sizes[sIdx]
+      if (sIdx > 0) {
+        await send('Emulation.setDeviceMetricsOverride', {
+          width: size.width, height: size.height, deviceScaleFactor: size.deviceScaleFactor, mobile: size.mobile,
+        }, sessionId)
+        if (size.mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, sessionId)
+        await send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
+          window.dispatchEvent(new Event('resize'))
+          const f = () => new Promise(r => requestAnimationFrame(r))
+          await f(); await f(); await f()
+        })()` }, sessionId)
+      }
+      const { result: stage } = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
+        document.querySelector('[data-overlay]')?.style.setProperty('display', 'none')
+        const r = document.querySelector('[data-layers]').getBoundingClientRect()
+        const bar = document.querySelector('[data-copy-bar]')?.getBoundingClientRect().height ?? 0
+        return { x: r.x, y: r.y, width: r.width, height: r.height + bar, scale: 1 }
+      })()` }, sessionId)
+      const { data } = await send('Page.captureScreenshot', { format: 'png', clip: stage.value }, sessionId)
+      const file = resolve(outDir, `${fileOf(route)}-${size.name}${flags.copy && !copyOn ? suffix.replace('-copy', '') : suffix}.png`)
+      writeFileSync(file, Buffer.from(data, 'base64'))
+      if (sheets) {
+        const { result: phone } = phoneOnly(route) ? await send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
+          const r = document.querySelector('[data-layers] [data-phone]')?.getBoundingClientRect()
+          return r && { x: r.x, y: r.y, w: r.width, h: r.height }
+        })()` }, sessionId) : {}
+        const { x, y, width, height } = stage.value, p = phone?.value, m = 6
+        const [x0, y0] = p ? [Math.max(0, p.x - x - m), Math.max(0, p.y - y - m)] : [0, 0]
+        const [x1, y1] = p ? [Math.min(width, p.x - x + p.w + m), Math.min(height, p.y - y + p.h + m)] : [width, height]
+        taken.set(route, [...taken.get(route) || [], { order, file, dataUri: `data:image/png;base64,${data}`, x: x0, y: y0, w: x1 - x0, h: y1 - y0, full: width, px: (x1 - x0) * size.deviceScaleFactor }])
+      } else {
+        printed[order * routes.length + routeIdx] = file
+      }
+    }
     at.push(performance.now())
-    // A shot normally takes under a second; a slow one says where its time went.
     if (at.at(-1) - at[0] > 3000) {
       const s = i => ((at[i + 1] - at[i]) / 1000).toFixed(1)
       const why = !ready ? ', the page never said it was ready' : at[2] - at[1] > 4900 ? ', the page stopped waiting for the design after 5 s' : ''
-      console.error(`shoot: slow ${fileOf(route)} ${size.name} ${((at.at(-1) - at[0]) / 1000).toFixed(1)}s (new tab ${s(0)}s, page ready ${s(1)}s${why}, settle ${s(2)}s, clicks ${s(3)}s, capture ${s(4)}s)`)
+      console.error(`shoot: slow ${fileOf(route)} ${first.name} ${((at.at(-1) - at[0]) / 1000).toFixed(1)}s (new tab ${s(0)}s, page ready ${s(1)}s${why}, settle ${s(2)}s, clicks ${s(3)}s, capture ${s(4)}s)`)
     }
     await send('Target.closeTarget', { targetId })
   }
   let next = 0
-  await Promise.all(Array.from({ length: Math.min(TABS, jobs.length) }, async () => {
-    while (next < jobs.length) { const i = next++; await shootOne(jobs[i], i) }
+  await Promise.all(Array.from({ length: Math.min(TABS, routeJobs.length) }, async () => {
+    while (next < routeJobs.length) { const i = next++; await shootRoute(routeJobs[i]) }
   }))
   for (const shots of taken.values()) shots.sort((x, y) => x.order - y.order)
   printed.forEach(f => f && console.log(f))
@@ -829,7 +822,7 @@ try {
       await settle(sessionId)
       for (const sel of clicks) {
         await send('Runtime.evaluate', { expression: clickIn(sel) }, sessionId)
-        await sleep(400)
+        await settleClick(sessionId)
       }
       // The screen alone: the phone's rounded corners would hide what the reference shows there.
       const { result: box } = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => {
@@ -848,10 +841,12 @@ try {
       // Three panels at one height: the variant, the reference, and the variant at half opacity
       // over the reference, where any shift in size or position shows as a double edge.
       const H = 1100
-      const img = (src, extra = '') => `<img src="${pathToFileURL(src).href}" style="height:${H}px;display:block;${extra}">`
+      const refDataUri = `data:image/png;base64,${readFileSync(flags.ref).toString('base64')}`
+      const screenDataUri = `data:image/png;base64,${data}`
+      const img = (src, extra = '') => `<img src="${src}" style="height:${H}px;display:block;${extra}">`
       const panel = (label, body) => `<figure style="margin:0"><figcaption style="margin:0 0 12px">${label}</figcaption><div style="position:relative;height:${H}px;width:max-content">${body}</div></figure>`
       const html = `<!doctype html><body style="margin:0;padding:24px;display:flex;gap:24px;width:max-content;background:#18181b;color:#fff;font:600 22px system-ui">${
-        panel('Variant', img(screen))}${panel(vs.label, img(flags.ref))}${panel('Overlay', img(flags.ref) + img(screen, 'position:absolute;inset:0 auto auto 0;opacity:.5'))}</body>`
+        panel('Variant', img(screenDataUri))}${panel(vs.label, img(refDataUri))}${panel('Overlay', img(refDataUri) + img(screenDataUri, 'position:absolute;inset:0 auto auto 0;opacity:.5'))}</body>`
       const file = resolve(outDir, `${fileOf(route)}-${vs.name}.png`)
       await compose(html, file, 2400, H + 120)
       console.log(file)
@@ -875,7 +870,7 @@ try {
       const { w, cols: across } = fit(part.length, ratio, fixed, most)
       const width = across * w + (across - 1) * GAP
       // A shot at the column's width, or the part of it a phone prototype's sheet shows.
-      const img = (s, picked) => { const k = w / s.w; return `<div style="width:${w}px;height:${Math.round(s.h * k)}px;margin-top:${INNER}px;overflow:hidden;outline:${picked ? '3px solid #34d399' : '1px solid #3f3f46'}"><img src="${pathToFileURL(s.file).href}" style="display:block;width:${s.full * k}px;margin:${-s.y * k}px 0 0 ${-s.x * k}px"></div>` }
+      const img = (s, picked) => { const k = w / s.w; return `<div style="width:${w}px;height:${Math.round(s.h * k)}px;margin-top:${INNER}px;overflow:hidden;outline:${picked ? '3px solid #34d399' : '1px solid #3f3f46'}"><img src="${s.dataUri || pathToFileURL(s.file).href}" style="display:block;width:${s.full * k}px;margin:${-s.y * k}px 0 0 ${-s.x * k}px"></div>` }
       const cell = c => `<figure style="margin:0;width:${w}px"><figcaption style="height:${LABEL}px;display:flex;align-items:center;gap:10px;white-space:nowrap"><b>${numberOf(c.id) ? `#${numberOf(c.id)}` : esc(c.id)}</b><span dir="auto" style="min-width:0;overflow:hidden;text-overflow:ellipsis;color:#d4d4d8">${esc(c.name)}</span>${
         c.id === p.picked ? '<span style="flex:none;margin-inline-start:auto;padding:3px 10px;border-radius:99px;background:#065f46;color:#d1fae5;font-size:16px">Picked</span>' : ''}</figcaption>${c.shots.map(s => img(s, c.id === p.picked)).join('')}</figure>`
       const head = [p.title, p.note, pages > 1 && `${i + 1} of ${pages}`].filter(Boolean).map(esc).join(' · ')
@@ -891,7 +886,7 @@ try {
     const singles = [...taken.values()].flat().map(s => basename(s.file))
     console.log(`${singles.length} single shot${singles.length === 1 ? '' : 's'} in ${resolve(outDir)} (${singles.slice(0, 2).join(', ')} …): open one only for a detail`)
   }
-  ws.close()
+  cleanup()
 } catch (err) {
   console.error('shoot:', err.message)
   process.exitCode = 1

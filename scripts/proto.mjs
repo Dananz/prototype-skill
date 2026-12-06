@@ -125,6 +125,7 @@ import { writeBrief } from '../app/brief.mjs'
 import { report as reportShared } from '../app/share/owner.mjs'
 import { sharedLines } from '../app/share/viewer-text.mjs'
 import { BASE, SHELL, STACKS, installApp, syncApp } from './app-sync.mjs'
+import { ensureWarmChrome, stopWarmChrome } from './chrome.mjs'
 import { skillUpdate } from './self-update.mjs'
 import { legacySessions, locked as lockApp, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
@@ -535,6 +536,8 @@ async function up() {
     }
   }
   if (s.url !== url || s.localUrl !== localUrl) patchSession(dir, { url, localUrl })
+  // Pre-warm headless Chrome in the background (detached, ~2 ms) so first shoot/compare/perf is instant.
+  ensureWarmChrome(dir)
   console.log(`url ${url}`)
   console.log(`link ${linkFor(url)}`)
   if (url !== localUrl) console.log(`local ${localUrl}`)
@@ -1246,6 +1249,7 @@ function archive() {
 }
 
 async function stop(dir = sessionDir(), reason = 'stopped') {
+  stopWarmChrome(dir)
   const s = readSession(dir)
   if (!s) return
   if (alive(s.pid)) await kill(s.pid)
@@ -1422,7 +1426,7 @@ async function shoot() {
   rtlCheck(dir, routes)
   const phones = new Set(routes.map(r => r.split('/')[0]).filter(slug => readMeta(dir, slug)?.kind === 'phone'))
   if (phones.size) extra.push(`--phone=${[...phones].join(',')}`)
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...routes.map(r => r || '/'), ...extra], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...routes.map(r => r || '/'), `--session-dir=${dir}`, ...extra], { stdio: 'inherit' })
   if (spec) rmSync(spec, { force: true })
   process.exit(r.status ?? 1)
 }
@@ -1495,7 +1499,7 @@ async function shootPin(dir, s, out) {
   mkdirSync(out, { recursive: true })
   const spec = join(out, `.pin-${process.pid}.json`)
   writeJson(spec, pins)
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...pins.map(p => p.route), `--pin=${spec}`], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...pins.map(p => p.route), `--session-dir=${dir}`, `--pin=${spec}`], { stdio: 'inherit' })
   rmSync(spec, { force: true })
   process.exit(r.status ?? 1)
 }
@@ -2539,7 +2543,7 @@ async function compare() {
   const extra = [`--ref=${ref}`, ...['el', 'size'].filter(k => typeof flags[k] === 'string').map(k => `--${k}=${flags[k]}`)]
   argv.forEach((a, i) => { if (a === '--click' && argv[i + 1]) extra.push(`--click=${argv[i + 1]}`); else if (a.startsWith('--click=')) extra.push(a) })
   const out = resolve(flags.out || join(dir, '.proto', 'shots'))
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'compare.mjs'), s.localUrl, out, route, ...extra], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'compare.mjs'), s.localUrl, out, route, `--session-dir=${dir}`, ...extra], { stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 
@@ -2556,7 +2560,7 @@ async function perf() {
   const extra = ['drag', 'size', 'dpr', 'hz', 'seconds'].filter(k => typeof flags[k] === 'string').map(k => `--${k}=${flags[k]}`)
   if (flags.size !== undefined && !/^\d+x\d+$/.test(String(flags.size))) die('--size is a viewport in CSS px: --size 1440x900')
   argv.forEach((a, i) => { if (a === '--click' && argv[i + 1]) extra.push(`--click=${argv[i + 1]}`); else if (a.startsWith('--click=')) extra.push(a) })
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'perf.mjs'), s.localUrl, route, ...extra], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'perf.mjs'), s.localUrl, route, `--session-dir=${dir}`, ...extra], { stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 
