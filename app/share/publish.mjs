@@ -174,17 +174,33 @@ async function built({ sessionDir, scope, info, yes, notes = [] }) {
  */
 export async function publishShare({ sessionDir, session, host, token, scope, title, message, yes, notes, fork = true, fetch }) {
   const words = messageOf(message) ?? null
+  const api = client(host, token, fetch ? { fetch } : {})
+  // Prepare the OG card image in parallel with the Vite build so sharp + SVG render add zero critical-path time.
+  const cardPromise = (async () => {
+    try {
+      const sharp = loadSharp()
+      if (!sharp) return null
+      const me = await api.owner().catch(() => null)
+      const owner = me?.login ? me : { name: host.owner || '' }
+      const jpeg = await cardImage({ title, owner, lang: session.lang, sharp })
+      return { jpeg, hash: createHash('sha256').update(jpeg).digest('hex').slice(0, 16) }
+    } catch { return null }
+  })()
   const { b, review, stop, src } = await built({ sessionDir, scope, info: { title, owner: host.owner || '', version: 1, card: cardOf(host), fork }, yes, notes })
   if (stop) return stop
-  let id, version, api
+  let id, version
   try {
-    api = client(host, token, fetch ? { fetch } : {})
     id = await api.create()
     ;({ version } = await api.put(id, b.gz, metaFor(session, sessionDir, scope, title, words ? { message: words } : {})))
   } catch (e) { src.drop(); throw e }
   src.keep(id, version)
-  const cardHash = await sendCard(api, host, id, title, session.lang)
-  const entry = { id, host: host.name, title, scope, version, publishedAt: new Date().toISOString(), sourceHash: src.hash, ...(words ? { message: words } : {}), ...(cardHash ? { cardHash } : {}), ...(fork ? {} : { noFork: true }) }
+  let cardHash
+  const card = await cardPromise
+  if (card) {
+    try { await api.card(id, card.jpeg); cardHash = card.hash } catch { /* non-fatal */ }
+  }
+  const cardKey = `${title}|${session.lang || 'en'}|${host.owner || ''}`
+  const entry = { id, host: host.name, title, scope, version, publishedAt: new Date().toISOString(), sourceHash: src.hash, ...(words ? { message: words } : {}), ...(cardHash ? { cardHash, cardKey } : {}), ...(fork ? {} : { noFork: true }) }
   writeShares(sessionDir, [...readShares(sessionDir).filter(e => e.id !== id), entry])
   return { ok: true, entry, link: linkOf(host, id), review }
 }
@@ -211,8 +227,9 @@ export async function updateShare({ sessionDir, session, host, token, id, note, 
     ;({ version } = await api.put(id, b.gz, metaFor(session, sessionDir, entry.scope, entry.title, { ...(text ? { note: text } : {}), ...(words !== undefined ? { message: words } : {}) }, entry)))
   } catch (e) { src.drop(); throw e }
   src.keep(id, version)
-  const cardHash = await sendCard(api, host, id, entry.title, session.lang, entry.cardHash)
-  const next = { ...entry, version, publishedAt: new Date().toISOString(), sourceHash: src.hash, ...(text ? { note: text } : {}), ...(words ? { message: words } : {}), ...(cardHash ? { cardHash } : {}) }
+  const cardKey = `${entry.title}|${session.lang || 'en'}|${host.owner || ''}`
+  const cardHash = entry.cardHash && entry.cardKey === cardKey ? entry.cardHash : await sendCard(api, host, id, entry.title, session.lang, entry.cardHash)
+  const next = { ...entry, version, publishedAt: new Date().toISOString(), sourceHash: src.hash, ...(text ? { note: text } : {}), ...(words ? { message: words } : {}), ...(cardHash ? { cardHash, cardKey } : {}) }
   if (!text) delete next.note
   if (forkable) delete next.noFork
   else next.noFork = true

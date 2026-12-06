@@ -7,11 +7,12 @@
 // on its own: no poll, no refresh when the page asks for the tray, no host listing. The smoke's own
 // session runs that way, so it can never reach the owner's real host or Keychain; what the person
 // does (publish, send, reply) still goes out.
+import { buildShare } from './build.mjs'
 import { SIGN_IN_FIRST, client, clientFor, defaultHost, dismiss, flush, forget, getToken, hostHealth, hostNamed, isLocal, linkOf, meLinkOf, mergeTray, outboxFile, pollOnce, queue, readShares, sendComments, setupHint, signIn, trayItems, trayView } from './owner.mjs'
 import { changedSince, changedVariants, disableShare, messageOf, protosOf, publishShare, removeShare, titleOf, updateShare } from './publish.mjs'
 import { ShareError, parseScope } from './scope.mjs'
 import { spawn } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const PAGE_FRESH = 10 * 60e3 // a page pinged this recently counts as a person there
@@ -383,6 +384,22 @@ export function shareServer({ root, session, receive, emit, pollMs = pollEvery(p
       dismiss(root, c.id, c.share.id, data.off !== true)
       tell()
       return { ok: true, tray: trayView(root) }
+    },
+    // Loopback-only fast build endpoint used by CLI `proto share` to reuse this warm Vite process.
+    async buildRaw(data) {
+      if (!data?.scope || !data?.info || typeof data?.outDir !== 'string') throw failure(400, 'send { scope, info, outDir }')
+      const built = await buildShare({ sessionDir: root, scope: data.scope, info: data.info, localOnly: true })
+      writeFileSync(join(data.outDir, 'share.html'), built.html)
+      writeFileSync(join(data.outDir, 'share.html.gz'), built.gz)
+      return {
+        rawBytes: built.rawBytes,
+        gzBytes: built.gzBytes,
+        review: built.review,
+        warnings: built.warnings,
+        files: built.files,
+        started: built.started,
+        ended: built.ended,
+      }
     },
   }
 
