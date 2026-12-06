@@ -18,7 +18,7 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
    - **If `proto up` or `proto inbox` prints `not listening`, `hostAction`, or `retrying`, OR you are closing/finishing/reopening feedback → read `references/listener.md` immediately** before building or ending the turn.
    - **If it already prints `persistent listener (...); listening` (or an active background wait) → keep it active; do NOT read `references/listener.md`, do NOT run `proto inbox --reconcile`, and never add polling, a second listener, or a helper thread.**
 5. **Send one live link for the current task** as soon as `proto add` prints it (keep `?c=`). Never repeat links unless asked.
-6. **Visual/interaction QA uses `proto shoot` only:** Use `proto shoot <route> [--click "<css>"] [--state <id>] [--size WxH] [--theme dark]` to test clicks, toggles, forms, and layouts (<1 s). Never launch Playwright/Puppeteer or probe local server ports.
+6. **Visual/interaction QA uses `proto shoot` only:** Use `proto shoot <route> [--click "<css>"] [--state <id>] [--size WxH] [--theme dark]` to test clicks, toggles, forms, and layouts (<1 s). **Never** launch Playwright/Puppeteer MCP, probe local ports, `rg scripts/`, or read unrelated memory/team files during a prototype run.
 
 ## Fast Route by Request Type (load only the reference you need)
 
@@ -40,7 +40,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
    - If the output ends with `; listening` → **skip `references/listener.md` and skip `--reconcile`**.
    - Skip `references/comments.md` unless a comment contains `action:`, `from a link`, `at:`, `view:`, or `shared:`.
    - Only read additional files if a file was too large to be printed by `proto inbox --ask`. (If you didn't pass `--ask`, run `proto ask --to <slug>/<letter> --each …` before editing.)
-2. **Small changes stay in place:** When a request asks for other values of a single element (color, icon, size, weight, words, visibility), leave 2–8 options in place via `useCopy` (`data-copy`) or `useTweaks` (`data-tweak`) on the working variant instead of creating new prototypes (`references/variants.md`).
+2. **Small changes stay in place:** Only when the user asks for *options/alternatives* on one element (e.g. "try a few colors/wordings", "give me options")—NOT a single explicit value change like `Change "X" to "Y"`—leave 2–8 options in place via `useCopy` (`data-copy`) or `useTweaks` (`data-tweak`) on the working variant instead of creating new prototypes (`references/variants.md`).
 3. **Apply all edits in ONE patch pass:** Use targeted patch/diff edits—never rewrite whole files when a focused edit suffices. Fix any layout push/overlap in the same pass. A comment on a `shared:` component edits only that single use (pass a prop) unless the user said "all/every".
 4. **Verify once + batch reply:**
    - Run ONE verification shot (`proto shoot --pin <batch>/<n>` for pinned visual details, `proto shoot <route> [--click "<css>"]` for layout/toggles/new components, or `proto shoot <slug> --sheet` for multi-variant batches; skip shooting if purely non-visual) and inspect it.
@@ -49,44 +49,46 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 
 ---
 
-## New Prototype Flow (Flows A, C, D, E)
+## New Prototype Flow (Flows A, C, D, E — Target: 5–6 Turns Total)
 
-### 1. Start & add fast (target: visible design within ~30 s)
+### Turn 1: Start, add, and load craft together (1st visible design target: <20 s)
 
-- Chain startup cleanly when creating a new prototype:
-  1. Run `proto up --name "<title>" --lang <en|he>` (follow `references/listener.md` if it says `not listening`).
-  2. **Vague new product from scratch** (no Current, no kit, no brand, open brief, and user didn't say "just build"): read `references/intake.md` and run `proto intake set <questions.json>`, send the session link, and **stop**—do not plan or build until answers arrive.
-  3. **Existing product redesign:** Check `proto kit`, read `references/current-match.md`, match `A:Current` against its reference (`proto shoot --ref` + `proto compare` to ~2% pixel error) and save the kit before building B+.
-  4. **New product:** Run `proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH]` and `proto fonts [--hebrew]` (you can chain `proto add … && proto fonts` in one command!). Send the printed direct prototype link immediately.
+1. **Vague new product from scratch** (no Current, no kit, no brand, open brief, and user didn't say "just build"): read `references/intake.md`, run `proto up … && proto intake set <questions.json>`, send the session link, and **stop** until answers arrive.
+2. **Existing product redesign:** Check `proto kit`, read `references/current-match.md` (skip `references/craft.md`), match `A:Current` (<2% error via `proto compare`), save the kit, then build B+.
+3. **New product (default):** Read `references/craft.md` AND run **one chained startup command**:
+   ```sh
+   proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
+   ```
+   (Preserve exploration count: user's count if given; else **5 for a screen/flow**, 3 for a component/section, 2 for a binary choice.)
+   - **Send the printed direct prototype link immediately** (keep `?c=`).
+   - `proto add --fonts` already creates `<session-dir>/.proto/briefs/`, prints the exact `brief <path>`, variant file paths, and font catalog—do **not** `cat meta.ts` or `cat A.tsx`!
 
-### 2. Plan fast, deliver first usable direction, then explore
+### Turn 2: Brief + `proto plan` + Variant #1 live (HMR)
 
-- **First usable output: one complete, high-quality direction.** Keep real-product grounding, exact Current/reference match, real tokens/assets/chrome, working interactions, responsive layout, and visual QA.
-- **Preserve exploration count:** User's count if given; else **5 for a screen or a flow**, 3 for a component/section, 2 for a binary choice. Every direction must vary something structural (not just color/spacing). Rearranging adds no invented features (mark any new capability with `data-diff` and `"New:"` in `about`).
-- **No unrequested extras on the initial pass:** Do not author `useHints`, scenario tours, or `useCopy` alternatives on the initial pass unless explicitly asked. Keep working demo values/empty/loading/error states and `data-shoot` only for QA/state selectors.
-- **Look & brief:** Read `references/craft.md`. Write `<session-dir>/.proto/briefs/<slug>.json` (inside `.prototypes/_project/.proto/briefs/`, NOT project root: `{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … } }`) with title faces strictly from `proto fonts` and run `proto plan <slug>`.
-- **Build live in passes (HMR visibility):** Replace each placeholder file whole, one at a time, so the user watches variants land cleanly. Every save must render (valid JSX, existing imports only).
-  - Write your first direction's hero right away, then finish its sections and interactions.
-  - **Parallel subagents for 3+ remaining variants:** Once your first hero is on screen (or Current matches), launch one subagent per remaining variant in one message (short prompt + `"Read references/direction.md first and follow it."`). Without subagents, build each variant cleanly in turn.
-  - For photo-led subjects with an available image tool and no project images, read `references/images.md` and generate all directions' assets in one request into `src/assets/<slug>-<letter>-<what>` (variants use `image()` from `src/images.ts`).
-  - Use `font('Family:wght@…')` from `src/fonts.ts` (never restyle the shell via `@theme`), Phosphor icons (`@phosphor-icons/react`), Base UI with `container={rootRef}`, Tailwind classes, responsive >=360px, touch targets >=36px (44px primary), `h-full` or `min-h-full` (`<Fit>` for fixed-size screens). Add `about` and `states` to `meta.ts` and `data-opened-by` on popups/menus/drawers.
-  - Mark each finished variant with `proto done <slug>/<letter>`.
+- Write `<session-dir>/.proto/briefs/<slug>.json` (`{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … } }`, title faces strictly from `proto fonts`, avoiding stock palettes), run `proto plan <slug>`, AND write complete `A.tsx` (replacing its placeholder whole so the user sees a complete, high-craft direction live immediately).
+- **No unrequested extras on the initial pass:** Do not author `useHints`, scenario tours, or `useCopy` alternatives unless explicitly asked. Keep working interactions, empty/loading/error states, and `data-shoot` for QA/state selectors.
+- **Photo-led subjects with an available image tool:** Read `references/images.md` and generate assets into `src/assets/<slug>-<letter>-<what>` (use `image()` from `../../images`). Skip if no image tool is available.
 
-### 3. Visual QA: Critic + 2 rounds + `proto perf`
+### Turn 3: Remaining variants + `meta.ts` + first contact sheet
+
+- Write all remaining variants (`B.tsx`..`E.tsx`), replacing each placeholder whole so HMR shows each land cleanly. (For 3+ remaining variants, you may launch one subagent per variant in one message with `"Read references/direction.md first"`, or write them cleanly in one batched pass.)
+- Rules for every variant: `font('Family:wght@…')` from `../../fonts` (never restyle the shell via `@theme`), Phosphor icons (`@phosphor-icons/react`), Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, touch targets >=36 px (44 px primary), `h-full` or `min-h-full` (`<Fit>` for fixed-size screens), `data-opened-by` on popups/menus/drawers, and `data-diff` + `"New:"` in `about` for any added capability on a rearrangement.
+- Update `meta.ts` optional fields directly (valid JSON export: `"about": { "A": "…", "B": "…" }`, `"states": [{ "id": "open", "label": "Open", "click": "[data-shoot=trigger]" }]`), then run **one chained command**:
+  ```sh
+  proto done <slug> && proto shoot <slug> --sheet
+  ```
+  (Add `--theme dark` if dark mode, and `--state <id>` for key states.)
+
+### Turn 4 & 5: Visual QA — Critic + 2 Defect Rounds + Recommend
 
 Never skip visual QA, contact sheets, critic, or perf checks:
-1. Run `proto shoot <slug> --sheet` (plus `--theme dark` if dark mode, and `--state <id>` for key states). Read `<slug>-sheet.png` (open a single shot only for small details).
-2. **Critic pass** (`references/craft.md` section 10): Review all directions with fresh eyes (one subagent on the session's model when available, else a dedicated separate review pass), apply the top 3 concrete fixes per direction.
-3. **Defect rounds (2 rounds default):** Fix alignment, hierarchy, mobile overflow, clipping, contrast, and craft defaults; re-shoot `<slug> --sheet` after the last round.
-4. **Smooth motion/interaction bar (only when animated/draggable):** Run `proto perf <slug>/<letter> [--drag "<css>"]` **only** when a variant has continuous animation, canvas, chart, ticker, or pointer-dragged controls—keep a `"smooth"` verdict. Skip `proto perf` on static cards, layouts, and forms.
-
-### 4. Recommend & reply
-
-Save your recommendation in the page before replying (never pick Current; `--why` <=140 chars, each take <=70 chars):
-```sh
-proto recommend <slug> <number> --why "<one sentence, <=20 words>" 1 "<take <=10 words>" 2 "<take>" …
-```
-Reply concisely with: direct link (if not sent yet), `-vs-ref.png` (if Current) + final `-sheet.png` (absolute path), one short line per variant, and your pick in plain language.
+1. **Turn 4 (Critic + Round 1):** Inspect `<slug>-sheet.png` (open a single shot only for small details). Run the **Critic pass** (`references/craft.md` section 10: distinctive + right-for-subject scores, top 3 concrete fixes per direction, section-3 defaults). Apply Round 1 fixes across all affected variants in **one** edit pass, then run `proto shoot <slug> --sheet`.
+2. **Turn 5 (Round 2 + Finish):** Inspect the updated `<slug>-sheet.png`, apply Round 2 polish fixes (alignment, hierarchy, mobile 360 px fit, clipping, contrast), then run **one chained finish command**:
+   ```sh
+   proto shoot <slug> --sheet && proto done <slug> && proto recommend <slug> <number> --why "<<=140 chars>" 1 "<take <=70 chars>" 2 "<take>" …
+   ```
+   (Never pick Current. Run `proto perf <slug>/<letter> [--drag "<css>"]` **only** when a variant has continuous animation, canvas, chart, ticker, or pointer-dragged controls—keep `"smooth"`. Skip `proto perf` on static pages/cards/forms. Do **not** run a trailing `proto inbox` at the end of a new build.)
+3. Reply concisely with: direct link (if not sent yet), `-vs-ref.png` (if Current) + final `-sheet.png` (absolute path), one short line per variant, and your pick in plain language.
 
 ---
 

@@ -103,15 +103,21 @@ try {
     await t.ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
     r = await t.ev(box)
   }
-  const shot = (await send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 }, captureBeyondViewport: true }, t.sessionId)).data
+  const cx = Math.floor(r.x), cy = Math.floor(r.y)
+  const cw = Math.ceil(r.x + r.width) - cx, ch = Math.ceil(r.y + r.height) - cy
+  const shot = (await send('Page.captureScreenshot', { format: 'png', clip: { x: cx, y: cy, width: cw, height: ch, scale: 1 }, captureBeyondViewport: true }, t.sessionId)).data
+  const sx = Math.max(0, Math.round((r.x - cx) * scale)), sy = Math.max(0, Math.round((r.y - cy) * scale))
+  const sw = Math.max(1, Math.round(r.width * scale)), sh = Math.max(1, Math.round(r.height * scale))
 
-  // Compare in the same tab's OffscreenCanvas (no extra tab creation).
+  // Compare in the same tab's OffscreenCanvas (no extra tab creation); exact subpixel crop avoids 1px floor shift.
   const res = await t.ev(`(async () => {
     const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src })
     const [ri, bi] = await Promise.all([load('data:image/png;base64,${refB64}'), load('data:image/png;base64,${shot}')])
     const W = ri.width, H = ri.height
-    const px = img => { const cv = new OffscreenCanvas(W, H), g = cv.getContext('2d'); g.drawImage(img, 0, 0, W, H); return g.getImageData(0, 0, W, H).data }
-    const a = px(ri), b = px(bi), N = W * H
+    const sx = Math.min(${sx}, Math.max(0, bi.width - 1)), sy = Math.min(${sy}, Math.max(0, bi.height - 1))
+    const sw = Math.min(${sw}, bi.width - sx), sh = Math.min(${sh}, bi.height - sy)
+    const px = (img, x, y, w, h) => { const cv = new OffscreenCanvas(W, H), g = cv.getContext('2d'); g.drawImage(img, x, y, w, h, 0, 0, W, H); return g.getImageData(0, 0, W, H).data }
+    const a = px(ri, 0, 0, ri.width, ri.height), b = px(bi, sx, sy, sw, sh), N = W * H
     const off = new Uint8Array(N), seen = new Uint8Array(N), diff = new Uint8ClampedArray(N * 4)
     let sum = 0, cnt = 0, bad = 0
     for (let i = 0; i < N; i++) {
@@ -130,11 +136,11 @@ try {
     // The sheet: reference, build, difference x4, with a 6 px rule between.
     const sheet = new OffscreenCanvas(W, H * 3 + 12), g = sheet.getContext('2d')
     g.fillStyle = '#3c3c3c'; g.fillRect(0, 0, W, H * 3 + 12)
-    g.drawImage(ri, 0, 0, W, H); g.drawImage(bi, 0, H + 6, W, H)
+    g.drawImage(ri, 0, 0, W, H); g.drawImage(bi, sx, sy, sw, sh, 0, H + 6, W, H)
     g.putImageData(new ImageData(diff, W, H), 0, 2 * H + 12)
     const blob = await sheet.convertToBlob({ type: 'image/png' })
     const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-    return { off: 100 * bad / Math.max(1, cnt), mean: sum / Math.max(1, cnt * 3), cols, thirds, size: [bi.width, bi.height], sheet: btoa(bin) }
+    return { off: 100 * bad / Math.max(1, cnt), mean: sum / Math.max(1, cnt * 3), cols, thirds, size: [sw, sh], sheet: btoa(bin) }
   })()`)
 
   const name = route.replace(/^\/+/, '').replace(/\//g, '-') + (flags.el ? '-' + flags.el.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') : '')

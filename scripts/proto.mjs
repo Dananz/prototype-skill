@@ -698,6 +698,7 @@ function addFiles() {
     if (!flags.screen && design.k.screen) set.screen = design.k.screen
   }
   mkdirSync(pdir, { recursive: true })
+  mkdirSync(join(dir, '.proto', 'briefs'), { recursive: true })
   const stub = readFileSync(join(APP, 'stubs', kit.stub), 'utf8')
   // A saved Current is A, first in the list, whether or not --variants named it.
   if (flags.current && !current().variants.A && !list.some(e => e.split(':')[0] === 'A')) added.A = 'Current'
@@ -742,8 +743,10 @@ function addFiles() {
     patchSession(dir, now => ({ building: { ...now.building, ...Object.fromEntries(fresh.map(id => [`${slug}/${id}`, at])) } }))
   }
   console.log(`${pdir}: ${Object.keys(meta.variants).map(id => `${id}.${kit.ext}`).join(' ') || 'no variants'}`)
+  console.log(`brief ${join(dir, '.proto', 'briefs', `${slug}.json`)}`)
   if (s.url) console.log(linkFor(s.url, slug))
   if (kit.slot && typeof meta.from === 'string' && meta.from.includes('/') && !meta.slot && !meta.referenceOnly) console.log(`assignment needed: if these variants replace part of ${meta.from}, wrap that element in <Slot> and connect ${slug} with --from ${meta.from} --slot <id> before presenting them. Use --reference-only only for a separate design that uses the parent as a reference.`)
+  if (flags.fonts) { console.log(''); fonts(!!flags.hebrew || s.lang === 'he') }
   return slug
 }
 
@@ -3072,14 +3075,14 @@ function handoffDesign() {
 // ---------- fonts ----------
 // The pairings in references/fonts.json, checked against Google Fonts. --draw picks at random, so
 // two sessions with the same brief don't land on the same faces; no family appears twice in a draw.
-function fonts() {
+function fonts(hebrew = !!flags.hebrew) {
   const cat = readJson(join(SKILL, 'references', 'fonts.json'), null) || die('references/fonts.json is missing')
-  for (const p of cat.pairings.filter(p => p.script === (flags.hebrew ? 'hebrew' : 'latin'))) {
+  for (const p of cat.pairings.filter(p => p.script === (hebrew ? 'hebrew' : 'latin'))) {
     const roles = ['display', 'body', 'utility'].filter(r => p[r])
     console.log(`${p.mood} (${p.script}): ${roles.map(r => p[r].family).join(' / ')}`)
     console.log(`  font(${[...new Set(roles.map(r => p[r].spec))].map(s => `'${s}'`).join(', ')})`)
   }
-  if (flags.hebrew) console.log(`\nEvery Google family with Hebrew: ${cat.hebrew.join(', ')}`)
+  if (hebrew) console.log(`\nEvery Google family with Hebrew: ${cat.hebrew.join(', ')}`)
   console.log(`\nNever for a title: ${(cat.neverTitle || []).map(n => n.family).join(', ')}`)
 }
 
