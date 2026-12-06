@@ -59,7 +59,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
    ```sh
    cat "<skill-dir>/references/craft.md" && proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
    ```
-   (Preserve exploration count: user's count if given; else **5 for a screen/flow**, 3 for a component/section, 2 for a binary choice.)
+   (Preserve exploration count: user's count if given; else **5 for a screen or a flow**, 3 for a component/section, 2 for a binary choice.)
    - **Send the printed direct prototype link immediately** (keep `?c=`).
    - Do **not** `cat meta.ts` or `cat A.tsx`—paths and `brief <path>` are already printed.
 
@@ -69,8 +69,8 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
   `{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … }, states?: [{ id, name, click: ["[data-shoot=…]"] }] }`
   (title faces strictly from `proto fonts`, avoiding stock palettes; `proto plan <slug>` automatically writes `about` and `states` into `meta.ts`—do **not** `cat` or manually edit `meta.ts`!).
 - Put shared realistic domain data & types **once** in `src/protos/<slug>/data.ts` (pure data only—never shared styling or layout, so every direction keeps its own distinct visual identity, palette, type, and structure).
-- Run `proto plan <slug>` AND write complete `A.tsx` directly (~100–160 crisp lines importing `./data`, replacing its placeholder whole—never write throwaway `/tmp/*.py` generator scripts).
-- **No unrequested extras on the initial pass:** Do not author `useHints`, scenario tours, or `useCopy` alternatives unless explicitly asked. Keep working interactions, empty/loading/error states, and `data-shoot` for QA/state selectors.
+- **First usable output: one complete, high-quality direction** (keep real-product grounding, exact Current/reference match, working interactions, and visual QA): run `proto plan <slug>` AND write complete `A.tsx` directly (~100–160 crisp lines importing `./data`, replacing its placeholder whole—never write throwaway `/tmp/*.py` generator scripts).
+- **No unrequested extras on the initial pass:** Do not author `useHints`, scenario tours, or `useCopy` alternatives on the initial pass unless explicitly asked. Keep working interactions, empty/loading/error states, and `data-shoot` for QA/state selectors.
 - **Photo-led subjects with an available image tool:** Read `references/images.md` and generate assets into `src/assets/<slug>-<letter>-<what>` (use `image()` from `../../images`). Skip if no image tool is available.
 
 ### Turn 3: Remaining variants + first contact sheet
