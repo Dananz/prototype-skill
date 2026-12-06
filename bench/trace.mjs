@@ -1,0 +1,229 @@
+// Parses Claude Code `--output-format stream-json --verbose` traces into structured latency,
+// token, tool-call, file-rewrite, skill/reference-load, and Phase 1 profiling metrics.
+import { existsSync, statSync } from 'node:fs'
+import { basename, join } from 'node:path'
+
+const tsOf = obj => {
+  const s = obj?.timestamp || obj?.written_at
+  return s ? Date.parse(s) : null
+}
+
+// Classify a Bash command string into a profiling bucket.
+function classifyBash(cmd = '') {
+  const s = String(cmd)
+  const m = s.match(/proto\.mjs["']?\s+([a-z-]+)(?:\s+(.*))?/)
+  if (!m) return 'bash:other'
+  const sub = m[1]
+  const rest = m[2] || ''
+  if (sub === 'shoot') {
+    if (rest.includes('--sheet')) return 'proto:shoot-sheet'
+    if (rest.includes('--ref')) return 'proto:shoot-ref'
+    if (rest.includes('--pin')) return 'proto:shoot-pin'
+    return 'proto:shoot-single'
+  }
+  return `proto:${sub}`
+}
+
+export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [], initialFiles = new Set() }) {
+  const lines = String(ndjson || '').split('\n').filter(Boolean)
+  const events = []
+  for (const l of lines) {
+    try { events.push(JSON.parse(l)) } catch { /* ignore non-JSON stderr noise */ }
+  }
+
+  let resultEvt = null
+  let firstTs = startMs
+  let lastTs = startMs
+  const toolStarts = new Map() // tool_use_id -> { name, input, ts, parent }
+  const toolCounts = {}
+  const toolDurations = {}
+  const bashByCmd = {}
+
+  let totalToolCalls = 0
+  let filesCreated = 0
+  let filesRewritten = 0
+  let filesEdited = 0
+  const seenWrittenFiles = new Set()
+
+  // Skill & references loading
+  const skillFile = join(skillDir, 'SKILL.md')
+  const skillSize = existsSync(skillFile) ? statSync(skillFile).size : 0
+  let skillBytesLoaded = 0
+  const refFilesLoaded = new Map() // filename -> bytes
+
+  // First visible / usable milestones
+  let timeToLinkMs = null
+  let timeToFirstVisibleMs = null
+  let timeToUsablePreviewMs = null
+
+  // API thinking vs tool execution
+  let lastEndOfUserTurnTs = null
+  let apiThinkingMs = 0
+
+  for (const ev of events) {
+    const t = tsOf(ev)
+    if (t && (!firstTs || t < firstTs)) firstTs = t
+    if (t && t > lastTs) lastTs = t
+
+    if (ev.type === 'system' && ev.subtype === 'init') {
+      if (t) {
+        firstTs = startMs || t
+        lastEndOfUserTurnTs = t
+      }
+      // Invoking /prototype:prototype expands SKILL.md directly into the initial prompt!
+      if (skillBytesLoaded === 0) skillBytesLoaded = skillSize
+    }
+
+    if (ev.type === 'assistant' && ev.message?.content) {
+      if (t && lastEndOfUserTurnTs && !ev.parent_tool_use_id) {
+        const dt = t - lastEndOfUserTurnTs
+        if (dt > 0 && dt < 600_000) apiThinkingMs += dt
+        lastEndOfUserTurnTs = null
+      }
+      for (const blk of ev.message.content) {
+        if (blk.type !== 'tool_use') continue
+        totalToolCalls++
+        const name = blk.name
+        toolCounts[name] = (toolCounts[name] || 0) + 1
+        toolStarts.set(blk.id, { name, input: blk.input || {}, ts: t, parent: ev.parent_tool_use_id || null })
+
+        // Track file edits vs full rewrites
+        if (name === 'Edit') {
+          filesEdited++
+          const fp = String(blk.input?.file_path || '')
+          if (fp.includes('/src/protos/') && !fp.endsWith('meta.ts') && t && timeToFirstVisibleMs === null) {
+            timeToFirstVisibleMs = Math.max(0, t - startMs)
+          }
+        } else if (name === 'Write') {
+          const fp = String(blk.input?.file_path || '')
+          const content = String(blk.input?.content || '')
+          if (seenWrittenFiles.has(fp) || initialFiles.has(fp)) {
+            filesRewritten++
+          } else {
+            filesCreated++
+          }
+          seenWrittenFiles.add(fp)
+          if (/\/src\/protos\/[^/]+\/[A-Z]+\.(tsx|vue)$/.test(fp) && !content.includes('Building…') && t) {
+            if (timeToFirstVisibleMs === null) timeToFirstVisibleMs = Math.max(0, t - startMs)
+            if (timeToUsablePreviewMs === null) timeToUsablePreviewMs = Math.max(0, t - startMs)
+          }
+        } else if (name === 'Read') {
+          const fp = String(blk.input?.file_path || '')
+          if (fp.endsWith('/SKILL.md') || fp === 'SKILL.md') {
+            skillBytesLoaded = Math.max(skillBytesLoaded, skillSize)
+          } else if (fp.includes('/references/')) {
+            const rf = basename(fp)
+            const full = join(skillDir, 'references', rf)
+            if (existsSync(full)) refFilesLoaded.set(rf, statSync(full).size)
+          }
+        } else if (name === 'Skill') {
+          if (String(blk.input?.skill || '').includes('prototype')) {
+            skillBytesLoaded = Math.max(skillBytesLoaded, skillSize)
+          }
+        }
+      }
+    }
+
+    if (ev.type === 'user' && ev.message?.content) {
+      const blocks = Array.isArray(ev.message.content) ? ev.message.content : []
+      for (const blk of blocks) {
+        if (blk.type !== 'tool_result') continue
+        const started = toolStarts.get(blk.tool_use_id)
+        if (!started) continue
+        const dt = t && started.ts ? Math.max(0, t - started.ts) : 0
+        if (!started.parent) {
+          toolDurations[started.name] = (toolDurations[started.name] || 0) + dt
+          if (started.name === 'Bash') {
+            const bucket = classifyBash(started.input?.command)
+            bashByCmd[bucket] = (bashByCmd[bucket] || 0) + dt
+            const out = typeof blk.content === 'string'
+              ? blk.content
+              : Array.isArray(blk.content)
+                ? blk.content.map(c => c.text || '').join('\n')
+                : ''
+            // Detect when `proto add` prints a live link
+            if (bucket === 'proto:add' && /https?:\/\/\S+/.test(out) && t && timeToLinkMs === null) {
+              timeToLinkMs = Math.max(0, t - startMs)
+            }
+            // Detect references read via bash (cat/sed/head)
+            const cmdStr = String(started.input?.command || '')
+            for (const m of cmdStr.matchAll(/references\/([a-z0-9._-]+)/gi)) {
+              const rf = m[1]
+              const full = join(skillDir, 'references', rf)
+              if (existsSync(full)) refFilesLoaded.set(rf, statSync(full).size)
+            }
+          }
+        }
+      }
+      if (t && !ev.parent_tool_use_id) lastEndOfUserTurnTs = t
+    }
+
+    if (ev.type === 'result') resultEvt = ev
+  }
+
+  // Refine milestones with filesystem observer events (more accurate than tool_use timestamps)
+  for (const fse of fsEvents) {
+    if (fse.kind === 'first_visible' && (timeToFirstVisibleMs === null || fse.ms < timeToFirstVisibleMs)) {
+      timeToFirstVisibleMs = fse.ms
+    }
+    if (fse.kind === 'usable_preview' && (timeToUsablePreviewMs === null || fse.ms < timeToUsablePreviewMs)) {
+      timeToUsablePreviewMs = fse.ms
+    }
+  }
+
+  // Aggregate tokens across main + all subagent models
+  let tokensInUncached = 0
+  let tokensCacheCreate = 0
+  let tokensCacheRead = 0
+  let tokensOut = 0
+  let thinkingTokens = 0
+  const modelUsage = resultEvt?.modelUsage || {}
+  for (const mu of Object.values(modelUsage)) {
+    tokensInUncached += mu.inputTokens || 0
+    tokensCacheCreate += mu.cacheCreationInputTokens || 0
+    tokensCacheRead += mu.cacheReadInputTokens || 0
+    tokensOut += mu.outputTokens || 0
+    thinkingTokens += mu.thinkingTokens || 0
+  }
+  const tokensIn = tokensInUncached + tokensCacheCreate + tokensCacheRead
+  const totalWallMs = resultEvt?.duration_ms ?? Math.max(0, lastTs - startMs)
+
+  const refBytesLoaded = [...refFilesLoaded.values()].reduce((a, b) => a + b, 0)
+
+  return {
+    ok: resultEvt ? !resultEvt.is_error : false,
+    num_turns: resultEvt?.num_turns ?? 0,
+    total_wall_ms: Math.round(totalWallMs),
+    duration_api_ms: Math.round(resultEvt?.duration_api_ms ?? apiThinkingMs),
+    time_to_link_ms: timeToLinkMs,
+    time_to_first_visible_ms: timeToFirstVisibleMs,
+    time_to_usable_preview_ms: timeToUsablePreviewMs ?? timeToFirstVisibleMs,
+    tokens_in: tokensIn,
+    tokens_in_uncached: tokensInUncached + tokensCacheCreate,
+    tokens_cache_read: tokensCacheRead,
+    tokens_out: tokensOut,
+    thinking_tokens: thinkingTokens,
+    cost_usd: Number((resultEvt?.total_cost_usd || 0).toFixed(4)),
+    tool_calls: totalToolCalls,
+    tool_counts: toolCounts,
+    files_created: filesCreated,
+    files_rewritten: filesRewritten,
+    files_edited: filesEdited,
+    skill_bytes_loaded: skillBytesLoaded,
+    ref_bytes_loaded: refBytesLoaded,
+    ref_files_loaded: [...refFilesLoaded.keys()].sort(),
+    subagents_spawned: resultEvt?.subagent_stats?.spawned ?? 0,
+    profile: {
+      api_thinking_ms: Math.round(apiThinkingMs),
+      tool_durations_ms: toolDurations,
+      bash_by_cmd_ms: bashByCmd,
+    },
+  }
+}
+
+export function median(values) {
+  const nums = values.filter(v => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b)
+  if (!nums.length) return null
+  const mid = Math.floor(nums.length / 2)
+  return nums.length % 2 ? nums[mid] : Math.round((nums[mid - 1] + nums[mid]) / 2)
+}
