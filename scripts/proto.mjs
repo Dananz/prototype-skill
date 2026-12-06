@@ -109,7 +109,7 @@
 // Optional PROTO_AGENT_PID (or CLAUDE_PID) identifies the long-lived agent for comment recovery.
 
 import { execFile, spawn, spawnSync } from 'node:child_process'
-import { adoptListener, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
+import { adoptListener, clearDeliveredError, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -2200,6 +2200,77 @@ const ASK_AS = {
 const tweakValue = v => typeof v === 'boolean' ? (v ? 'on' : 'off') : JSON.stringify(v)
 const tweakShown = t => `${t.label} = ${tweakValue(t.value)} (default ${tweakValue(t.was)})`
 
+// Compact full source context for small variant files + direct local ./ imports referenced by a batch,
+// so comment edits rarely need a separate file-read round-trip. Capped so large files never bloat output.
+function printBatchContext(dir, live) {
+  const base = join(dir, 'src', 'protos')
+  const rels = []
+  const addRel = rel => { if (rel && !rels.includes(rel)) rels.push(rel) }
+  for (const c of live) {
+    if (c.from || c.action) continue
+    if (c.target?.src) {
+      const m = String(c.target.src).match(/^(.*):\d+$/)
+      if (m) addRel(m[1])
+    } else if (c.route?.includes('/')) {
+      const [slug, letter] = c.route.split('/')
+      for (const ext of ['tsx', 'vue', 'jsx']) {
+        const rel = `${slug}/${letter}.${ext}`
+        if (existsSync(join(base, rel))) { addRel(rel); break }
+      }
+    }
+  }
+  // Also include direct local sibling imports (e.g. `./parts` -> `<slug>/parts.tsx`) once per batch.
+  for (const rel of [...rels]) {
+    let text
+    try { text = readFileSync(join(base, rel), 'utf8') } catch { continue }
+    const folder = dirname(rel)
+    for (const m of text.matchAll(/from\s+['"]\.\/([\w-]+)(?:\.[a-z]+)?['"]/g)) {
+      for (const ext of ['tsx', 'ts', 'vue', 'jsx', 'js']) {
+        const cand = `${folder}/${m[1]}.${ext}`
+        if (existsSync(join(base, cand))) { addRel(cand); break }
+      }
+    }
+  }
+  let budget = 320
+  const blocks = []
+  for (const rel of rels) {
+    let lines
+    try { lines = readFileSync(join(base, rel), 'utf8').split(/\r?\n/) } catch { continue }
+    if (lines.length > 160 || lines.length > budget) continue
+    budget -= lines.length
+    const w = String(lines.length).length
+    blocks.push(`--- src/protos/${rel} (${lines.length} lines) ---\n` + lines.map((l, i) => `${String(i + 1).padStart(w)}| ${l}`).join('\n'))
+  }
+  if (blocks.length) console.log(`\nSource files for this batch (already loaded; edit directly without re-reading):\n${blocks.join('\n\n')}`)
+}
+
+function recordBatchAsks(dir, batches) {
+  const byRoute = new Map()
+  for (const b of batches) {
+    for (const c of b.comments || []) {
+      if (c.withdrawn || c.action || !c.route?.includes('/') || !c.text?.trim()) continue
+      const [slug, letter] = c.route.split('/')
+      const key = `${slug}/${letter}`
+      if (!byRoute.has(key)) byRoute.set(key, [])
+      byRoute.get(key).push(c.text.trim())
+    }
+  }
+  if (!byRoute.size) return
+  const summary = []
+  const at = new Date().toISOString()
+  for (const [route, texts] of byRoute) {
+    let t
+    try { t = target(dir, route) } catch { continue }
+    const key = `${t.proto}/${t.variant}`
+    own(dir, t.proto)
+    keepVersion(dir, t, texts, at)
+    patchSession(dir, now => ({ asks: { ...now.asks, [key]: [...(now.asks?.[key] || []), ...texts.map(text => ({ at, text }))] } }))
+    const n = versionsOf(dir, t.proto, t.variant).length
+    summary.push(`${key} (${texts.length} ask${texts.length === 1 ? '' : 's'}${n ? `, ${n} version${n === 1 ? '' : 's'} kept` : ''})`)
+  }
+  if (summary.length) console.log(`asks recorded: ${summary.join(', ')} (no need to run proto ask again)`)
+}
+
 function printBatch(dir, b) {
   const vp = b.viewport ? ` · page ${b.viewport.w}x${b.viewport.h}${b.viewport.phone ? ' (phone)' : ''}` : ''
   // A comment the user deleted in the page after sending it is withdrawn: left out, only counted.
@@ -2247,6 +2318,7 @@ function printBatch(dir, b) {
       : `   with @${i + 1}: ${t.source ? `${t.source.proto}/${t.source.variant}${t.source.state ? `/${t.source.state}` : ''} · ` : ''}${t.region ? `region ${t.region.x},${t.region.y} ${t.region.w}x${t.region.h} (dragged out with the mouse; its picture is attached) in ` : ''}${where(t)}`)
     for (const img of c.images || []) console.log(`   image: ${join(inboxDir(dir), 'taken', b.id, img.file)}${img.name ? `  (${img.name})` : ''}`)
   }
+  printBatchContext(dir, live)
   if (live.some(c => c.target && !c.action)) console.log(`\nSee one as the user saw it (their page size, the way to it opened, beside their pictures): proto shoot --pin ${b.id}/<n>`)
   console.log(`\nReply to all at once: proto reply ${b.id} 1 "…" 2 "…" … --done   (or ${b.id}/<n> "…" for one, ${b.id} "…" for the batch). Each reply: one line, at most 10 words, no values unless asked.\n`)
 }
@@ -2381,7 +2453,9 @@ async function inbox() {
   if (!flags.wait) {
     const lost = orphans(dir)
     const got = [...lost, ...take(dir)]
+    if (got.length && !batchesIn(dir, 'new').length) clearDeliveredError(dir, sessionId())
     await sharedTaken(dir, got)
+    if (flags.ask && got.length) recordBatchAsks(dir, got)
     got.forEach(b => printBatch(dir, b))
     if (!got.length) console.log('no new comments')
     stillOpen(dir, got.map(b => b.id))
@@ -2507,6 +2581,10 @@ async function reply() {
   })
   // Done on the host too, for comments from links: their viewers see "Done". Only the status goes.
   await reportShared(dir, shared, 'done')
+  if (flags.done) {
+    const waiting = batchesIn(dir, 'new').length
+    console.log(waiting ? `inbox: ${waiting} new batch${waiting === 1 ? '' : 'es'} waiting — run proto inbox` : 'inbox: 0 new batches waiting')
+  }
 }
 
 // Comments taken and not done, which the page still shows as "Claude is on it": printed when

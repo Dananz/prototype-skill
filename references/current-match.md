@@ -2,6 +2,8 @@
 
 When changing something that already exists (a screen, tab, or component), variant **A is "Current"**: a faithful rebuild of what ships today, close enough that the user cannot tell it from a screenshot of the real app at a glance. Every other variant starts as a copy of Current and changes only what its direction is about.
 
+> **Speed rule:** Do **not** read `references/craft.md` while matching Current (or for a 2-variant Current + alternative redesign that stays in the product's design system). Chain `proto up … && proto add …` in one command, send the live link immediately, and skip `proto perf` unless a variant has animation, canvas, or drag.
+
 ## 1. Check the project's design kit first
 
 Run `proto kit` (`proto up` also prints a line per kit). A kit stores matched `src/theme.css`, shared chrome (`parts`), extra packages, phone screen size, saved Currents, and `design-system.md`.
@@ -29,16 +31,16 @@ proto add <slug> --title "…" --variants "A:Current,B:…" --kit [--current <sc
 5. **Device size:** Pass `--screen <w>x<h>` in points for phone references (e.g. `--screen 402x874` for iPhone 17).
 6. **CSS isolation tip (avoids wasted compare rounds):** The prototype shell loads Tailwind Preflight, which sets `line-height: 1.5` and Tailwind's default font stack on `html`/`body`. On Current's root element, explicitly set `lineHeight: 'normal'` (or the source's exact `line-height`), exact `fontFamily`, and `boxSizing: 'border-box'` on your very first write so typography and element heights match the reference immediately on try 1.
 7. **Match loop (target <= ~2% pixel error):**
-   Write `A.tsx` matching the source + reference, then run:
+   Write `A.tsx` matching the source + reference, then run `proto compare` first (it renders reference, build, and 4x diff plus exact % error in ~0.55 s):
    ```sh
-   proto shoot <slug>/A --ref .proto/ref/<slug>/<file>.png && proto compare <slug>/A --ref .proto/ref/<slug>/<file>.png [--el "<css>"]
+   proto compare <slug>/A --ref .proto/ref/<slug>/<file>.png [--el "<css>"]
    ```
-   Inspect `<slug>-A-vs-ref.png` and `<slug>-A-compare.png` (and column/third error numbers). Fix any real differences, re-run `proto compare` until pixel error is under ~2% (or two tries in a row stop lowering it), then run `proto done <slug>/A`.
-8. **Save the kit immediately after Current matches:**
+   Inspect `<slug>-A-compare.png` (and column/third error numbers). Fix any real differences and re-run `proto compare` until pixel error is under ~2% (or two tries in a row stop lowering it). Once matched, chain the `-vs-ref.png` overlay, `done`, and kit save in **one** command:
+8. **Save the kit immediately after Current matches (one chained call):**
    ```sh
-   proto kit save <slug> --sources <theme and chrome source files> && proto kit screen <screen> <slug>/A --sources <screen component files>
+   proto shoot <slug>/A --ref .proto/ref/<slug>/<file>.png && proto done <slug>/A && proto kit save <slug> --sources <theme and chrome source files> && proto kit screen <screen> <slug>/A --sources <screen component files>
    ```
-   Fill in the printed `design-system.md` concisely (product, key tokens, invented values, parts, pitfalls).
+   Fill in the printed `design-system.md` concisely (product, key tokens, invented values, parts, pitfalls). Then write variant B+ directly (no `proto plan` needed when staying in the product's design system), verify with `proto shoot <slug> --sheet` (plus `--click` if testing toggles), polish, and finish with `proto done <slug>/B && proto recommend <slug> …`.
 
 ## 3. Reusable region specs (for multi-round rebuilds)
 

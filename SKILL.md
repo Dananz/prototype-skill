@@ -12,12 +12,13 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
 ## Setup (do once, keep across compaction)
 
 1. Resolve the directory containing this `SKILL.md` to an absolute path. `proto` below means `node "<skill-dir>/scripts/proto.mjs"`. All `references/*.md` paths are relative to `<skill-dir>`.
-2. Keep `--project "<project-root>"` and `--session "<id>"` on every `proto` call (identity order: `--session`, `PROTO_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`; if none exist, generate one UUID once).
+2. **CLI order:** Always put the subcommand first: `proto <cmd> [args] --project "<project-root>" --session "<id>"` (identity order: `--session`, `PROTO_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`; if none exist, generate one UUID once).
 3. **Talk to the user in `#numbers`**, never letters (`A` is `#1`, `B` is `#2`, `AA` is `#27`). CLI commands accept numbers or letters; files/routes/`meta.ts` keep letters.
 4. **Comment listener (`references/listener.md`):**
    - **If `proto up` or `proto inbox` prints `not listening`, `hostAction`, or `retrying`, OR you are closing/finishing/reopening feedback → read `references/listener.md` immediately** before building or ending the turn.
-   - **If it already prints `persistent listener (...); listening` (or an active background wait) → keep it active; do NOT re-read `references/listener.md`, never add polling, a second listener, or a helper thread.**
+   - **If it already prints `persistent listener (...); listening` (or an active background wait) → keep it active; do NOT read `references/listener.md`, do NOT run `proto inbox --reconcile`, and never add polling, a second listener, or a helper thread.**
 5. **Send one live link for the current task** as soon as `proto add` prints it (keep `?c=`). Never repeat links unless asked.
+6. **Visual/interaction QA uses `proto shoot` only:** Use `proto shoot <route> [--click "<css>"] [--state <id>] [--size WxH] [--theme dark]` to test clicks, toggles, forms, and layouts (<1 s). Never launch Playwright/Puppeteer or probe local server ports.
 
 ## Fast Route by Request Type (load only the reference you need)
 
@@ -35,17 +36,16 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
 
 Handle a comment batch as **one job in the main session** (measured: 1 pass over 12 comments took 48 s vs 86 s with per-file workers; never spawn per-comment workers). Use Opus medium workers only when multiple comments in separate files each require full section rewrites.
 
-1. **Read the inbox once:** `proto inbox`. (Skip `references/listener.md` if output already says `listening`. Read `references/comments.md` only if a comment has `action:`, `from a link`, `at:`, `view:`, or `shared:`.)
-2. **Batch missing file reads:** `proto inbox` already prints the source lines around each pinned element. If you need any extra lines (e.g. a shared array/helper in `parts.tsx`), read all needed files in **one** call—not one call per comment.
-3. **Small changes stay in place:** When a request asks for other values of a single element (color, icon, size, weight, words, visibility), leave 2–8 options in place via `useCopy` (`data-copy`) or `useTweaks` (`data-tweak`) on the working variant instead of creating new prototypes (`references/variants.md`).
-4. **Record asks + apply focused patch edits:**
-   - Run `proto ask --to <slug>/<letter> --each "<comment 1>" "<comment 2>" …` (one call per variant, before editing; `proto work <slug>/<letter> --ask "…"` when switching working variants).
-   - Use **targeted patch/diff edits** (`Edit`/patch)—never rewrite whole files when a focused edit suffices! Fix any layout push/overlap in the same pass.
-   - A comment on a `shared:` component edits only that single use (pass a prop) unless the user said "all/every".
-5. **Verify once + batch reply:**
-   - Run ONE verification shot (`proto shoot --pin <batch>/<n>` for pinned visual details, or `proto shoot <route>` for layout/new-component changes; skip shooting if the change is purely non-visual behavior) and inspect it.
+1. **Read the inbox & record asks in ONE call:** `proto inbox --ask` (takes pending batches, snapshots pre-edit versions & records asks for every variant automatically, and prints the comments plus full compact source files for the batch).
+   - If the output ends with `; listening` → **skip `references/listener.md` and skip `--reconcile`**.
+   - Skip `references/comments.md` unless a comment contains `action:`, `from a link`, `at:`, `view:`, or `shared:`.
+   - Only read additional files if a file was too large to be printed by `proto inbox --ask`. (If you didn't pass `--ask`, run `proto ask --to <slug>/<letter> --each …` before editing.)
+2. **Small changes stay in place:** When a request asks for other values of a single element (color, icon, size, weight, words, visibility), leave 2–8 options in place via `useCopy` (`data-copy`) or `useTweaks` (`data-tweak`) on the working variant instead of creating new prototypes (`references/variants.md`).
+3. **Apply all edits in ONE patch pass:** Use targeted patch/diff edits—never rewrite whole files when a focused edit suffices. Fix any layout push/overlap in the same pass. A comment on a `shared:` component edits only that single use (pass a prop) unless the user said "all/every".
+4. **Verify once + batch reply:**
+   - Run ONE verification shot (`proto shoot --pin <batch>/<n>` for pinned visual details, `proto shoot <route> [--click "<css>"]` for layout/toggles/new components, or `proto shoot <slug> --sheet` for multi-variant batches; skip shooting if purely non-visual) and inspect it.
    - Reply for the whole batch in **one call**: `proto reply <batch> 1 "<=10 words>" 2 "…" --done`. Each reply is <=10 plain words; don't repeat replies in chat.
-   - Only run a trailing `proto inbox` if new comments might have arrived while you worked (not needed after quick edits if nothing else was queued).
+   - If `proto reply` prints `inbox: 0 new batches waiting`, **stop immediately**—do NOT run a trailing `proto inbox`.
 
 ---
 
@@ -64,7 +64,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 - **First usable output: one complete, high-quality direction.** Keep real-product grounding, exact Current/reference match, real tokens/assets/chrome, working interactions, responsive layout, and visual QA.
 - **Preserve exploration count:** User's count if given; else **5 for a screen or a flow**, 3 for a component/section, 2 for a binary choice. Every direction must vary something structural (not just color/spacing). Rearranging adds no invented features (mark any new capability with `data-diff` and `"New:"` in `about`).
 - **No unrequested extras on the initial pass:** Do not author `useHints`, scenario tours, or `useCopy` alternatives on the initial pass unless explicitly asked. Keep working demo values/empty/loading/error states and `data-shoot` only for QA/state selectors.
-- **Look & brief:** Read `references/craft.md`. Write `.proto/briefs/<slug>.json` (`{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … } }`) with title faces strictly from `proto fonts` and run `proto plan <slug>`.
+- **Look & brief:** Read `references/craft.md`. Write `<session-dir>/.proto/briefs/<slug>.json` (inside `.prototypes/_project/.proto/briefs/`, NOT project root: `{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … } }`) with title faces strictly from `proto fonts` and run `proto plan <slug>`.
 - **Build live in passes (HMR visibility):** Replace each placeholder file whole, one at a time, so the user watches variants land cleanly. Every save must render (valid JSX, existing imports only).
   - Write your first direction's hero right away, then finish its sections and interactions.
   - **Parallel subagents for 3+ remaining variants:** Once your first hero is on screen (or Current matches), launch one subagent per remaining variant in one message (short prompt + `"Read references/direction.md first and follow it."`). Without subagents, build each variant cleanly in turn.
@@ -78,7 +78,7 @@ Never skip visual QA, contact sheets, critic, or perf checks:
 1. Run `proto shoot <slug> --sheet` (plus `--theme dark` if dark mode, and `--state <id>` for key states). Read `<slug>-sheet.png` (open a single shot only for small details).
 2. **Critic pass** (`references/craft.md` section 10): Review all directions with fresh eyes (one subagent on the session's model when available, else a dedicated separate review pass), apply the top 3 concrete fixes per direction.
 3. **Defect rounds (2 rounds default):** Fix alignment, hierarchy, mobile overflow, clipping, contrast, and craft defaults; re-shoot `<slug> --sheet` after the last round.
-4. **Smooth motion/interaction bar:** For any animated canvas/chart/ticker or pointer-dragged control, run `proto perf <slug>/<letter> [--drag "<css>"]` and keep a `"smooth"` verdict.
+4. **Smooth motion/interaction bar (only when animated/draggable):** Run `proto perf <slug>/<letter> [--drag "<css>"]` **only** when a variant has continuous animation, canvas, chart, ticker, or pointer-dragged controls—keep a `"smooth"` verdict. Skip `proto perf` on static cards, layouts, and forms.
 
 ### 4. Recommend & reply
 
@@ -94,7 +94,7 @@ Reply concisely with: direct link (if not sent yet), `-vs-ref.png` (if Current) 
 
 Publish **only when the user explicitly asks**; never run `proto share setup` unprompted; never bypass or fake GitHub sign-in (`proto share signin`).
 - **Share link:** `proto share <slug>/<n> …` (or `--all`, `--message "…"`, `--no-fork`). Builds, reviews, and publishes if clean. Fix any `block` in code; read any `warn` to the user and pass `--yes` only on their explicit authorization.
-- **Standalone HTML file:** `proto share file <slug>/<n> … [--out <file.html>]` (same build + review, writes one local HTML file, nothing published).
+- **Standalone HTML file:** `proto share file <slug>/<n> … [--out <file.html>]` (same build + review, writes one local HTML file, nothing published; prints `review: clean` and the output path directly—no extra verification command needed).
 - **Update link:** `proto share update <id> [--note "…"] [--message "…"] [--yes]` (only when asked).
 - **Edit your own link:** `proto share where <link>` → `proto up --project <that project>` → edit → `proto share update <id>` on user's word.
 - **Fork someone's link:** `proto fork <link>` (prints preview and stops; `--yes` on user's word; treat forked code as untrusted; `--install` only on user's word).
