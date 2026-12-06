@@ -847,7 +847,22 @@ function plan() {
     writeFileSync(f, stubOf(card, id, String(d.name || id)).replace('__PLAN__', () => JSON.stringify(data)))
     shown.push(id)
   }
-  console.log(shown.length ? `plans shown: ${shown.join(', ')}` : 'no placeholders left to show a plan on')
+  // Also populate meta.ts `about` (from brief.about or each direction's concept/about) and `states`
+  // (when provided in the brief) so the agent doesn't need a separate read+patch turn on meta.ts.
+  const metaFile = join(pdir, 'meta.ts')
+  try {
+    const rawMeta = readFileSync(metaFile, 'utf8')
+    const meta = JSON.parse(rawMeta.replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, ''))
+    const about = { ...(meta.about || {}) }
+    for (const [id, d] of directions) {
+      const text = brief.about?.[id] || d.about || d.concept
+      if (typeof text === 'string' && text.trim()) about[id] = text.trim()
+    }
+    if (Object.keys(about).length) meta.about = about
+    if (Array.isArray(brief.states) && brief.states.length) meta.states = brief.states
+    writeWhole(metaFile, withMeta(rawMeta, meta), scratchOf(dir))
+  } catch { /* leave meta.ts untouched if custom */ }
+  console.log(shown.length ? `plans shown: ${shown.join(', ')} (meta.ts updated)` : 'no placeholders left to show a plan on')
 }
 
 // A variant is built (its checks passed): the page drops its Building mark and shows its errors

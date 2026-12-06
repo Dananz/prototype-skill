@@ -49,35 +49,40 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 
 ---
 
-## New Prototype Flow (Flows A, C, D, E — Target: 5–6 Turns Total)
+## New Prototype Flow (Flows A, C, D, E — Target: 5 Turns Total)
 
-### Turn 1: Start, add, and load craft together (1st visible design target: <20 s)
+### Turn 1: Load craft + start + add + fonts in ONE command (1st visible target: <15 s)
 
 1. **Vague new product from scratch** (no Current, no kit, no brand, open brief, and user didn't say "just build"): read `references/intake.md`, run `proto up … && proto intake set <questions.json>`, send the session link, and **stop** until answers arrive.
 2. **Existing product redesign:** Check `proto kit`, read `references/current-match.md` (skip `references/craft.md`), match `A:Current` (<2% error via `proto compare`), save the kit, then build B+.
-3. **New product (default):** Read `references/craft.md` AND run **one chained startup command**:
+3. **New product (default):** Run **one single chained command** (loads craft rules, boots server, scaffolds variants, creates briefs dir, prints link + font catalog):
    ```sh
-   proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
+   cat "<skill-dir>/references/craft.md" && proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
    ```
    (Preserve exploration count: user's count if given; else **5 for a screen/flow**, 3 for a component/section, 2 for a binary choice.)
    - **Send the printed direct prototype link immediately** (keep `?c=`).
-   - `proto add --fonts` already creates `<session-dir>/.proto/briefs/`, prints the exact `brief <path>`, variant file paths, and font catalog—do **not** `cat meta.ts` or `cat A.tsx`!
+   - Do **not** `cat meta.ts` or `cat A.tsx`—paths and `brief <path>` are already printed.
 
-### Turn 2: Brief + `proto plan` + Variant #1 live (HMR)
+### Turn 2: Brief + shared `data.ts` + `proto plan` + Variant #1 live (HMR)
 
-- Write `<session-dir>/.proto/briefs/<slug>.json` (`{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … } }`, title faces strictly from `proto fonts`, avoiding stock palettes), run `proto plan <slug>`, AND write complete `A.tsx` (replacing its placeholder whole so the user sees a complete, high-craft direction live immediately).
+- Write `<session-dir>/.proto/briefs/<slug>.json`:
+  `{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … }, states?: [{ id, name, click: ["[data-shoot=…]"] }] }`
+  (title faces strictly from `proto fonts`, avoiding stock palettes; `proto plan <slug>` automatically writes `about` and `states` into `meta.ts`—do **not** `cat` or manually edit `meta.ts`!).
+- Put shared realistic domain data & types **once** in `src/protos/<slug>/data.ts` (pure data only—never shared styling or layout, so every direction keeps its own distinct visual identity, palette, type, and structure).
+- Run `proto plan <slug>` AND write complete `A.tsx` directly (~100–160 crisp lines importing `./data`, replacing its placeholder whole—never write throwaway `/tmp/*.py` generator scripts).
 - **No unrequested extras on the initial pass:** Do not author `useHints`, scenario tours, or `useCopy` alternatives unless explicitly asked. Keep working interactions, empty/loading/error states, and `data-shoot` for QA/state selectors.
 - **Photo-led subjects with an available image tool:** Read `references/images.md` and generate assets into `src/assets/<slug>-<letter>-<what>` (use `image()` from `../../images`). Skip if no image tool is available.
 
-### Turn 3: Remaining variants + `meta.ts` + first contact sheet
+### Turn 3: Remaining variants + first contact sheet
 
-- Write all remaining variants (`B.tsx`..`E.tsx`), replacing each placeholder whole so HMR shows each land cleanly. (For 3+ remaining variants, you may launch one subagent per variant in one message with `"Read references/direction.md first"`, or write them cleanly in one batched pass.)
+- **2–4 directions (default in main session):** Write all remaining variants (`B.tsx`, `C.tsx`…) directly in **one** pass (~100–160 crisp lines each, importing `./data`, replacing each placeholder whole so HMR shows each land cleanly)—no subagents needed (measured: subagents for 3 variants double tokens and add latency).
+- **5+ directions:** Launch one subagent per remaining variant (`B`..`E`) in parallel in one turn (`"Read <skill-dir>/references/direction.md first"`, passing brief + `data.ts` paths) and wait once.
 - Rules for every variant: `font('Family:wght@…')` from `../../fonts` (never restyle the shell via `@theme`), Phosphor icons (`@phosphor-icons/react`), Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, touch targets >=36 px (44 px primary), `h-full` or `min-h-full` (`<Fit>` for fixed-size screens), `data-opened-by` on popups/menus/drawers, and `data-diff` + `"New:"` in `about` for any added capability on a rearrangement.
-- Update `meta.ts` optional fields directly (valid JSON export: `"about": { "A": "…", "B": "…" }`, `"states": [{ "id": "open", "label": "Open", "click": "[data-shoot=trigger]" }]`), then run **one chained command**:
+- Immediately run **one chained command**:
   ```sh
   proto done <slug> && proto shoot <slug> --sheet
   ```
-  (Add `--theme dark` if dark mode, and `--state <id>` for key states.)
+  (Add `--theme dark` for dark mode; `--state <id>` works with `--sheet` when `brief.states` defines `states`; for one variant use `proto shoot <slug>/<letter>/<state>` or `--click "<css>"`.)
 
 ### Turn 4 & 5: Visual QA — Critic + 2 Defect Rounds + Recommend
 

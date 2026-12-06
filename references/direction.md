@@ -13,8 +13,9 @@ surface, palette, type and risk are still your own line's.
 
 ## Build, verify, finish
 
-1. Read `craft.md` (next to this file) and build `src/protos/<slug>/<letter>.tsx` complete and clean in one pass (valid JSX, real copy, `font()` from `../../fonts`, Phosphor icons, Base UI with `container={rootRef}`, responsive >=360 px). Where an image will land later, draw a clean placeholder shape using `image()`.
-2. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run craft.md questions 1, 5, and 7, apply fixes, and re-shoot. Where matching a reference, loop on `proto compare`. Then run `proto done <slug>/<letter>`.
+1. Read `craft.md` (next to this file), the brief JSON, and `data.ts` (if present—shared pure domain data, read-only) in **one** command.
+2. Write `src/protos/<slug>/<letter>.tsx` complete and clean in one pass (valid JSX, importing `./data` if provided, `font()` from `../../fonts`, Phosphor icons, Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, working interactions). Where an image will land later, draw a clean placeholder shape using `image()`.
+3. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run craft.md questions 1, 5, and 7, fix any issue, and run `proto done <slug>/<letter>`. Where matching a reference, loop on `proto compare`.
 
 ## Images
 
