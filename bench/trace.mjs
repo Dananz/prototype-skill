@@ -32,6 +32,8 @@ export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [
   }
 
   let resultEvt = null
+  let cumulativeResultWallMs = 0
+  let cumulativeResultTurns = 0
   let firstTs = startMs
   let lastTs = startMs
   const toolStarts = new Map() // tool_use_id -> { name, input, ts, parent }
@@ -158,7 +160,11 @@ export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [
       if (t && !ev.parent_tool_use_id) lastEndOfUserTurnTs = t
     }
 
-    if (ev.type === 'result') resultEvt = ev
+    if (ev.type === 'result') {
+      resultEvt = ev
+      cumulativeResultWallMs += ev.duration_ms || 0
+      cumulativeResultTurns += ev.num_turns || 0
+    }
   }
 
   // Refine milestones with filesystem observer events (more accurate than tool_use timestamps)
@@ -186,13 +192,13 @@ export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [
     thinkingTokens += mu.thinkingTokens || 0
   }
   const tokensIn = tokensInUncached + tokensCacheCreate + tokensCacheRead
-  const totalWallMs = resultEvt?.duration_ms ?? Math.max(0, lastTs - startMs)
+  const totalWallMs = cumulativeResultWallMs > 0 ? cumulativeResultWallMs : Math.max(0, lastTs - startMs)
 
   const refBytesLoaded = [...refFilesLoaded.values()].reduce((a, b) => a + b, 0)
 
   return {
     ok: resultEvt ? !resultEvt.is_error : false,
-    num_turns: resultEvt?.num_turns ?? 0,
+    num_turns: cumulativeResultTurns || (resultEvt?.num_turns ?? 0),
     total_wall_ms: Math.round(totalWallMs),
     duration_api_ms: Math.round(resultEvt?.duration_api_ms ?? apiThinkingMs),
     time_to_link_ms: timeToLinkMs,
@@ -216,6 +222,120 @@ export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [
     profile: {
       api_thinking_ms: Math.round(apiThinkingMs),
       tool_durations_ms: toolDurations,
+      bash_by_cmd_ms: bashByCmd,
+    },
+  }
+}
+
+export function parseCodexTrace(ndjson, { skillDir, startMs, endMs, fsEvents = [], initialFiles = new Set() }) {
+  const lines = String(ndjson || '').split('\n').filter(Boolean)
+  const events = []
+  for (const l of lines) {
+    try { events.push(JSON.parse(l)) } catch {}
+  }
+
+  const skillFile = join(skillDir, 'SKILL.md')
+  const skillBytesLoaded = existsSync(skillFile) ? statSync(skillFile).size : 0
+  const refFilesLoaded = new Map()
+  const toolCounts = {}
+  const bashByCmd = {}
+
+  let totalToolCalls = 0
+  let filesCreated = 0
+  let filesRewritten = 0
+  let filesEdited = 0
+  const seenWritten = new Set()
+
+  let tokensIn = 0
+  let tokensCacheRead = 0
+  let tokensOut = 0
+  let thinkingTokens = 0
+  let ok = false
+  let turns = 0
+
+  for (const ev of events) {
+    if (ev.type === 'turn.completed') {
+      turns++
+      ok = true
+      const u = ev.usage || {}
+      tokensIn += u.input_tokens || 0
+      tokensCacheRead += u.cached_input_tokens || 0
+      tokensOut += u.output_tokens || 0
+      thinkingTokens += u.reasoning_output_tokens || 0
+    }
+    if (ev.type === 'item.completed' && ev.item) {
+      const it = ev.item
+      if (it.type === 'command_execution') {
+        totalToolCalls++
+        toolCounts.Bash = (toolCounts.Bash || 0) + 1
+        const cmd = String(it.command || '')
+        const bucket = classifyBash(cmd)
+        bashByCmd[bucket] = (bashByCmd[bucket] || 0) + 1
+        for (const m of cmd.matchAll(/references\/([a-z0-9._-]+)/gi)) {
+          const rf = m[1]
+          const full = join(skillDir, 'references', rf)
+          if (existsSync(full)) refFilesLoaded.set(rf, statSync(full).size)
+        }
+        // Detect whole-file writes vs patch/sed edits inside shell commands
+        for (const m of cmd.matchAll(/(?:cat\s*>\s*|tee\s+)["']?([^\s"'|;>]+\.(?:tsx|ts|vue|css))["']?/g)) {
+          const fp = m[1]
+          if (seenWritten.has(fp) || [...initialFiles].some(f => f.endsWith(fp))) filesRewritten++
+          else filesCreated++
+          seenWritten.add(fp)
+        }
+      } else if (it.type === 'file_change') {
+        totalToolCalls++
+        toolCounts.Patch = (toolCounts.Patch || 0) + 1
+        for (const ch of it.changes || []) {
+          if (ch.kind === 'add') filesCreated++
+          else if (ch.kind === 'update') filesEdited++
+        }
+      } else if (it.type === 'mcp_tool_call') {
+        totalToolCalls++
+        toolCounts[it.tool || 'mcp'] = (toolCounts[it.tool || 'mcp'] || 0) + 1
+      }
+    }
+  }
+
+  let timeToFirstVisibleMs = null
+  let timeToUsablePreviewMs = null
+  for (const fse of fsEvents) {
+    if (fse.kind === 'first_visible' && (timeToFirstVisibleMs === null || fse.ms < timeToFirstVisibleMs)) {
+      timeToFirstVisibleMs = fse.ms
+    }
+    if (fse.kind === 'usable_preview' && (timeToUsablePreviewMs === null || fse.ms < timeToUsablePreviewMs)) {
+      timeToUsablePreviewMs = fse.ms
+    }
+  }
+
+  const totalWallMs = Math.max(0, (endMs || Date.now()) - startMs)
+  const refBytesLoaded = [...refFilesLoaded.values()].reduce((a, b) => a + b, 0)
+  return {
+    ok,
+    num_turns: turns,
+    total_wall_ms: Math.round(totalWallMs),
+    duration_api_ms: Math.round(totalWallMs),
+    time_to_link_ms: null,
+    time_to_first_visible_ms: timeToFirstVisibleMs,
+    time_to_usable_preview_ms: timeToUsablePreviewMs ?? timeToFirstVisibleMs,
+    tokens_in: tokensIn,
+    tokens_in_uncached: Math.max(0, tokensIn - tokensCacheRead),
+    tokens_cache_read: tokensCacheRead,
+    tokens_out: tokensOut,
+    thinking_tokens: thinkingTokens,
+    cost_usd: 0,
+    tool_calls: totalToolCalls,
+    tool_counts: toolCounts,
+    files_created: filesCreated,
+    files_rewritten: filesRewritten,
+    files_edited: filesEdited,
+    skill_bytes_loaded: skillBytesLoaded,
+    ref_bytes_loaded: refBytesLoaded,
+    ref_files_loaded: [...refFilesLoaded.keys()].sort(),
+    subagents_spawned: 0,
+    profile: {
+      api_thinking_ms: Math.round(totalWallMs),
+      tool_durations_ms: {},
       bash_by_cmd_ms: bashByCmd,
     },
   }

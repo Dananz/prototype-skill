@@ -18,16 +18,17 @@ import {
   SKILL,
   startLocalShareHost,
 } from './fixtures.mjs'
-import { median, parseTrace } from './trace.mjs'
+import { median, parseCodexTrace, parseTrace } from './trace.mjs'
 
 const argv = process.argv.slice(2)
 const argOf = (flag, fallback) => {
   const i = argv.indexOf(flag)
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback
 }
+const RUNNER = argOf('--runner', 'claude')
 const RUNS = Number(argOf('--runs', '3'))
 const CONCURRENCY = Number(argOf('--concurrency', '3'))
-const MODEL = argOf('--model', 'sonnet')
+const MODEL = argOf('--model', RUNNER === 'codex' ? 'gpt-6-astra' : 'sonnet')
 const EFFORT = argOf('--effort', 'medium')
 const ONLY = argOf('--only', '')
   .split(',')
@@ -106,6 +107,43 @@ async function runClaude({ prompt, cwd, appDir, env = {}, timeoutMs = 420_000 })
   }
   watchProtos()
 
+  let stdout = ''
+  let stderr = ''
+  let exitCode = 1
+
+  if (RUNNER === 'codex') {
+    const skillText = readFileSync(join(SKILL, 'SKILL.md'), 'utf8')
+    const codexPrompt = `You have loaded the prototype skill from "${SKILL}/SKILL.md" (resolved skill dir: "${SKILL}"). Follow it.\n\n<SKILL_MD>\n${skillText}\n</SKILL_MD>\n\nUser request:\n${prompt.replace(/^\/prototype:prototype\s+/, '')}`
+    const codexArgs = [
+      'exec',
+      '--json',
+      '--dangerously-bypass-approvals-and-sandbox',
+      '--skip-git-repo-check',
+      '-C', cwd,
+      '-m', MODEL,
+      '-c', `model_reasoning_effort="${EFFORT}"`,
+      '-c', 'notify=[]',
+      '--disable', 'codex_hooks',
+      '-',
+    ]
+    exitCode = await new Promise(ok => {
+      const child = spawn('codex', codexArgs, {
+        cwd,
+        env: { ...process.env, PROTO_NO_GC: '1', PROTO_NO_UPDATE: '1', ...env },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch {} }, timeoutMs)
+      child.stdout.on('data', d => { stdout += d })
+      child.stderr.on('data', d => { stderr += d })
+      child.on('close', code => { clearTimeout(timer); ok(code ?? 1) })
+      child.stdin.write(codexPrompt)
+      child.stdin.end()
+    })
+    for (const stop of watchers) stop()
+    const parsed = parseCodexTrace(stdout, { skillDir: SKILL, startMs, endMs: Date.now(), fsEvents, initialFiles })
+    return { exitCode, stdout, stderr, parsed }
+  }
+
   const args = [
     '-p',
     '--model', MODEL,
@@ -122,9 +160,7 @@ async function runClaude({ prompt, cwd, appDir, env = {}, timeoutMs = 420_000 })
     prompt,
   ]
 
-  let stdout = ''
-  let stderr = ''
-  const exitCode = await new Promise(ok => {
+  exitCode = await new Promise(ok => {
     const child = spawn('claude', args, {
       cwd,
       env: {
