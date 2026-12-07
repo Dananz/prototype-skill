@@ -6,13 +6,16 @@ import { ic } from '../ui'
 import { t } from '../i18n'
 import { useAgentName, useCtx } from './ctx'
 import { liveNudge, useLiveNudgeOpen } from './live-nudge'
+import { useStore } from './store'
 
 const html = (s: string) => <span className="contents" dangerouslySetInnerHTML={{ __html: s }} />
 const step = (label: string) => <span className="rounded-md bg-white px-1.5 py-0.5 font-medium text-zinc-900 shadow-sm ring-1 ring-black/[.06] dark:bg-zinc-800 dark:text-white dark:ring-white/10">{label}</span>
 
 export function LiveNudgeDrawer() {
-  const { act } = useCtx()
-  const open = useLiveNudgeOpen()
+  const { act, store } = useCtx()
+  // On a phone the comments sheet is a modal drawer too: the offer waits until it is put away.
+  const asked = useLiveNudgeOpen(), sheet = useStore(store).sheet
+  const open = asked && !sheet
   const agent = useAgentName()
   const turnOn = () => { act.setLive(true); liveNudge.accept() }
   return (
