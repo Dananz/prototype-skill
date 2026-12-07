@@ -16,6 +16,7 @@ import { climb, describe } from './dom'
 import { Selection } from './selection'
 import { PhoneSheet } from './rail'
 import { Island } from './island'
+import { LiveNudgeDrawer } from './live-nudge-drawer'
 import { watchLinks } from './links'
 import { createStore, isRoot, progress, threadOf } from './store'
 import { plain } from './ui'
@@ -37,7 +38,7 @@ export function createComments(host: Host, sessionId: string) {
   const roundAct = createRoundActions(optStore, optAct, () => store.get().mode.kind === 'idle' && !copyStore.get().on)
   const ctx: Ctx = { store, host, act, copyStore, copyAct, optStore, optAct, roundAct }
   const wrap = (el: JSX.Element) => <CommentsCtx.Provider value={ctx}>{el}</CommentsCtx.Provider>
-  createRoot(host.layer).render(wrap(<><Layer /><Selection /><CopyMarks /><OptionsLayer /><RoundLayer /><ImagePeek /></>))
+  createRoot(host.layer).render(wrap(<><Layer /><Selection /><CopyMarks /><OptionsLayer /><RoundLayer /><ImagePeek /><LiveNudgeDrawer /></>))
   const api = {
     store,
     /** Reuse this instance from a live prototype rather than creating another comment store. */

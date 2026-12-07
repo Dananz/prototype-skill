@@ -179,4 +179,9 @@ export default {
   '{agent} adds a step-by-step explanation to this version': '{agent} יוסיף לגרסה הזו הסבר צעד אחר צעד',
   'Summary of all versions': 'סיכום כל הגרסאות',
   'Build in the app': 'בנה באפליקציה',
+  'Send each comment as you add it?': 'לשלוח כל הערה עם הוספתה?',
+  'Your last few comments went one at a time. Turn this on and each comment goes to {agent} as soon as you add it, without pressing Send.': 'שלחת את ההערות האחרונות אחת-אחת. אם תפעיל את זה, כל הערה תישלח אל {agent} ברגע שתוסיף אותה, בלי ללחוץ על שלח.',
+  'You can turn it off any time in Settings:': 'אפשר לכבות את זה בכל רגע בהגדרות:',
+  'Not now': 'לא עכשיו',
+  'Turn on': 'הפעל',
 } satisfies Record<string, string>

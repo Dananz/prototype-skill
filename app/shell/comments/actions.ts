@@ -14,6 +14,7 @@ import type { State } from './types'
 import { sameView } from '../view/sizes'
 import { t } from '../i18n'
 import { variantRef } from '../variants'
+import { liveNudge } from './live-nudge'
 
 // Each picture's line in the inbox: an image in the words says its number, the one its `[image n]` has, and its file's name.
 const pictureName = (s: Shot, k: number, other: string) => s.inline ? `image ${k + 1}, ${s.from === 'drop' ? 'dropped' : 'pasted'} by the user${s.name ? `: ${s.name}` : ''}` : other
@@ -68,6 +69,7 @@ export function createActions(store: Store, host: Host) {
       const { id: batchId } = await host.send(batch)
       const at = new Map(todo.map((d, k) => [d.id, k + 1]))
       set(s => ({ sending: false, items: s.items.map(i => at.has(i.id) ? { ...i, sent: { batch: batchId, i: at.get(i.id)! } } : i) }))
+      if (!get().live) liveNudge.sent(todo.length)
       // One added while this send was on its way is still a draft: in Send as I add, it follows at once.
       if (get().live && drafts(scope).length) void sendIn(scope)
     } catch (e) {
