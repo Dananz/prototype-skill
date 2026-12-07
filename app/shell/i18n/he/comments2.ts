@@ -170,4 +170,13 @@ export default {
   'None': 'אף אחת',
   '{title}, its one variant': '{title}, הווריאנט היחיד שלו',
   '{title}, all {n} variants': '{title}, כל {n} הווריאנטים',
+  'Picked. Tap to undo': 'נבחר. הקש לביטול',
+  'Add a reason': 'הוסף סיבה לבחירה',
+  'Ask {agent}': 'בקש מ-{agent}',
+  '{agent} makes new versions in this direction': '{agent} יבנה גרסאות חדשות בכיוון הזה',
+  '{agent} puts this design into the real code': '{agent} יכניס את העיצוב לקוד האמיתי',
+  'Guided tour of the screen': 'סיור מודרך במסך',
+  '{agent} adds a step-by-step explanation to this version': '{agent} יוסיף לגרסה הזו הסבר צעד אחר צעד',
+  'Summary of all versions': 'סיכום כל הגרסאות',
+  'Build in the app': 'בנה באפליקציה',
 } satisfies Record<string, string>

@@ -97,7 +97,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
   // As a card, the note takes the focus (a pick is chosen already), so P then ⌘↩ picks; the arrows move between the rows.
   useLayoutEffect(() => { if (!sheet && !ask && !said) menu.current?.querySelector<HTMLElement>('[contenteditable=true], [role=menuitem]')?.focus({ preventScroll: true }) }, [sheet, ask, said])
   // Asked for a note, the cursor goes in its box.
-  useLayoutEffect(() => { if (ask) field.focus() }, [ask]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (ask && !(sheet && tiles)) field.focus() }, [ask]) // eslint-disable-line react-hooks/exhaustive-deps
   const arrows = (e: KeyboardEvent) => {
     if (isSendKey(e) && choice && !(e.target as HTMLElement).closest('[data-shoot=vm-comment]')) { e.preventDefault(); void send(choice, field.read()); return }
     if ((e.target as HTMLElement).isContentEditable) return
@@ -184,37 +184,51 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
   const pickLabel = picked ? `Picked ${v}` : `Pick ${v}`
   const pickTitle = picked ? t('Picked. Choose it again to take the pick back') : t('Mark this design as the one, now')
   if (sheet && tiles) {
-    // Like a share sheet: the variant with where it stands, six tiles a thumb can't miss, then the quiet line.
-    const tile = 'flex h-[76px] min-w-0 flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-[12px] font-medium active:scale-[.97] disabled:opacity-50 transition-transform'
-    const off = 'bg-zinc-900/[.04] text-zinc-800 dark:bg-white/[.06] dark:text-zinc-100'
-    const badge = 'flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium'
-    const quiet = 'flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1 text-[12px] text-zinc-600 active:bg-zinc-900/5 disabled:opacity-50 dark:text-zinc-300 dark:active:bg-white/10'
+    // One decision first: Pick as the one large button, the asks to the agent as cards that say what
+    // each does, and the rest out of the way (the star and share in the header, link and brief as quiet links).
+    const head = 'grid size-10 shrink-0 place-items-center rounded-full active:bg-zinc-900/5 disabled:opacity-50 dark:active:bg-white/10'
+    const card = 'flex min-w-0 rounded-2xl bg-zinc-900/[.04] text-start transition-transform active:scale-[.98] disabled:opacity-50 disabled:active:scale-100 dark:bg-white/[.06]'
+    const quiet = 'flex h-10 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-zinc-600 active:bg-zinc-900/5 disabled:opacity-50 dark:text-zinc-300 dark:active:bg-white/10'
+    const tourReady = !!subject.hints, tourWaiting = !!pending('try-it')
+    const asks = [
+      { id: 'more' as const, icon: 'more', label: t('More like this'), what: t('{agent} makes new versions in this direction', { agent }) },
+      { id: 'build' as const, icon: 'code', label: t('Build in the app'), what: t('{agent} puts this design into the real code', { agent }) },
+    ]
     return (
       <div data-decide-tiles className="px-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[17px] font-semibold"><span className="shrink-0 tabular-nums">{v}</span><span dir="auto" className="min-w-0 truncate">{subject.name}</span></div>
-        <div className="mt-1 flex min-h-6 flex-wrap items-center gap-1.5 text-zinc-500">
-          {picked && <span className={`${badge} bg-emerald-500/12 text-emerald-700 dark:text-emerald-300`}><Icon name="picked" className="size-3.5" />{t('Picked')}</span>}
-          {tiles.fav && <span className={`${badge} bg-amber-500/12 text-amber-700 dark:text-amber-300`}><Icon name="star-fill" className="size-3.5" />{t('Favorite')}</span>}
-          {tiles.comments > 0 && <span className={`${badge} bg-zinc-900/[.05] text-zinc-600 dark:bg-white/10 dark:text-zinc-300`}><Icon name="chat-circle" className="size-3.5" />{tiles.comments === 1 ? t('1 comment') : t('{n} comments', { n: tiles.comments })}</span>}
-          {!picked && !tiles.fav && !tiles.comments && <span className="text-[12px]">{t('Not picked yet')}</span>}
+        <div className="flex items-start gap-1">
+          <div className="min-w-0 flex-1 pt-1">
+            <div className="flex min-w-0 items-center gap-1.5 text-[19px] font-semibold leading-tight"><span className="shrink-0 tabular-nums">{v}</span><span dir="auto" className="min-w-0 truncate">{subject.name}</span></div>
+            <p className="mt-1 truncate text-[13px] text-zinc-500">{picked ? t('Picked') : t('Not picked yet')}{tiles.comments > 0 && <> · {tiles.comments === 1 ? t('1 comment') : t('{n} comments', { n: tiles.comments })}</>}</p>
+          </div>
+          <button data-tile="fav" onClick={tiles.onFav} aria-pressed={tiles.fav} aria-label={t('Favorite')} className={`${head} ${tiles.fav ? 'text-amber-500' : 'text-zinc-500'}`}><Icon name={tiles.fav ? 'star-fill' : 'star'} className="size-[22px]" /></button>
+          <button data-tile="share" onClick={() => { tiles.onShare(); onDone?.() }} aria-label={t('Share')} className={`${head} text-zinc-500`}><Icon name="share" className="size-[22px]" /></button>
         </div>
-        {tiles.onOpen && <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-proto-primary text-[12px] font-semibold text-proto-primary-fg"><Icon name="open-out" className="size-4" />{t('Open {v}', { v })}</button>}
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          <button data-tile="pick" onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} aria-label={pickTitle} className={`${tile} ${picked ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300' : off}`}><Icon name={picked ? 'picked' : 'pick'} className="size-6" />{picked ? t('Picked') : t('Pick')}</button>
-          <button data-tile="fav" onClick={tiles.onFav} aria-pressed={tiles.fav} className={`${tile} ${tiles.fav ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300' : off}`}><Icon name={tiles.fav ? 'star-fill' : 'star'} className="size-6" />{t('Favorite')}</button>
-          <button data-tile="more" onClick={() => setAsk('more')} className={`${tile} ${off}`}><Icon name="more" className="size-6" />{t('More like this')}</button>
-          <button data-tile="build" onClick={() => setAsk('build')} className={`${tile} ${off}`}><Icon name="code" className="size-6" />{t('Build it')}</button>
-          <button data-tile="comment" onClick={() => { tiles.onComment(); onDone?.() }} className={`${tile} ${off}`}><Icon name="chat-circle" className="size-6" /><span className="max-w-full truncate">{t('Comment')}</span></button>
-          <button data-tile="share" onClick={() => { tiles.onShare(); onDone?.() }} className={`${tile} ${off}`}><Icon name="share" className="size-6" /><span className="max-w-full truncate">{t('Share')}</span></button>
+        {tiles.onOpen && <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-zinc-900/[.05] text-[13px] font-semibold dark:bg-white/[.07]"><Icon name="open-out" className="size-4" />{t('Open {v}', { v })}</button>}
+        <button data-tile="pick" onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} aria-label={pickTitle}
+          className={`mt-4 flex h-14 w-full items-center justify-center gap-2 rounded-2xl text-[16px] font-semibold transition-colors disabled:opacity-60 ${picked ? 'bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300' : 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'}`}>
+          <Icon name={picked ? 'picked' : 'pick'} className="size-5" />{picked ? t('Picked. Tap to undo') : t('Pick {v}', { v })}
+        </button>
+        {!picked && <button data-tile="note" data-pick-note onClick={() => { field.clear(); setError(''); setAsk('pick') }} disabled={busy || field.adding} className="mx-auto mt-1 flex h-9 items-center px-3 text-[13px] font-medium text-sky-700 disabled:opacity-50 dark:text-sky-400">{t('Add a reason')}</button>}
+        <p className="mt-4 text-[12px] font-semibold text-zinc-500">{t('Ask {agent}', { agent })}</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {asks.map(a => <button key={a.id} data-tile={a.id} onClick={() => { field.clear(); setError(''); setAsk(a.id) }} disabled={busy || field.adding} className={`${card} min-h-[92px] flex-col items-start gap-1 p-3`}>
+            <span className="text-sky-700 dark:text-sky-400"><Icon name={a.icon} className="size-5" /></span>
+            <span className="text-[14px] font-semibold">{a.label}</span>
+            <span className="text-[12px] leading-snug text-zinc-500">{a.what}</span>
+          </button>)}
+          <button data-tile="try-it" data-request-extra="try-it" onClick={() => { field.clear(); setError(''); setAsk('try-it') }} disabled={busy || tourReady || tourWaiting} className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
+            <span className="text-sky-700 dark:text-sky-400"><Icon name={tourReady ? 'key' : 'help'} className="size-5" /></span>
+            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{t('Guided tour of the screen')}</span><span className="block text-[12px] text-zinc-500">{t('{agent} adds a step-by-step explanation to this version', { agent })}</span></span>
+            {(tourReady || tourWaiting) && <span className="shrink-0 text-xs text-zinc-500">{tourReady ? t('Ready') : t('Requested')}</span>}
+          </button>
         </div>
-        <div className="mt-2 flex gap-1">
+        <div className="mt-3 flex flex-wrap items-center gap-x-1 border-t border-black/[.06] pt-2 dark:border-white/10">
           <button data-tile="link" onClick={() => { tiles.onLink(); setLinked(true); window.setTimeout(() => setLinked(false), 1600) }} className={quiet}><Icon name={linked ? 'check' : 'link-simple'} className="size-4" /><span className="truncate">{linked ? t('Copied') : t('Copy link')}</span></button>
-          {!picked && <button data-tile="note" data-pick-note onClick={() => { field.clear(); setError(''); setAsk('pick') }} disabled={busy || field.adding} className={quiet}><Icon name="check" className="size-4" /><span className="truncate">{t('Pick with a note…')}</span></button>}
+          <button data-tile="brief" data-brief-open onClick={() => void openBrief()} disabled={busy} className={quiet}><Icon name="text" className="size-4" /><span className="truncate">{t('Summary of all versions')}</span></button>
+          {tiles.onSelect && <button data-tile="select" onClick={() => { tiles.onSelect!(); onDone?.() }} className={quiet}><Icon name="check-simple" className="size-4" /><span className="truncate">{t('Select')}</span></button>}
         </div>
-        {tiles.onSelect && <button data-tile="select" onClick={() => { tiles.onSelect!(); onDone?.() }} className={`${quiet} w-full`}><Icon name="check-simple" className="size-4" /><span className="truncate">{t('Select')}</span></button>}
-        {extras}
         {oops}
-        <p className="mt-2 flex items-center px-1">{status}</p>
       </div>
     )
   }
