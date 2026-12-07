@@ -5,8 +5,9 @@
 // copy (a session not re-upped would publish an old viewer). Nothing here stops a server or
 // installs: the caller does what the result asks for.
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -60,6 +61,10 @@ export function appFiles(stack) {
   return out
 }
 
+const statKey = p => {
+  try { const st = statSync(p); return `${Math.trunc(st.mtimeMs)}:${st.size}` } catch { return '' }
+}
+
 /**
  * Brings the session at `dir` up to date with the template. Says what changed: the files (by their
  * path in the session), whether package.json moved (an install is then needed), and whether any
@@ -70,13 +75,43 @@ export function syncApp(dir) {
   const kit = STACKS[s?.stack]
   if (!kit) throw new Error(`unknown stack "${s?.stack}" in ${join(dir, 'session.json')}`)
   const files = appFiles(s.stack)
+  const stampFile = join(dir, '.proto', 'sync-stamp.json')
+  const stamp = readJson(stampFile, null)
+  const pkgFile = join(dir, 'package.json')
+  const pkgStat = statKey(pkgFile)
+
+  // Fast path: when every template file and destination file matches its recorded mtime+size,
+  // and shell/ has the exact same file set, skip reading ~160 files from disk.
+  if (stamp && stamp.stack === s.stack && stamp.pkg === pkgStat && stamp.files && Object.keys(stamp.files).length === files.size) {
+    let same = true
+    for (const [rel, from] of files) {
+      const rec = stamp.files[rel]
+      if (!rec || rec[0] !== statKey(from) || rec[1] !== statKey(join(dir, rel))) { same = false; break }
+    }
+    if (same && existsSync(join(dir, 'shell'))) {
+      const checkExtra = rel => {
+        for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+          const r = join(rel, e.name)
+          if (e.isDirectory()) { if (!checkExtra(r)) return false }
+          else if (!files.has(r)) return false
+        }
+        return true
+      }
+      if (!checkExtra('shell')) same = false
+    }
+    if (same) return { changed: [], deps: false, restartWorthy: false }
+  }
+
   const changed = []
+  const nextStamp = {}
   for (const [rel, from] of files) {
     const to = join(dir, rel), next = readFileSync(from)
-    if (existsSync(to) && readFileSync(to).equals(next)) continue
-    mkdirSync(dirname(to), { recursive: true })
-    writeFileSync(to, next)
-    changed.push(rel)
+    if (!(existsSync(to) && readFileSync(to).equals(next))) {
+      mkdirSync(dirname(to), { recursive: true })
+      writeFileSync(to, next)
+      changed.push(rel)
+    }
+    nextStamp[rel] = [statKey(from), statKey(to)]
   }
   // A shell file the template dropped or renamed would otherwise linger beside its replacement.
   const sweep = rel => {
@@ -87,7 +122,7 @@ export function syncApp(dir) {
     }
   }
   if (existsSync(join(dir, 'shell'))) sweep('shell')
-  const pkgFile = join(dir, 'package.json'), pkg = readJson(pkgFile, {})
+  const pkg = readJson(pkgFile, {})
   let deps = false
   for (const [key, want] of [['dependencies', { ...SHELL, ...kit.deps }], ['devDependencies', { ...BASE, ...kit.dev }]]) {
     pkg[key] ||= {}
@@ -98,15 +133,81 @@ export function syncApp(dir) {
     writeFileSync(tmp, JSON.stringify(pkg, null, 2) + '\n')
     renameSync(tmp, pkgFile)
   }
+  try {
+    mkdirSync(dirname(stampFile), { recursive: true })
+    writeFileSync(stampFile, JSON.stringify({ stack: s.stack, pkg: statKey(pkgFile), files: nextStamp }))
+  } catch { /* non-fatal cache write */ }
   return { changed, deps, restartWorthy: changed.some(f => RESTART_WORTHY.includes(f)) }
 }
 
-/** Installs the session's packages (pnpm when it is there, else npm). Says whether it worked. */
-export function installApp(dir) {
+/** Deterministic key for the session app's package.json dependencies (for node_modules cache). */
+function depsKey(dir) {
+  const pkg = readJson(join(dir, 'package.json'), null)
+  if (!pkg) return null
+  const norm = obj => Object.keys(obj || {}).sort().map(k => `${k}@${obj[k]}`).join(',')
+  const raw = `${norm(pkg.dependencies)}|${norm(pkg.devDependencies)}`
+  return createHash('sha256').update(raw).digest('hex').slice(0, 12)
+}
+
+/** Link top-level node_modules entries (excluding .vite) into `nm` in ~2 ms, giving each session its own .vite cache. */
+function linkModules(cacheNm, nm) {
+  mkdirSync(nm, { recursive: true })
+  const type = process.platform === 'win32' ? 'junction' : 'dir'
+  for (const e of readdirSync(cacheNm, { withFileTypes: true })) {
+    if (e.name === '.vite' || e.name === '.modules.yaml') continue
+    const src = join(cacheNm, e.name), dst = join(nm, e.name)
+    if (e.name.startsWith('@')) {
+      mkdirSync(dst, { recursive: true })
+      for (const sub of readdirSync(src, { withFileTypes: true })) {
+        symlinkSync(join(src, sub.name), join(dst, sub.name), type)
+      }
+    } else {
+      const st = lstatSync(src)
+      symlinkSync(src, dst, st.isDirectory() || st.isSymbolicLink() ? type : 'file')
+    }
+  }
+  return existsSync(join(nm, 'vite', 'bin', 'vite.js'))
+}
+
+function runPackageInstall(dir) {
   const win = process.platform === 'win32'
   const pnpm = spawnSync(win ? 'where' : 'which', ['pnpm'], { stdio: 'ignore' }).status === 0
   const [bin, args] = pnpm
     ? ['pnpm', ['install', '--ignore-workspace', '--prefer-offline', '--reporter=silent']]
     : ['npm', ['install', '--no-audit', '--no-fund', '--loglevel=error']]
   return spawnSync(bin, args, { cwd: dir, stdio: 'inherit', ...(win ? { shell: true } : {}) }).status === 0
+}
+
+/** Installs the session's packages (instant cached top-level symlink pool when available, else pnpm/npm). */
+export function installApp(dir) {
+  const key = process.env.PROTO_NO_CACHE === '1' ? null : depsKey(dir)
+  const cacheBase = key ? join(homedir(), '.prototypes', '_cache', `base-${key}`) : null
+  const cacheNm = cacheBase ? join(cacheBase, 'node_modules') : null
+  const nm = join(dir, 'node_modules')
+
+  if (cacheNm && !existsSync(nm)) {
+    if (!existsSync(join(cacheNm, 'vite', 'bin', 'vite.js'))) {
+      // Populate shared base once in an isolated staging dir so concurrent callers never clash.
+      const tmp = `${cacheBase}.${process.pid}.${randomBytes(4).toString('hex')}`
+      try {
+        mkdirSync(tmp, { recursive: true })
+        writeFileSync(join(tmp, 'package.json'), readFileSync(join(dir, 'package.json')))
+        if (runPackageInstall(tmp) && existsSync(join(tmp, 'node_modules', 'vite', 'bin', 'vite.js'))) {
+          mkdirSync(dirname(cacheBase), { recursive: true })
+          try { renameSync(tmp, cacheBase) } catch { rmSync(tmp, { recursive: true, force: true }) }
+        } else {
+          rmSync(tmp, { recursive: true, force: true })
+        }
+      } catch {
+        try { rmSync(tmp, { recursive: true, force: true }) } catch {}
+      }
+    }
+    if (existsSync(join(cacheNm, 'vite', 'bin', 'vite.js'))) {
+      try {
+        if (linkModules(cacheNm, nm)) return true
+      } catch { /* fall through to normal install */ }
+      try { rmSync(nm, { recursive: true, force: true }) } catch {}
+    }
+  }
+  return runPackageInstall(dir)
 }

@@ -4,15 +4,18 @@
 // session's dist/. One share of a session is built at a time: they share the session's files and
 // the machine's memory, so a second one waits for the first.
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { isCurrent } from '../assignment.mjs'
 import { metaOf } from '../server.mjs'
 import { review } from './review.mjs'
 import { ShareError } from './scope.mjs'
 import { filesOf, inlineHtml } from './inline.mjs'
+import { shareTags } from './plugin.mjs'
 
 const LOCK_WAIT = 5 * 60e3
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -54,39 +57,149 @@ function run(cmd, args, options) {
   })
 }
 
+/** Content hash of all inputs that affect the compiled Vite bundle (excluding version/title/updatedAt). */
+function bundleCacheKey(sessionDir, session, scope, fork) {
+  const h = createHash('sha256')
+  h.update(JSON.stringify({ dir: realpathSync(sessionDir), scope, fork: fork !== false, lang: session.lang || 'en', stack: session.stack }))
+  const addStat = p => {
+    try { const st = statSync(p); h.update(`\0${p}:${Math.trunc(st.mtimeMs)}:${st.size}`) } catch {}
+  }
+  const addDir = d => {
+    if (!existsSync(d)) return
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = join(d, e.name)
+      if (e.isDirectory()) addDir(p)
+      else addStat(p)
+    }
+  }
+  addStat(join(sessionDir, 'package.json'))
+  addStat(join(sessionDir, 'vite.config.mjs'))
+  addStat(join(sessionDir, 'index.html'))
+  addStat(join(sessionDir, 'src', 'theme.css'))
+  addDir(join(sessionDir, 'shell', 'viewer'))
+  addDir(join(sessionDir, 'src', 'assets'))
+  addDir(join(sessionDir, 'src', 'designs'))
+  for (const p of scope.protos) addDir(join(sessionDir, 'src', 'protos', p.id))
+  return h.digest('hex').slice(0, 16)
+}
+
+/** Stamps share metadata (__PROTO_SHARE__ and <title>/OG tags) into a compiled share HTML template. */
+function stampShareHtml(templateHtml, scope, info, lang) {
+  const payload = JSON.stringify({ ...info, scope }).replace(/<\/(script)/gi, '<\\/$1')
+  const withData = templateHtml.replace('<script type="module">', () => `<script type="module">globalThis.__PROTO_SHARE__=${payload};`)
+  return shareTags(withData, info, lang)
+}
+
 /**
  * sessionDir: the session app. scope: parseScope's { protos, start }. info: { title, owner,
  * version } for the viewer. Resolves with the gzipped page and what the owner sees before it is
  * published; started and ended are when this build held the session's share lock.
  */
-export async function buildShare({ sessionDir, scope, info }) {
+export async function buildShare({ sessionDir, scope, info, localOnly = false }) {
   const session = JSON.parse(readFileSync(join(sessionDir, 'session.json'), 'utf8'))
+  const fullInfo = { ...info, updatedAt: new Date().toISOString() }
+  const cacheKey = process.env.PROTO_NO_CACHE === '1' ? null : bundleCacheKey(sessionDir, session, scope, info.fork)
+  const cacheDir = cacheKey ? join(homedir(), '.prototypes', '_cache', 'share-builds', cacheKey) : null
+  const finalize = (templateHtml, reportData, files, started) => {
+    const html = stampShareHtml(templateHtml, scope, fullInfo, session.lang)
+    const gz = gzipSync(html, { level: 6 })
+    const { projectImports, warnings } = reportData
+    const currents = scope.protos.flatMap(p => {
+      const names = metaOf(readFileSync(join(sessionDir, 'src', 'protos', p.id, 'meta.ts'), 'utf8')).variants ?? {}
+      return p.variants.filter(v => isCurrent(names[v])).map(v => `${p.id}/${v}`)
+    })
+    const either = path => { let real = path; try { real = realpathSync(path) } catch { /* gone */ } return html.includes(path) || !html.includes(real) ? path : real }
+    const checked = review({ html, gzBytes: gz.length, projectPath: either(session.project), home: either(homedir()), projectImports, currents, forkable: info.fork !== false })
+    return { gz, html, rawBytes: Buffer.byteLength(html), gzBytes: gz.length, review: checked, warnings, files, started, ended: Date.now() }
+  }
+
+  // Instant cache hit: re-uses compiled Vite JS+CSS when prototype/shell sources didn't change
+  // (e.g., --yes confirmation after warnings, or version/note/message update).
+  if (cacheDir && existsSync(join(cacheDir, 'template.html')) && existsSync(join(cacheDir, 'report.json'))) {
+    const started = Date.now()
+    try {
+      const templateHtml = readFileSync(join(cacheDir, 'template.html'), 'utf8')
+      const reportData = JSON.parse(readFileSync(join(cacheDir, 'report.json'), 'utf8'))
+      const files = JSON.parse(readFileSync(join(cacheDir, 'files.json'), 'utf8'))
+      return finalize(templateHtml, reportData, files, started)
+    } catch { /* corrupt cache, rebuild */ }
+  }
+
+  // Fast path: when invoked from CLI while the session's Vite dev server is running, delegate
+  // to the warm Vite process so Vite/Rolldown/Tailwind are already loaded in memory.
+  if (!localOnly && process.env.PROTO_SHARE_SUBPROCESS !== '1' && session.port && session.pid && alive(session.pid) && session.pid !== process.pid) {
+    const tmp = mkdtempSync(join(tmpdir(), 'proto-share-fast-'))
+    try {
+      const res = await fetch(`http://127.0.0.1:${session.port}/__proto/share/buildRaw`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ scope, info, outDir: tmp }),
+        signal: AbortSignal.timeout(120_000),
+      })
+      if (res.ok) {
+        const meta = await res.json()
+        const html = readFileSync(join(tmp, 'share.html'), 'utf8')
+        const gz = readFileSync(join(tmp, 'share.html.gz'))
+        return { gz, html, ...meta }
+      }
+      if (res.status === 400) {
+        const err = await res.json().catch(() => ({}))
+        if (err?.error) throw new ShareError(err.error)
+      }
+    } catch (e) {
+      if (e instanceof ShareError) throw e
+      // Server doesn't have buildRaw or is restarting: fall through to local build.
+    } finally {
+      try { rmSync(tmp, { recursive: true, force: true }) } catch {}
+    }
+  }
   const release = await lock(join(sessionDir, '.proto', 'shares', '.lock'))
   const started = Date.now()
   let tmp
   try {
     tmp = mkdtempSync(join(tmpdir(), 'proto-share-'))
     const scopeFile = join(tmp, 'scope.json'), out = join(tmp, 'out')
-    writeFileSync(scopeFile, JSON.stringify({ scope, info: { ...info, updatedAt: new Date().toISOString() } }))
-    const vite = join(sessionDir, 'node_modules', 'vite', 'bin', 'vite.js')
-    const { code, out: log } = await run(process.execPath, [vite, 'build', '--mode', 'share', '--logLevel', 'warn'], {
-      cwd: sessionDir,
-      env: { ...process.env, NODE_ENV: 'production', PROTO_SHARE_SCOPE: scopeFile, PROTO_SHARE_OUT: out },
-    })
-    if (code !== 0) throw new ShareError(`The share build failed:\n${log.trim()}`)
+    writeFileSync(scopeFile, JSON.stringify({ scope, info: fullInfo }))
+    const viteEntry = join(sessionDir, 'node_modules', 'vite', 'dist', 'node', 'index.js')
+    let builtInProcess = false
+    if (process.env.PROTO_SHARE_SUBPROCESS !== '1' && existsSync(viteEntry)) {
+      const prevEnv = { NODE_ENV: process.env.NODE_ENV, PROTO_SHARE_SCOPE: process.env.PROTO_SHARE_SCOPE, PROTO_SHARE_OUT: process.env.PROTO_SHARE_OUT }
+      try {
+        process.env.NODE_ENV = 'production'
+        process.env.PROTO_SHARE_SCOPE = scopeFile
+        process.env.PROTO_SHARE_OUT = out
+        const { build } = await import(pathToFileURL(viteEntry).href)
+        await build({ root: sessionDir, configFile: join(sessionDir, 'vite.config.mjs'), mode: 'share', logLevel: 'warn' })
+        builtInProcess = true
+      } catch (e) {
+        throw new ShareError(`The share build failed:\n${e?.message || e}`)
+      } finally {
+        for (const [k, v] of Object.entries(prevEnv)) {
+          if (v === undefined) delete process.env[k]
+          else process.env[k] = v
+        }
+      }
+    }
+    if (!builtInProcess) {
+      const vite = join(sessionDir, 'node_modules', 'vite', 'bin', 'vite.js')
+      const { code, out: log } = await run(process.execPath, [vite, 'build', '--mode', 'share', '--logLevel', 'warn'], {
+        cwd: sessionDir,
+        env: { ...process.env, NODE_ENV: 'production', PROTO_SHARE_SCOPE: scopeFile, PROTO_SHARE_OUT: out },
+      })
+      if (code !== 0) throw new ShareError(`The share build failed:\n${log.trim()}`)
+    }
     const files = filesOf(out)
-    const html = inlineHtml(out)
-    const gz = gzipSync(html, { level: 9 })
-    const { projectImports, warnings } = JSON.parse(readFileSync(join(tmp, 'report.json'), 'utf8'))
-    const currents = scope.protos.flatMap(p => {
-      const names = metaOf(readFileSync(join(sessionDir, 'src', 'protos', p.id, 'meta.ts'), 'utf8')).variants ?? {}
-      return p.variants.filter(v => isCurrent(names[v])).map(v => `${p.id}/${v}`)
-    })
-    // Vite works with real paths, so a project reached through a link leaks in that form; the
-    // review is given whichever form the page holds.
-    const either = path => { let real = path; try { real = realpathSync(path) } catch { /* gone */ } return html.includes(path) || !html.includes(real) ? path : real }
-    const checked = review({ html, gzBytes: gz.length, projectPath: either(session.project), home: either(homedir()), projectImports, currents, forkable: info.fork !== false })
-    return { gz, html, rawBytes: Buffer.byteLength(html), gzBytes: gz.length, review: checked, warnings, files, started, ended: Date.now() }
+    const templateHtml = inlineHtml(out)
+    const reportData = JSON.parse(readFileSync(join(tmp, 'report.json'), 'utf8'))
+    if (cacheDir) {
+      try {
+        mkdirSync(cacheDir, { recursive: true })
+        writeFileSync(join(cacheDir, 'template.html'), templateHtml)
+        writeFileSync(join(cacheDir, 'report.json'), JSON.stringify(reportData))
+        writeFileSync(join(cacheDir, 'files.json'), JSON.stringify(files))
+      } catch { /* non-fatal cache populate */ }
+    }
+    return finalize(templateHtml, reportData, files, started)
   } finally {
     if (tmp) rmSync(tmp, { recursive: true, force: true })
     release()

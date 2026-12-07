@@ -273,12 +273,14 @@ export function sharePlugins({ scope, info, session, sharp, appDir, outDir, repo
       // takes `oxc.jsx.development`, defaulting to !isProduction. On, so the prototype files'
       // tags carry their source for the stamps (stamps.mjs); fileNames above blanks the rest.
       oxc: { jsx: { development: true } },
-      define: { __PROTO_SHARE__: JSON.stringify({ ...info, scope }) },
+      define: { __PROTO_SHARE__: 'globalThis.__PROTO_SHARE__' },
       build: {
         outDir,
         emptyOutDir: true,
         copyPublicDir: false,
         sourcemap: false,
+        reportCompressedSize: false,
+        chunkSizeWarningLimit: 5000,
         // Every asset becomes a data URL, so the HTML is the whole share. It is also what inlines
         // a picture as it is when sharp is missing (images.mjs then leaves it to Vite).
         assetsInlineLimit: Number.MAX_SAFE_INTEGER,
@@ -308,7 +310,9 @@ export function sharePlugins({ scope, info, session, sharp, appDir, outDir, repo
       : '<p style="font:16px/1.5 system-ui,sans-serif;padding:24px">This prototype needs JavaScript to open. Turn it on and reload.</p>'}</noscript>`),
   }
 
-  const tags = { name: 'proto-share-tags', transformIndexHtml: html => shareTags(html, info, session.lang) }
+  // Title/OG tags are stamped in buildShare() around the cached template HTML so updates and --yes
+  // retries reuse the compiled JS+CSS bundle while still reflecting the exact info.
+  const tags = { name: 'proto-share-tags', transformIndexHtml: html => html }
 
   // Inspect the final module graph, including reached project components and the
   // viewer's translations. Vendor runtimes contain Unicode regex tables, which

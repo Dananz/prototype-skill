@@ -18,10 +18,9 @@
 // minutes without it, and wrote no throwaway pixel-measuring scripts; builders told only "an empty
 // one scores N%" stopped after their first try, short of what they could reach.
 // Runs in headless Chrome and compares in a canvas there, so it needs nothing installed.
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { classicShell, startChrome, stopChrome, waitReady } from './chrome.mjs'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { basename, dirname, resolve } from 'node:path'
+import { classicShell, connectChrome, waitReady } from './chrome.mjs'
 
 const argv = process.argv.slice(2)
 const flags = Object.fromEntries(argv.filter(a => a.startsWith('--') && !a.startsWith('--click=')).map(a => { const [k, ...v] = a.slice(2).split('='); return [k, v.join('=')] }))
@@ -34,32 +33,23 @@ const refBuf = Buffer.from(refB64, 'base64')
 const [RW, RH] = [refBuf.readUInt32BE(16), refBuf.readUInt32BE(20)]
 const [VW, VH] = String(flags.size || '1440x900').split('x').map(Number)
 
-const profile = mkdtempSync(join(tmpdir(), 'proto-compare-'))
-const chrome = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', `--window-size=${VW},${VH}`])
-const cleanup = () => { stopChrome(chrome); try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* temp dir */ } }
+const inferSessionDir = () => {
+  if (flags['session-dir']) return resolve(flags['session-dir'])
+  const p = dirname(resolve(outDir))
+  return basename(p) === '.proto' ? dirname(p) : null
+}
+const conn = await connectChrome(inferSessionDir(), { prefix: 'proto-compare-' })
+const cleanup = () => conn.close()
 const timer = setTimeout(() => { console.error('compare: timed out'); cleanup(); process.exit(1) }, 90_000)
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { cleanup(); process.exit(1) })
 
+let targetId = null
 try {
-  const wsUrl = await new Promise((ok, fail) => {
-    let buf = ''
-    chrome.stderr.on('data', d => { buf += d; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) ok(m[1]) })
-    chrome.on('exit', () => fail(new Error('Chrome exited before DevTools was ready')))
-  })
-  const ws = new WebSocket(wsUrl)
-  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail })
-  let nextId = 0
-  const pending = new Map()
-  ws.onmessage = e => {
-    const msg = JSON.parse(e.data)
-    if (msg.id && pending.has(msg.id)) { const { ok, fail } = pending.get(msg.id); pending.delete(msg.id); msg.error ? fail(new Error(msg.error.message)) : ok(msg.result) }
-  }
-  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => { const id = ++nextId; pending.set(id, { ok, fail }); ws.send(JSON.stringify({ id, method, params, sessionId })) })
-  const sleep = ms => new Promise(r => setTimeout(r, ms))
+  const { send } = conn
   const tab = async (scale) => {
     // Its own window, with focus: headless Chrome holds back frames in a tab that is not in front.
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+    const { targetId: tid } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
+    const { sessionId } = await send('Target.attachToTarget', { targetId: tid, flatten: true })
     await classicShell(send, sessionId)
     await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
     await send('Emulation.setDeviceMetricsOverride', { width: VW, height: VH, deviceScaleFactor: scale, mobile: VW < 640 }, sessionId)
@@ -71,46 +61,63 @@ try {
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
       return r.result.value
     }
-    return { targetId, sessionId, ev }
+    return { targetId: tid, sessionId, ev }
   }
-  const open = async scale => {
-    const t = await tab(scale)
-    const url = new URL(rawUrl)
-    url.pathname = '/' + route.replace(/^\/+/, '')
-    // As proto shoot: no artboard frame (the page's design in its own iframe since the stage's
-    // artboard), so --click, --drag and the measured element are the design that shows.
-    url.searchParams.set('hints', '0')
-    await send('Page.navigate', { url: url.href }, t.sessionId)
-    await waitReady(t.ev)
-    await t.ev('document.fonts.ready.then(() => new Promise(r => setTimeout(r, 400)))')
-    for (const sel of clicks) {
-      if (!await t.ev(`(() => { const el = document.querySelector('[data-layers]')?.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el })()`)) console.error(`compare: nothing matches --click ${sel} on ${route}`)
-      await sleep(400)
+  const settle = `(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(r)), end = performance.now() + 400
+    await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.sheet ? 0 : new Promise(r => { l.addEventListener('load', r, { once: true }); l.addEventListener('error', r, { once: true }); setTimeout(r, 4000) })))
+    await frame()
+    await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 4000))])
+    while (performance.now() < end) {
+      const moving = document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+      if (!moving && [...document.images].every(i => i.complete)) break
+      await frame()
     }
-    return t
+    await frame()
+  })()`
+
+  const t = await tab(1)
+  targetId = t.targetId
+  const url = new URL(rawUrl)
+  url.pathname = '/' + route.replace(/^\/+/, '')
+  url.searchParams.set('hints', '0')
+  await send('Page.navigate', { url: url.href }, t.sessionId)
+  await waitReady(t.ev)
+  await t.ev(settle)
+  for (const sel of clicks) {
+    if (!await t.ev(`(() => { const el = document.querySelector('[data-layers]')?.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el })()`)) console.error(`compare: nothing matches --click ${sel} on ${route}`)
+    await t.ev(settle)
   }
+
   const el = flags.el ? JSON.stringify(flags.el) : null
   const box = `(() => { document.querySelector('[data-overlay]')?.style.setProperty('display', 'none')
     const root = document.querySelector('[data-layers] [data-mount]'), e = ${el ? `root?.querySelector(${el})` : 'root?.firstElementChild'}
     if (!e) return null; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()`
 
-  // The element's CSS width at scale 1 sets the scale that makes it as wide as the reference.
-  let t = await open(1)
+  // Measure at scale 1, then switch DPR in-place on the same tab (no second navigation!).
   let r = await t.ev(box)
   if (!r) throw new Error(flags.el ? `nothing matches --el ${flags.el} in ${route}` : `no design mounted at ${route}`)
   const scale = RW / r.width
-  if (Math.abs(scale - 1) > 0.01) { await send('Target.closeTarget', { targetId: t.targetId }); t = await open(scale); r = await t.ev(box) }
-  const shot = (await send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 }, captureBeyondViewport: true }, t.sessionId)).data
-  await send('Target.closeTarget', { targetId: t.targetId })
+  if (Math.abs(scale - 1) > 0.01) {
+    await send('Emulation.setDeviceMetricsOverride', { width: VW, height: VH, deviceScaleFactor: scale, mobile: VW < 640 }, t.sessionId)
+    await t.ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`)
+    r = await t.ev(box)
+  }
+  const cx = Math.floor(r.x), cy = Math.floor(r.y)
+  const cw = Math.ceil(r.x + r.width) - cx, ch = Math.ceil(r.y + r.height) - cy
+  const shot = (await send('Page.captureScreenshot', { format: 'png', clip: { x: cx, y: cy, width: cw, height: ch, scale: 1 }, captureBeyondViewport: true }, t.sessionId)).data
+  const sx = Math.max(0, Math.round((r.x - cx) * scale)), sy = Math.max(0, Math.round((r.y - cy) * scale))
+  const sw = Math.max(1, Math.round(r.width * scale)), sh = Math.max(1, Math.round(r.height * scale))
 
-  // Compare in a blank tab's canvas: both images decoded there, the numbers and the sheet out.
-  const c = await tab(1)
-  const res = await c.ev(`(async () => {
+  // Compare in the same tab's OffscreenCanvas (no extra tab creation); exact subpixel crop avoids 1px floor shift.
+  const res = await t.ev(`(async () => {
     const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src })
     const [ri, bi] = await Promise.all([load('data:image/png;base64,${refB64}'), load('data:image/png;base64,${shot}')])
     const W = ri.width, H = ri.height
-    const px = img => { const cv = new OffscreenCanvas(W, H), g = cv.getContext('2d'); g.drawImage(img, 0, 0, W, H); return g.getImageData(0, 0, W, H).data }
-    const a = px(ri), b = px(bi), N = W * H
+    const sx = Math.min(${sx}, Math.max(0, bi.width - 1)), sy = Math.min(${sy}, Math.max(0, bi.height - 1))
+    const sw = Math.min(${sw}, bi.width - sx), sh = Math.min(${sh}, bi.height - sy)
+    const px = (img, x, y, w, h) => { const cv = new OffscreenCanvas(W, H), g = cv.getContext('2d'); g.drawImage(img, x, y, w, h, 0, 0, W, H); return g.getImageData(0, 0, W, H).data }
+    const a = px(ri, 0, 0, ri.width, ri.height), b = px(bi, sx, sy, sw, sh), N = W * H
     const off = new Uint8Array(N), seen = new Uint8Array(N), diff = new Uint8ClampedArray(N * 4)
     let sum = 0, cnt = 0, bad = 0
     for (let i = 0; i < N; i++) {
@@ -129,11 +136,11 @@ try {
     // The sheet: reference, build, difference x4, with a 6 px rule between.
     const sheet = new OffscreenCanvas(W, H * 3 + 12), g = sheet.getContext('2d')
     g.fillStyle = '#3c3c3c'; g.fillRect(0, 0, W, H * 3 + 12)
-    g.drawImage(ri, 0, 0, W, H); g.drawImage(bi, 0, H + 6, W, H)
+    g.drawImage(ri, 0, 0, W, H); g.drawImage(bi, sx, sy, sw, sh, 0, H + 6, W, H)
     g.putImageData(new ImageData(diff, W, H), 0, 2 * H + 12)
     const blob = await sheet.convertToBlob({ type: 'image/png' })
     const bytes = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-    return { off: 100 * bad / Math.max(1, cnt), mean: sum / Math.max(1, cnt * 3), cols, thirds, size: [bi.width, bi.height], sheet: btoa(bin) }
+    return { off: 100 * bad / Math.max(1, cnt), mean: sum / Math.max(1, cnt * 3), cols, thirds, size: [sw, sh], sheet: btoa(bin) }
   })()`)
 
   const name = route.replace(/^\/+/, '').replace(/\//g, '-') + (flags.el ? '-' + flags.el.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') : '')
@@ -144,10 +151,12 @@ try {
   console.log(`${route}${flags.el ? ` ${flags.el}` : ''}: ${res.off.toFixed(2)}% of pixels off by >32, mean error ${res.mean.toFixed(2)} (of 255), at ${scale.toFixed(2)}x`)
   console.log(`  per column (css x: % off): ${res.cols.map(([x, v]) => `${x}:${v}`).join(' ')}   per third (top mid bottom): ${res.thirds.join(' ')}`)
   console.log(`  ${file}  (rows: reference, build, difference x4)`)
+  if (targetId) await send('Target.closeTarget', { targetId }).catch(() => {})
   clearTimeout(timer)
   cleanup()
   process.exit(0)
 } catch (e) {
+  if (targetId) await conn.send('Target.closeTarget', { targetId }).catch(() => {})
   console.error(`compare: ${e.message}`)
   cleanup()
   process.exit(1)

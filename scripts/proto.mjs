@@ -108,8 +108,8 @@
 // Reply identity: --as claude|codex|agent, then PROTO_AGENT, then the detected agent (or agent).
 // Optional PROTO_AGENT_PID (or CLAUDE_PID) identifies the long-lived agent for comment recovery.
 
-import { spawn, spawnSync } from 'node:child_process'
-import { adoptListener, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
+import { execFile, spawn, spawnSync } from 'node:child_process'
+import { adoptListener, clearDeliveredError, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -124,7 +124,8 @@ import { snapshot, versionLabel, versionsOf } from '../app/history.mjs'
 import { writeBrief } from '../app/brief.mjs'
 import { report as reportShared } from '../app/share/owner.mjs'
 import { sharedLines } from '../app/share/viewer-text.mjs'
-import { BASE, SHELL, STACKS, syncApp } from './app-sync.mjs'
+import { BASE, SHELL, STACKS, installApp, syncApp } from './app-sync.mjs'
+import { ensureWarmChrome, stopWarmChrome } from './chrome.mjs'
 import { skillUpdate } from './self-update.mjs'
 import { legacySessions, locked as lockApp, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
@@ -337,6 +338,33 @@ async function localPort(s) {
   for (let p = LOCAL_PORTS[0]; p <= LOCAL_PORTS[1]; p++) if (!taken.has(p) && await portFree(p)) return p
   die('no free local port in 5180-5279')
 }
+function execAsync(bin, args, timeout = 8000) {
+  return new Promise(ok => {
+    execFile(bin, args, { encoding: 'utf8', timeout }, (err, stdout) => {
+      ok({ status: err ? (err.code ?? 1) : 0, stdout: stdout || '' })
+    })
+  })
+}
+async function tailnetAsync() {
+  if (!has('tailscale')) return null
+  const [st, serve] = await Promise.all([
+    execAsync('tailscale', ['status', '--json']),
+    execAsync('tailscale', ['serve', 'status', '--json']),
+  ])
+  if (st.status !== 0) return null
+  let host = ''
+  try { host = JSON.parse(st.stdout).Self?.DNSName?.replace(/\.$/, '') || '' } catch { return null }
+  if (!host) return null
+  let cfg = {}
+  try { cfg = serve.status === 0 && serve.stdout.trim() ? JSON.parse(serve.stdout) : {} } catch {}
+  const rules = {}
+  for (const [hostPort, web] of Object.entries(cfg.Web || {})) {
+    const port = hostPort.split(':').pop()
+    const proxy = Object.values(web.Handlers || {})[0]?.Proxy || ''
+    rules[port] = Number(proxy.split(':').pop()) || 0
+  }
+  return { host, rules, tcp: new Set(Object.keys(cfg.TCP || {})) }
+}
 function tailnet() {
   if (!has('tailscale')) return null
   const st = run('tailscale', ['status', '--json'])
@@ -428,11 +456,7 @@ async function update(dir) {
 
 function install(dir) {
   const t = Date.now()
-  const pnpm = has('pnpm')
-  const r = pnpm
-    ? runCli('pnpm', ['install', '--ignore-workspace', '--prefer-offline', '--reporter=silent'], { cwd: dir, stdio: 'inherit' })
-    : runCli('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: dir, stdio: 'inherit' })
-  if (r.status !== 0) die('installing the prototype app failed (see above)')
+  if (!installApp(dir)) die('installing the prototype app failed (see above)')
   console.log(`installed in ${((Date.now() - t) / 1000).toFixed(1)}s`)
 }
 
@@ -466,8 +490,21 @@ async function up() {
   if (flags['no-serve']) return console.log(`dir ${dir}`)
   if (!existsSync(join(dir, 'node_modules', 'vite')) || depsMoved) install(dir)
 
+  // Check if already running (and in parallel verify existing tailnet URL to skip tailscale CLI calls on warm `proto up`).
+  const existingLocal = s.port ? `http://127.0.0.1:${s.port}/` : null
+  const canFastTailnet = !!s.port && alive(s.pid) && !!s.url && s.url !== existingLocal && !!s.tailnetPort
+  const [liveNow, tailnetOk] = await Promise.all([
+    running(s),
+    canFastTailnet ? answers(`${s.url}__proto/status`, 2000) : Promise.resolve(false),
+  ])
+  let isLive = liveNow
+  let url = isLive && tailnetOk ? s.url : null
+
+  // Overlap tailscale discovery with Vite startup when we need to start or verify tailnet.
+  const netPromise = url ? Promise.resolve(null) : tailnetAsync()
+
   // A port another session took meanwhile (its server bound it first): again on the next free one.
-  for (let tries = 0; tries < 8 && !await running(s); tries++) {
+  for (let tries = 0; tries < 8 && !isLive; tries++) {
     const port = await localPort(s)
     s = patchSession(dir, { port, stoppedAt: null, stopReason: null })
     mkdirSync(join(dir, '.proto'), { recursive: true })
@@ -477,23 +514,30 @@ async function up() {
     const child = spawn(process.execPath, [`--max-old-space-size=${MAX_HEAP_MB}`, join(dir, 'node_modules', 'vite', 'bin', 'vite.js')], { cwd: dir, detached: true, windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, PROTO_SKILL: SKILL } })
     child.unref()
     s = patchSession(dir, { pid: child.pid })
-    for (let i = 0; i < 60 && alive(child.pid) && !await serves(port, child.pid, 1000); i++) await sleep(250)
-    if (await running(s)) break
+    for (let i = 0; i < 375 && alive(child.pid); i++) {
+      if (await serves(port, child.pid, 1000)) { isLive = true; break }
+      await sleep(40)
+    }
+    if (isLive) break
     if (alive(child.pid) || await portFree(port)) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
   }
-  if (!await running(s)) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
+  if (!isLive) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
 
   const localUrl = `http://127.0.0.1:${s.port}/`
-  let url = localUrl
-  const net = tailnet()
-  if (net) {
-    const tport = tailnetPort(s, net)
-    if (net.rules[tport] !== s.port) run('tailscale', ['serve', '--bg', `--https=${tport}`, `http://127.0.0.1:${s.port}`])
-    url = `https://${net.host}:${tport}/`
-    s = patchSession(dir, { tailnetPort: tport })
-    if (!await answers(url, 10000)) die(`${url} did not answer. Local link: ${localUrl}`)
+  if (!url) {
+    url = localUrl
+    const net = await netPromise
+    if (net) {
+      const tport = tailnetPort(s, net)
+      if (net.rules[tport] !== s.port) run('tailscale', ['serve', '--bg', `--https=${tport}`, `http://127.0.0.1:${s.port}`])
+      url = `https://${net.host}:${tport}/`
+      s = patchSession(dir, { tailnetPort: tport })
+      if (!await answers(`${url}__proto/status`, 10000)) die(`${url} did not answer. Local link: ${localUrl}`)
+    }
   }
-  patchSession(dir, { url, localUrl })
+  if (s.url !== url || s.localUrl !== localUrl) patchSession(dir, { url, localUrl })
+  // Pre-warm headless Chrome in the background (detached, ~2 ms) so first shoot/compare/perf is instant.
+  ensureWarmChrome(dir)
   console.log(`url ${url}`)
   console.log(`link ${linkFor(url)}`)
   if (url !== localUrl) console.log(`local ${localUrl}`)
@@ -654,6 +698,7 @@ function addFiles() {
     if (!flags.screen && design.k.screen) set.screen = design.k.screen
   }
   mkdirSync(pdir, { recursive: true })
+  mkdirSync(join(dir, '.proto', 'briefs'), { recursive: true })
   const stub = readFileSync(join(APP, 'stubs', kit.stub), 'utf8')
   // A saved Current is A, first in the list, whether or not --variants named it.
   if (flags.current && !current().variants.A && !list.some(e => e.split(':')[0] === 'A')) added.A = 'Current'
@@ -698,8 +743,10 @@ function addFiles() {
     patchSession(dir, now => ({ building: { ...now.building, ...Object.fromEntries(fresh.map(id => [`${slug}/${id}`, at])) } }))
   }
   console.log(`${pdir}: ${Object.keys(meta.variants).map(id => `${id}.${kit.ext}`).join(' ') || 'no variants'}`)
+  console.log(`brief ${join(dir, '.proto', 'briefs', `${slug}.json`)}`)
   if (s.url) console.log(linkFor(s.url, slug))
   if (kit.slot && typeof meta.from === 'string' && meta.from.includes('/') && !meta.slot && !meta.referenceOnly) console.log(`assignment needed: if these variants replace part of ${meta.from}, wrap that element in <Slot> and connect ${slug} with --from ${meta.from} --slot <id> before presenting them. Use --reference-only only for a separate design that uses the parent as a reference.`)
+  if (flags.fonts) { console.log(''); fonts(!!flags.hebrew || s.lang === 'he') }
   return slug
 }
 
@@ -800,7 +847,22 @@ function plan() {
     writeFileSync(f, stubOf(card, id, String(d.name || id)).replace('__PLAN__', () => JSON.stringify(data)))
     shown.push(id)
   }
-  console.log(shown.length ? `plans shown: ${shown.join(', ')}` : 'no placeholders left to show a plan on')
+  // Also populate meta.ts `about` (from brief.about or each direction's concept/about) and `states`
+  // (when provided in the brief) so the agent doesn't need a separate read+patch turn on meta.ts.
+  const metaFile = join(pdir, 'meta.ts')
+  try {
+    const rawMeta = readFileSync(metaFile, 'utf8')
+    const meta = JSON.parse(rawMeta.replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, ''))
+    const about = { ...(meta.about || {}) }
+    for (const [id, d] of directions) {
+      const text = brief.about?.[id] || d.about || d.concept
+      if (typeof text === 'string' && text.trim()) about[id] = text.trim()
+    }
+    if (Object.keys(about).length) meta.about = about
+    if (Array.isArray(brief.states) && brief.states.length) meta.states = brief.states
+    writeWhole(metaFile, withMeta(rawMeta, meta), scratchOf(dir))
+  } catch { /* leave meta.ts untouched if custom */ }
+  console.log(shown.length ? `plans shown: ${shown.join(', ')} (meta.ts updated)` : 'no placeholders left to show a plan on')
 }
 
 // A variant is built (its checks passed): the page drops its Building mark and shows its errors
@@ -1205,6 +1267,7 @@ function archive() {
 }
 
 async function stop(dir = sessionDir(), reason = 'stopped') {
+  stopWarmChrome(dir)
   const s = readSession(dir)
   if (!s) return
   if (alive(s.pid)) await kill(s.pid)
@@ -1381,7 +1444,7 @@ async function shoot() {
   rtlCheck(dir, routes)
   const phones = new Set(routes.map(r => r.split('/')[0]).filter(slug => readMeta(dir, slug)?.kind === 'phone'))
   if (phones.size) extra.push(`--phone=${[...phones].join(',')}`)
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...routes.map(r => r || '/'), ...extra], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...routes.map(r => r || '/'), `--session-dir=${dir}`, ...extra], { stdio: 'inherit' })
   if (spec) rmSync(spec, { force: true })
   process.exit(r.status ?? 1)
 }
@@ -1454,7 +1517,7 @@ async function shootPin(dir, s, out) {
   mkdirSync(out, { recursive: true })
   const spec = join(out, `.pin-${process.pid}.json`)
   writeJson(spec, pins)
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...pins.map(p => p.route), `--pin=${spec}`], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'shoot.mjs'), s.localUrl, out, ...pins.map(p => p.route), `--session-dir=${dir}`, `--pin=${spec}`], { stdio: 'inherit' })
   rmSync(spec, { force: true })
   process.exit(r.status ?? 1)
 }
@@ -2155,6 +2218,77 @@ const ASK_AS = {
 const tweakValue = v => typeof v === 'boolean' ? (v ? 'on' : 'off') : JSON.stringify(v)
 const tweakShown = t => `${t.label} = ${tweakValue(t.value)} (default ${tweakValue(t.was)})`
 
+// Compact full source context for small variant files + direct local ./ imports referenced by a batch,
+// so comment edits rarely need a separate file-read round-trip. Capped so large files never bloat output.
+function printBatchContext(dir, live) {
+  const base = join(dir, 'src', 'protos')
+  const rels = []
+  const addRel = rel => { if (rel && !rels.includes(rel)) rels.push(rel) }
+  for (const c of live) {
+    if (c.from || c.action) continue
+    if (c.target?.src) {
+      const m = String(c.target.src).match(/^(.*):\d+$/)
+      if (m) addRel(m[1])
+    } else if (c.route?.includes('/')) {
+      const [slug, letter] = c.route.split('/')
+      for (const ext of ['tsx', 'vue', 'jsx']) {
+        const rel = `${slug}/${letter}.${ext}`
+        if (existsSync(join(base, rel))) { addRel(rel); break }
+      }
+    }
+  }
+  // Also include direct local sibling imports (e.g. `./parts` -> `<slug>/parts.tsx`) once per batch.
+  for (const rel of [...rels]) {
+    let text
+    try { text = readFileSync(join(base, rel), 'utf8') } catch { continue }
+    const folder = dirname(rel)
+    for (const m of text.matchAll(/from\s+['"]\.\/([\w-]+)(?:\.[a-z]+)?['"]/g)) {
+      for (const ext of ['tsx', 'ts', 'vue', 'jsx', 'js']) {
+        const cand = `${folder}/${m[1]}.${ext}`
+        if (existsSync(join(base, cand))) { addRel(cand); break }
+      }
+    }
+  }
+  let budget = 320
+  const blocks = []
+  for (const rel of rels) {
+    let lines
+    try { lines = readFileSync(join(base, rel), 'utf8').split(/\r?\n/) } catch { continue }
+    if (lines.length > 160 || lines.length > budget) continue
+    budget -= lines.length
+    const w = String(lines.length).length
+    blocks.push(`--- src/protos/${rel} (${lines.length} lines) ---\n` + lines.map((l, i) => `${String(i + 1).padStart(w)}| ${l}`).join('\n'))
+  }
+  if (blocks.length) console.log(`\nSource files for this batch (already loaded; edit directly without re-reading):\n${blocks.join('\n\n')}`)
+}
+
+function recordBatchAsks(dir, batches) {
+  const byRoute = new Map()
+  for (const b of batches) {
+    for (const c of b.comments || []) {
+      if (c.withdrawn || c.action || !c.route?.includes('/') || !c.text?.trim()) continue
+      const [slug, letter] = c.route.split('/')
+      const key = `${slug}/${letter}`
+      if (!byRoute.has(key)) byRoute.set(key, [])
+      byRoute.get(key).push(c.text.trim())
+    }
+  }
+  if (!byRoute.size) return
+  const summary = []
+  const at = new Date().toISOString()
+  for (const [route, texts] of byRoute) {
+    let t
+    try { t = target(dir, route) } catch { continue }
+    const key = `${t.proto}/${t.variant}`
+    own(dir, t.proto)
+    keepVersion(dir, t, texts, at)
+    patchSession(dir, now => ({ asks: { ...now.asks, [key]: [...(now.asks?.[key] || []), ...texts.map(text => ({ at, text }))] } }))
+    const n = versionsOf(dir, t.proto, t.variant).length
+    summary.push(`${key} (${texts.length} ask${texts.length === 1 ? '' : 's'}${n ? `, ${n} version${n === 1 ? '' : 's'} kept` : ''})`)
+  }
+  if (summary.length) console.log(`asks recorded: ${summary.join(', ')} (no need to run proto ask again)`)
+}
+
 function printBatch(dir, b) {
   const vp = b.viewport ? ` · page ${b.viewport.w}x${b.viewport.h}${b.viewport.phone ? ' (phone)' : ''}` : ''
   // A comment the user deleted in the page after sending it is withdrawn: left out, only counted.
@@ -2202,6 +2336,7 @@ function printBatch(dir, b) {
       : `   with @${i + 1}: ${t.source ? `${t.source.proto}/${t.source.variant}${t.source.state ? `/${t.source.state}` : ''} · ` : ''}${t.region ? `region ${t.region.x},${t.region.y} ${t.region.w}x${t.region.h} (dragged out with the mouse; its picture is attached) in ` : ''}${where(t)}`)
     for (const img of c.images || []) console.log(`   image: ${join(inboxDir(dir), 'taken', b.id, img.file)}${img.name ? `  (${img.name})` : ''}`)
   }
+  printBatchContext(dir, live)
   if (live.some(c => c.target && !c.action)) console.log(`\nSee one as the user saw it (their page size, the way to it opened, beside their pictures): proto shoot --pin ${b.id}/<n>`)
   console.log(`\nReply to all at once: proto reply ${b.id} 1 "…" 2 "…" … --done   (or ${b.id}/<n> "…" for one, ${b.id} "…" for the batch). Each reply: one line, at most 10 words, no values unless asked.\n`)
 }
@@ -2336,7 +2471,9 @@ async function inbox() {
   if (!flags.wait) {
     const lost = orphans(dir)
     const got = [...lost, ...take(dir)]
+    if (got.length && !batchesIn(dir, 'new').length) clearDeliveredError(dir, sessionId())
     await sharedTaken(dir, got)
+    if (flags.ask && got.length) recordBatchAsks(dir, got)
     got.forEach(b => printBatch(dir, b))
     if (!got.length) console.log('no new comments')
     stillOpen(dir, got.map(b => b.id))
@@ -2462,6 +2599,10 @@ async function reply() {
   })
   // Done on the host too, for comments from links: their viewers see "Done". Only the status goes.
   await reportShared(dir, shared, 'done')
+  if (flags.done) {
+    const waiting = batchesIn(dir, 'new').length
+    console.log(waiting ? `inbox: ${waiting} new batch${waiting === 1 ? '' : 'es'} waiting — run proto inbox` : 'inbox: 0 new batches waiting')
+  }
 }
 
 // Comments taken and not done, which the page still shows as "Claude is on it": printed when
@@ -2498,7 +2639,7 @@ async function compare() {
   const extra = [`--ref=${ref}`, ...['el', 'size'].filter(k => typeof flags[k] === 'string').map(k => `--${k}=${flags[k]}`)]
   argv.forEach((a, i) => { if (a === '--click' && argv[i + 1]) extra.push(`--click=${argv[i + 1]}`); else if (a.startsWith('--click=')) extra.push(a) })
   const out = resolve(flags.out || join(dir, '.proto', 'shots'))
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'compare.mjs'), s.localUrl, out, route, ...extra], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'compare.mjs'), s.localUrl, out, route, `--session-dir=${dir}`, ...extra], { stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 
@@ -2515,7 +2656,7 @@ async function perf() {
   const extra = ['drag', 'size', 'dpr', 'hz', 'seconds'].filter(k => typeof flags[k] === 'string').map(k => `--${k}=${flags[k]}`)
   if (flags.size !== undefined && !/^\d+x\d+$/.test(String(flags.size))) die('--size is a viewport in CSS px: --size 1440x900')
   argv.forEach((a, i) => { if (a === '--click' && argv[i + 1]) extra.push(`--click=${argv[i + 1]}`); else if (a.startsWith('--click=')) extra.push(a) })
-  const r = run(process.execPath, [join(SKILL, 'scripts', 'perf.mjs'), s.localUrl, route, ...extra], { stdio: 'inherit' })
+  const r = run(process.execPath, [join(SKILL, 'scripts', 'perf.mjs'), s.localUrl, route, `--session-dir=${dir}`, ...extra], { stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 
@@ -2949,14 +3090,14 @@ function handoffDesign() {
 // ---------- fonts ----------
 // The pairings in references/fonts.json, checked against Google Fonts. --draw picks at random, so
 // two sessions with the same brief don't land on the same faces; no family appears twice in a draw.
-function fonts() {
+function fonts(hebrew = !!flags.hebrew) {
   const cat = readJson(join(SKILL, 'references', 'fonts.json'), null) || die('references/fonts.json is missing')
-  for (const p of cat.pairings.filter(p => p.script === (flags.hebrew ? 'hebrew' : 'latin'))) {
+  for (const p of cat.pairings.filter(p => p.script === (hebrew ? 'hebrew' : 'latin'))) {
     const roles = ['display', 'body', 'utility'].filter(r => p[r])
     console.log(`${p.mood} (${p.script}): ${roles.map(r => p[r].family).join(' / ')}`)
     console.log(`  font(${[...new Set(roles.map(r => p[r].spec))].map(s => `'${s}'`).join(', ')})`)
   }
-  if (flags.hebrew) console.log(`\nEvery Google family with Hebrew: ${cat.hebrew.join(', ')}`)
+  if (hebrew) console.log(`\nEvery Google family with Hebrew: ${cat.hebrew.join(', ')}`)
   console.log(`\nNever for a title: ${(cat.neverTitle || []).map(n => n.family).join(', ')}`)
 }
 

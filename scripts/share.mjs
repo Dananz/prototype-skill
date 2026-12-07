@@ -96,6 +96,8 @@ export function report(result) {
     console.log('Before it goes out:')
     for (const n of review.notes) console.log(`  - ${n}`)
     if (result.needsYes) { console.log('Run again with --yes to publish'); process.exit(2) }
+  } else {
+    console.log('review: clean (0 blocks, 0 warnings)')
   }
 }
 

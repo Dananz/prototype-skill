@@ -44,6 +44,11 @@ function write(file, value) {
   try { renameSync(tmp, file) } catch (e) { rmSync(tmp, { force: true }); throw e }
 }
 export const saveListener = (root, config, sid) => write(listenerFile(root, sid), config)
+/** Clears a stale delivery error once the inbox has been emptied by a direct `proto inbox` read. */
+export function clearDeliveredError(root, sid) {
+  const s = which(root, sid), p = paths(root, s), config = read(p.config)
+  if (config?.id && listenerStatus(root, s).error) write(p.status, { id: config.id, error: null, at: new Date().toISOString() })
+}
 /** The old single listener.json becomes this conversation's, when it was registered by it. */
 export function adoptListener(root, sid) {
   const old = paths(root), mine = paths(root, sid)

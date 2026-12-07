@@ -1,9 +1,10 @@
 // Finds a Chromium browser for the headless screenshots: Chrome first, then Chromium, then
 // Edge (on every Windows machine). Set CHROME to a browser's executable to choose one.
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, unlinkSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, unlinkSync, utimesSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { join, relative, resolve, isAbsolute } from 'node:path'
+import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export function findChrome() {
   if (process.env.CHROME) return process.env.CHROME
@@ -152,12 +153,139 @@ const alive = pid => { try { process.kill(pid, 0); return true } catch (e) { ret
 // The page marks <html data-ready="1"> once the shell has drawn. Mid-navigation documentElement can be
 // null and a page error is only "not yet", so the check never throws. `evaluate` runs an expression in
 // the page and resolves to its value. False if the page wasn't ready within tries × every ms.
-export async function waitReady(evaluate, { tries = 100, every = 100 } = {}) {
+export async function waitReady(evaluate, { tries = 700, every = 15 } = {}) {
   for (let i = 0; i < tries; i++) {
     if (await Promise.resolve().then(() => evaluate('document.documentElement?.dataset.ready === "1"')).catch(() => false)) return true
     await new Promise(r => setTimeout(r, every))
   }
   return false
+}
+
+const THIS_DIR = dirname(fileURLToPath(import.meta.url))
+
+/** Fire-and-forget warm headless Chrome startup for a session (returns immediately, ~2 ms). */
+export function ensureWarmChrome(sessionDir) {
+  if (!sessionDir || process.env.PROTO_NO_WARM_CHROME === '1') return
+  const stateFile = join(sessionDir, '.proto', 'chrome.json')
+  try {
+    const cur = JSON.parse(readFileSync(stateFile, 'utf8'))
+    if (cur?.pid && alive(cur.pid) && cur?.daemonPid && alive(cur.daemonPid)) return
+  } catch { /* not started yet */ }
+  try {
+    const child = spawn(process.execPath, [join(THIS_DIR, 'chrome-daemon.mjs'), sessionDir], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    })
+    child.unref()
+  } catch { /* non-fatal */ }
+}
+
+/** Stops a session's warm headless Chrome daemon and deletes its state & profile. */
+export function stopWarmChrome(sessionDir) {
+  if (!sessionDir) return
+  const stateFile = join(sessionDir, '.proto', 'chrome.json')
+  let cur = null
+  try { cur = JSON.parse(readFileSync(stateFile, 'utf8')) } catch {}
+  try { rmSync(stateFile, { force: true }) } catch {}
+  if (!cur) return
+  if (cur.daemonPid && alive(cur.daemonPid)) {
+    try { process.kill(cur.daemonPid, 'SIGTERM') } catch {}
+  }
+  if (cur.pid && alive(cur.pid)) {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(cur.pid), '/T', '/F'])
+    else try { process.kill(-cur.pid, 'SIGKILL') } catch { try { process.kill(cur.pid, 'SIGKILL') } catch {} }
+  }
+  if (cur.profile && inTemp(cur.profile)) removeProfile(cur.profile)
+}
+
+function tryOpenWs(wsUrl, timeoutMs = 400) {
+  return new Promise((ok, fail) => {
+    const ws = new WebSocket(wsUrl)
+    const t = setTimeout(() => { try { ws.close() } catch {}; fail(new Error('ws timeout')) }, timeoutMs)
+    ws.onopen = () => { clearTimeout(t); ok(ws) }
+    ws.onerror = () => { clearTimeout(t); fail(new Error('ws error')) }
+  })
+}
+
+/**
+ * Connects to a session's warm headless Chrome (starting the background daemon if needed),
+ * or falls back to an ephemeral Chrome instance. Returns `{ ws, send, onEvent, close }`.
+ */
+export async function connectChrome(sessionDir, { prefix = 'proto-chrome-', extraArgs = [] } = {}) {
+  const wrap = (ws, onClose) => {
+    let nextId = 0
+    const pending = new Map()
+    const listeners = new Set()
+    ws.onmessage = e => {
+      const msg = JSON.parse(e.data)
+      if (msg.id && pending.has(msg.id)) {
+        const { ok, fail } = pending.get(msg.id)
+        pending.delete(msg.id)
+        msg.error ? fail(new Error(msg.error.message)) : ok(msg.result)
+      } else if (msg.method) {
+        for (const fn of listeners) fn(msg)
+      }
+    }
+    const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
+      const id = ++nextId
+      pending.set(id, { ok, fail })
+      ws.send(JSON.stringify({ id, method, params, sessionId }))
+    })
+    const onEvent = fn => { listeners.add(fn); return () => listeners.delete(fn) }
+    let closed = false
+    const close = () => {
+      if (closed) return
+      closed = true
+      try { ws.close() } catch {}
+      onClose()
+    }
+    return { ws, send, onEvent, close }
+  }
+
+  if (sessionDir && process.env.PROTO_NO_WARM_CHROME !== '1' && extraArgs.length === 0) {
+    const stateFile = join(sessionDir, '.proto', 'chrome.json')
+    const readLive = () => {
+      try {
+        const cur = JSON.parse(readFileSync(stateFile, 'utf8'))
+        return cur?.wsUrl && alive(cur.pid) ? cur : null
+      } catch { return null }
+    }
+    let cur = readLive()
+    if (!cur) {
+      ensureWarmChrome(sessionDir)
+      for (const end = Date.now() + 5000; Date.now() < end && !cur; ) {
+        await new Promise(r => setTimeout(r, 25))
+        cur = readLive()
+      }
+    }
+    if (cur) {
+      try {
+        const ws = await tryOpenWs(cur.wsUrl, 600)
+        try { const now = new Date(); utimesSync(stateFile, now, now) } catch {}
+        return wrap(ws, () => {})
+      } catch { /* fall through to ephemeral */ }
+    }
+  }
+
+  const profile = mkdtempSync(join(tmpdir(), prefix))
+  const chrome = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', ...extraArgs])
+  const cleanup = () => {
+    stopChrome(chrome)
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch {}
+  }
+  try {
+    const wsUrl = await new Promise((ok, fail) => {
+      let buf = ''
+      chrome.stderr.on('data', d => { buf += d; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) ok(m[1]) })
+      chrome.on('exit', () => fail(new Error('Chrome exited before DevTools was ready')))
+    })
+    const ws = await tryOpenWs(wsUrl, 3000)
+    return wrap(ws, cleanup)
+  } catch (e) {
+    cleanup()
+    throw e
+  }
 }
 
 /** The page's tools capture the classic stage (the design full size in [data-layers] [data-mount]):
