@@ -4,7 +4,7 @@
 // Needs no page: the batches are written into the inbox as the server writes them.
 // Runs in the smoke suite, or on its own: node .github/listener-checks.mjs
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -63,8 +63,8 @@ export async function listenerChecks({ proto, app, fail }) {
   console.log('\nOK: comments a dead session took are handed to the next one, once')
 }
 
-// Two separate sends must wake the same subscription without rearming it. Failed delivery
-// stays in new/ and retries; restarting the server neither loses nor repeats accepted wakes.
+// Waiting sends share one wake. Failed delivery stays in new/ and retries, and restarting the
+// server preserves accepted wakes so new comments can still join the waiting ones.
 export async function continuousListenerChecks({ fail }) {
   const skill = dirname(dirname(fileURLToPath(import.meta.url)))
   const project = mkdtempSync(join(tmpdir(), 'proto-continuous-'))
@@ -77,15 +77,24 @@ export async function continuousListenerChecks({ fail }) {
     return stdout ? r.stdout : r.stdout + r.stderr
   }
   const inbox = join(app, '.proto', 'inbox'), config = join(project, 'wake-config.json')
-  const send = id => {
+  let now = Date.now() - 24 * 60 * 60_000
+  const send = (id, legacy = false) => {
     const folder = join(inbox, 'new', id)
+    const file = join(folder, 'batch.json')
     mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'batch.json'), JSON.stringify({ id, comments: [{ n: 1, route: 'listenfx/A', text: id }] }))
+    writeFileSync(file, JSON.stringify({ id, ...(legacy ? {} : { at: new Date(now).toISOString() }), comments: [{ n: 1, route: 'listenfx/A', text: id }] }))
+    if (legacy) utimesSync(file, new Date(now), new Date(now))
   }
   const requests = []; let reject = false
   const server = createServer((req, res) => {
     let body = ''; req.on('data', b => body += b)
-    req.on('end', () => { try { if (body) requests.push(JSON.parse(body)) } catch { /* a probe with no body */ } res.writeHead(reject ? 503 : 200); res.end() })
+    req.on('end', () => {
+      try {
+        if (body) requests.push(JSON.parse(body))
+      } catch { /* a probe with no body */ }
+      res.writeHead(reject ? 503 : 200)
+      res.end()
+    })
   })
   await new Promise(ok => server.listen(0, '127.0.0.1', ok))
   const url = `http://127.0.0.1:${server.address().port}/wake`
@@ -97,42 +106,63 @@ export async function continuousListenerChecks({ fail }) {
     if (!existsSync(registration)) return fail('continuous listening must persist one subscription instead of ending after a batch')
     if (process.platform !== 'win32' && (statSync(registration).mode & 0o777) !== 0o600) fail('listener credential must be private to its owner')
     const { commentListener } = await import('../app/listener.mjs')
-    listener = commentListener(app, { retryMs: 20, intervalMs: 10 })
-    const waitForCount = async count => {
-      for (let i = 0; i < 100 && requests.length < count; i++) await new Promise(ok => setTimeout(ok, 10))
-    }
-    send('20990102T001000-cont1'); await waitForCount(1)
-    send('20990102T001001-cont2'); await waitForCount(2)
+    const start = () => commentListener(app, { retryMs: 20, intervalMs: 0, now: () => now })
+    listener = start()
+    send('20990102T001000-cont1')
     await listener.flush()
-    listener.close(); listener = commentListener(app, { retryMs: 20, intervalMs: 0 })
-    if (requests.length !== 2) fail(`both successive comments must wake the same listener: ${JSON.stringify(requests)}`)
-    if (!existsSync(join(inbox, 'new', '20990102T001001-cont2'))) fail('notification must leave comments for the agent to claim')
+    send('20990102T001001-cont2')
+    await listener.flush()
+    if (requests.length !== 1) fail(`waiting comments must share one wake: ${JSON.stringify(requests)}`)
+    if (!['20990102T001000-cont1', '20990102T001001-cont2'].every(id => existsSync(join(inbox, 'new', id, 'batch.json')))) {
+      fail('both comment batches must remain available for the agent to claim')
+    }
     proto(['inbox', '--listen', config])
     const waited = proto(['inbox', '--wait', '--timeout', '.001'], { stdout: true })
     if (!waited.includes('persistent listener')) fail(`--wait must reuse the persistent listener: ${waited}`)
     await listener.flush()
-    if (requests.length !== 2) fail('idempotent registration must not repeat delivered comments')
-    listener.close(); listener = commentListener(app, { retryMs: 20, intervalMs: 0 })
+    if (requests.length !== 1) fail('idempotent registration must not repeat delivered comments')
+    listener.close(); listener = start()
     await listener.flush()
-    if (requests.length !== 2) fail('server restart must preserve delivery receipts')
-    reject = true; send('20990102T001002-cont3'); await listener.flush()
+    if (requests.length !== 1) fail('server restart must preserve the outstanding wake')
+    now += 30 * 60_000
+    await listener.flush()
+    if (requests.length !== 1) fail('an old wake must not be retried without new comment activity')
+    const withdrawn = '20990102T001002-recovery-withdrawn'
+    reject = true; send(withdrawn); await listener.flush()
+    if (listener.status().listening || requests.length !== 2) fail('a recovery wake can fail and report its delivery error')
+    rmSync(join(inbox, 'new', withdrawn), { recursive: true })
+    reject = false; now += 25; await listener.flush()
+    if (!listener.status().listening || requests.length !== 2) fail('withdrawing the failed batch must clear its delivery error without a new wake')
+    send('20990102T001002-cont3'); await listener.flush()
+    if (requests.length !== 3) fail('clearing a failed recovery must preserve the last accepted wake time')
+    send('20990102T001003-cont4'); await listener.flush()
+    if (requests.length !== 3) fail('an accepted recovery must cover subsequent comments')
+    const pickedUp = proto(['inbox'], { stdout: true })
+    for (let n = 1; n <= 4; n++) {
+      if (!pickedUp.includes(`20990102T00100${n - 1}-cont${n}`)) fail('one wake must leave every waiting batch available to the agent')
+    }
+    reject = true; send('20990102T001004-cont5'); await listener.flush()
     if (listener.status().listening) fail('failed wake must not claim to be listening')
-    reject = false; await new Promise(ok => setTimeout(ok, 25)); await listener.flush()
-    if (!listener.status().listening || requests.length !== 4) fail('a failed notification must retry and recover')
-    reject = true; send('20990102T001003-cont4'); await listener.flush()
+    reject = false; now += 25; await listener.flush()
+    if (!listener.status().listening || requests.length !== 5) fail('a failed notification must retry and recover')
+    now += 31 * 60_000
+    send('20990102T001005-cont6', true); await listener.flush()
+    if (requests.length !== 6) fail('a legacy batch must use its file time to recover a stale wake')
+    proto(['inbox'])
+    reject = true; send('20990102T001006-cont7'); await listener.flush()
     proto(['inbox']); reject = false
-    await new Promise(ok => setTimeout(ok, 25)); await listener.flush()
+    now += 25; await listener.flush()
     if (!listener.status().listening) fail('claiming the failed batch must clear its stale delivery error')
     const replacement = join(app, '.proto', 'another-wake.json')
     writeFileSync(replacement, JSON.stringify({ url, id: 'second-subscription', threadId: 'other-thread' }))
     proto(['inbox', '--listen', replacement], { ok: false })
     if (existsSync(join(app, '.proto', 'session.lock'))) fail('refusing a duplicate listener must release its lock')
-    proto(['inbox', '--unlisten']); send('20990102T001004-cont5'); await listener.flush()
-    if (requests.length !== 5 || listener.status().listening) fail('unlisten must stop future notifications')
+    proto(['inbox', '--unlisten']); send('20990102T001007-cont8'); await listener.flush()
+    if (requests.length !== 7 || listener.status().listening) fail('unlisten must stop future notifications')
     // Clear the test comments using the same once-only handoff as real wakeups.
     proto(['inbox'])
-    for (let n = 1; n <= 5; n++) proto(['reply', `20990102T00100${n - 1}-cont${n}`, 'Checked', '--done'])
-    console.log('OK: one persistent listener delivers successive comments, retries and survives restart')
+    for (let n = 1; n <= 8; n++) proto(['reply', `20990102T00100${n - 1}-cont${n}`, 'Checked', '--done'])
+    console.log('OK: one wake covers waiting comments, survives restart and recovers after a stale or failed wake')
   } finally { listener?.close(); server.closeAllConnections(); await new Promise(ok => server.close(ok)); rmSync(project, { recursive: true, force: true }) }
 }
 
@@ -148,13 +178,18 @@ export async function continuousRuntimeChecks({ proto, app, local, fail }) {
   })
   await new Promise(ok => receiver.listen(0, '127.0.0.1', ok))
   const send = async text => {
-    const response = await fetch(`${local}__proto/comments`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ comments: [{ route: 'listenfx/A', text }] }) })
+    const response = await fetch(`${local}__proto/comments`, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify({ comments: [{ route: 'listenfx/A', text }] }) })
     const batch = await response.json()
     if (!response.ok) fail(`runtime comment refused: ${JSON.stringify(batch)}`)
-    for (let i = 0; i < 100 && !received.some(r => r.batchIds.includes(batch.sent)); i++) await new Promise(ok => setTimeout(ok, 100))
-    if (!received.some(r => r.batchIds.includes(batch.sent))) fail(`real server never woke the listener for ${text}`)
     return batch.sent
   }
+  const waitForWake = async id => {
+    const receipts = join(app, '.proto', 'inbox', 'listeners', 'smoke-notified.json')
+    const acknowledged = () => existsSync(receipts) && JSON.parse(readFileSync(receipts, 'utf8'))[id] === 'runtime-subscription'
+    for (let i = 0; i < 100 && !acknowledged(); i++) await new Promise(ok => setTimeout(ok, 100))
+    if (!acknowledged() || !received.some(r => r.batchIds.includes(id))) fail(`real server never recorded the wake for ${id}`)
+  }
+  const waitForPoll = () => new Promise(ok => setTimeout(ok, 1250))
   const ids = []
   try {
     const disconnected = proto(['up'], { stdout: true })
@@ -174,14 +209,21 @@ export async function continuousRuntimeChecks({ proto, app, local, fail }) {
       if (response.status !== 403 || text.includes('wake-private-token')) fail(`private callback is readable at ${path}`)
     }
     ids.push(await send('First runtime send'))
+    await waitForWake(ids[0])
     ids.push(await send('Second runtime send'))
+    await waitForPoll()
     proto(['stop']); proto(['up'])
     ids.push(await send('Runtime send after server restart'))
+    await waitForPoll()
+    const pickedUp = proto(['inbox'], { stdout: true })
+    for (const id of ids) if (!pickedUp.includes(id)) fail(`waking once must still pick up ${id}`)
+    const next = await send('Runtime send after pickup')
+    await waitForWake(next)
     const repeats = received.flatMap(r => r.batchIds).filter(id => ids.includes(id))
-    if (repeats.length !== 3) fail(`server restart repeated accepted wakeups: ${JSON.stringify(repeats)}`)
+    if (repeats.length !== 1 || repeats[0] !== ids[0]) fail(`waiting sends produced extra wakeups: ${JSON.stringify(repeats)}`)
     if (!(await (await fetch(`${local}__proto/status`)).json()).inbox.listening) fail('page status lost the persistent listener')
     proto(['inbox'])
-    for (const id of ids) proto(['reply', id, 'Checked', '--done'])
+    for (const id of [...ids, next]) proto(['reply', id, 'Checked', '--done'])
     console.log('OK: real server delivers successive sends, protects credentials and restores its single subscription after restart')
   } finally {
     proto(['inbox', '--unlisten'])
