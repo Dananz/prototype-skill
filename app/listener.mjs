@@ -174,6 +174,7 @@ export function reconcileListener(root, { sid: given, close, finish, reopen = fa
 }
 
 const WAKE_RECOVERY_MS = 30 * 60_000
+const modifiedAt = file => { try { return statSync(file).mtimeMs } catch { return 0 } }
 
 // One outstanding wake per listener while its notified batches are still in the inbox.
 export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now = Date.now } = {}) {
@@ -194,16 +195,16 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
       if (closed || now() < (nextTry.get(sid) ?? 0)) continue
       const p = paths(root, sid), config = read(p.config), receipts = read(p.receipts, {})
       const pending = mine.filter(({ id }) => receipts[id] !== config.id)
-      if (!pending.length) {
-        if (listenerStatus(root, sid).error) write(p.status, { id: config.id, error: null, at: new Date().toISOString() })
+      const outstanding = pending.length < mine.length
+      // Receipt metadata and batch IDs are committed together. The file time covers old receipts.
+      const recoverAt = outstanding ? (receipts['.acceptedAt'] ?? modifiedAt(p.receipts)) + WAKE_RECOVERY_MS : 0
+      // The host can drop an accepted wake. Only a fresh send can retry it after the grace period.
+      const needsWake = pending.length > 0 && (!outstanding || pending.some(({ id, at }) =>
+        (Date.parse(at) || modifiedAt(join(inbox, 'new', id, 'batch.json'))) >= recoverAt))
+      if (!needsWake) {
+        if (listenerStatus(root, sid).error) write(p.status, { id: config.id, error: null, at: new Date(now()).toISOString() })
         nextTry.delete(sid)
         continue
-      }
-      if (pending.length < mine.length) {
-        const status = read(p.status)
-        const recoverAt = (Date.parse(status?.at) || 0) + WAKE_RECOVERY_MS
-        // The host can drop an accepted wake. Only a fresh send can retry it after the grace period.
-        if (!status?.error && !pending.some(({ at }) => Date.parse(at) >= recoverAt)) continue
       }
       const batchIds = pending.map(({ id }) => id)
       controller = new AbortController()
@@ -219,9 +220,10 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
       } catch { error = 'comment notification could not be delivered' } finally { clearTimeout(timeout) }
       if (closed || !active(read(p.config)) || read(p.config)?.id !== config.id) continue
       // Retain receipts only for batches still waiting. A taken batch never needs another wake.
-      if (!error) write(p.receipts, Object.fromEntries(mine.map(({ id }) => [id, config.id])))
-      write(p.status, { id: config.id, error, at: new Date(now()).toISOString() })
-      if (error) nextTry.set(sid, now() + retryMs); else nextTry.delete(sid)
+      const finishedAt = now()
+      if (!error) write(p.receipts, { ...Object.fromEntries(mine.map(({ id }) => [id, config.id])), '.acceptedAt': finishedAt })
+      write(p.status, { id: config.id, error, at: new Date(finishedAt).toISOString() })
+      if (error) nextTry.set(sid, finishedAt + retryMs); else nextTry.delete(sid)
     }
   }
   const flush = () => running || (running = deliver().catch(() => { for (const sid of listenerSids(root)) nextTry.set(sid, now() + retryMs) }).finally(() => { running = null }))

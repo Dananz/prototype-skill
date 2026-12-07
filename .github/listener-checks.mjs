@@ -4,7 +4,7 @@
 // Needs no page: the batches are written into the inbox as the server writes them.
 // Runs in the smoke suite, or on its own: node .github/listener-checks.mjs
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -63,8 +63,8 @@ export async function listenerChecks({ proto, app, fail }) {
   console.log('\nOK: comments a dead session took are handed to the next one, once')
 }
 
-// Two separate sends must wake the same subscription without rearming it. Failed delivery
-// stays in new/ and retries; restarting the server neither loses nor repeats accepted wakes.
+// Waiting sends share one wake. Failed delivery stays in new/ and retries, and restarting the
+// server preserves accepted wakes so new comments can still join the waiting ones.
 export async function continuousListenerChecks({ fail }) {
   const skill = dirname(dirname(fileURLToPath(import.meta.url)))
   const project = mkdtempSync(join(tmpdir(), 'proto-continuous-'))
@@ -77,11 +77,13 @@ export async function continuousListenerChecks({ fail }) {
     return stdout ? r.stdout : r.stdout + r.stderr
   }
   const inbox = join(app, '.proto', 'inbox'), config = join(project, 'wake-config.json')
-  let now = Date.now()
-  const send = id => {
+  let now = Date.now() - 24 * 60 * 60_000
+  const send = (id, legacy = false) => {
     const folder = join(inbox, 'new', id)
+    const file = join(folder, 'batch.json')
     mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'batch.json'), JSON.stringify({ id, at: new Date(now).toISOString(), comments: [{ n: 1, route: 'listenfx/A', text: id }] }))
+    writeFileSync(file, JSON.stringify({ id, ...(legacy ? {} : { at: new Date(now).toISOString() }), comments: [{ n: 1, route: 'listenfx/A', text: id }] }))
+    if (legacy) utimesSync(file, new Date(now), new Date(now))
   }
   const requests = []; let reject = false
   const server = createServer((req, res) => {
@@ -125,18 +127,29 @@ export async function continuousListenerChecks({ fail }) {
     now += 30 * 60_000
     await listener.flush()
     if (requests.length !== 1) fail('an old wake must not be retried without new comment activity')
+    const withdrawn = '20990102T001002-recovery-withdrawn'
+    reject = true; send(withdrawn); await listener.flush()
+    if (listener.status().listening || requests.length !== 2) fail('a recovery wake can fail and report its delivery error')
+    rmSync(join(inbox, 'new', withdrawn), { recursive: true })
+    reject = false; now += 25; await listener.flush()
+    if (!listener.status().listening || requests.length !== 2) fail('withdrawing the failed batch must clear its delivery error without a new wake')
     send('20990102T001002-cont3'); await listener.flush()
-    if (requests.length !== 2) fail('a fresh comment must recover a stale outstanding wake')
+    if (requests.length !== 3) fail('clearing a failed recovery must preserve the last accepted wake time')
+    send('20990102T001003-cont4'); await listener.flush()
+    if (requests.length !== 3) fail('an accepted recovery must cover subsequent comments')
     const pickedUp = proto(['inbox'], { stdout: true })
-    for (let n = 1; n <= 3; n++) {
+    for (let n = 1; n <= 4; n++) {
       if (!pickedUp.includes(`20990102T00100${n - 1}-cont${n}`)) fail('one wake must leave every waiting batch available to the agent')
     }
-    reject = true; send('20990102T001003-cont4'); await listener.flush()
+    reject = true; send('20990102T001004-cont5'); await listener.flush()
     if (listener.status().listening) fail('failed wake must not claim to be listening')
     reject = false; now += 25; await listener.flush()
-    if (!listener.status().listening || requests.length !== 4) fail('a failed notification must retry and recover')
+    if (!listener.status().listening || requests.length !== 5) fail('a failed notification must retry and recover')
+    now += 31 * 60_000
+    send('20990102T001005-cont6', true); await listener.flush()
+    if (requests.length !== 6) fail('a legacy batch must use its file time to recover a stale wake')
     proto(['inbox'])
-    reject = true; send('20990102T001004-cont5'); await listener.flush()
+    reject = true; send('20990102T001006-cont7'); await listener.flush()
     proto(['inbox']); reject = false
     now += 25; await listener.flush()
     if (!listener.status().listening) fail('claiming the failed batch must clear its stale delivery error')
@@ -144,11 +157,11 @@ export async function continuousListenerChecks({ fail }) {
     writeFileSync(replacement, JSON.stringify({ url, id: 'second-subscription', threadId: 'other-thread' }))
     proto(['inbox', '--listen', replacement], { ok: false })
     if (existsSync(join(app, '.proto', 'session.lock'))) fail('refusing a duplicate listener must release its lock')
-    proto(['inbox', '--unlisten']); send('20990102T001005-cont6'); await listener.flush()
-    if (requests.length !== 5 || listener.status().listening) fail('unlisten must stop future notifications')
+    proto(['inbox', '--unlisten']); send('20990102T001007-cont8'); await listener.flush()
+    if (requests.length !== 7 || listener.status().listening) fail('unlisten must stop future notifications')
     // Clear the test comments using the same once-only handoff as real wakeups.
     proto(['inbox'])
-    for (let n = 1; n <= 6; n++) proto(['reply', `20990102T00100${n - 1}-cont${n}`, 'Checked', '--done'])
+    for (let n = 1; n <= 8; n++) proto(['reply', `20990102T00100${n - 1}-cont${n}`, 'Checked', '--done'])
     console.log('OK: one wake covers waiting comments, survives restart and recovers after a stale or failed wake')
   } finally { listener?.close(); server.closeAllConnections(); await new Promise(ok => server.close(ok)); rmSync(project, { recursive: true, force: true }) }
 }
@@ -176,6 +189,7 @@ export async function continuousRuntimeChecks({ proto, app, local, fail }) {
     for (let i = 0; i < 100 && !acknowledged(); i++) await new Promise(ok => setTimeout(ok, 100))
     if (!acknowledged() || !received.some(r => r.batchIds.includes(id))) fail(`real server never recorded the wake for ${id}`)
   }
+  const waitForPoll = () => new Promise(ok => setTimeout(ok, 1250))
   const ids = []
   try {
     const disconnected = proto(['up'], { stdout: true })
@@ -197,8 +211,10 @@ export async function continuousRuntimeChecks({ proto, app, local, fail }) {
     ids.push(await send('First runtime send'))
     await waitForWake(ids[0])
     ids.push(await send('Second runtime send'))
+    await waitForPoll()
     proto(['stop']); proto(['up'])
     ids.push(await send('Runtime send after server restart'))
+    await waitForPoll()
     const pickedUp = proto(['inbox'], { stdout: true })
     for (const id of ids) if (!pickedUp.includes(id)) fail(`waking once must still pick up ${id}`)
     const next = await send('Runtime send after pickup')
