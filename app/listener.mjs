@@ -173,8 +173,10 @@ export function reconcileListener(root, { sid: given, close, finish, reopen = fa
   return listenerStatus(root, sid)
 }
 
-// One pump for the app: each waiting batch wakes whom wakes() says, once per listener (receipts).
-export function commentListener(root, { retryMs = 5000, intervalMs = 1000 } = {}) {
+const WAKE_RECOVERY_MS = 30 * 60_000
+
+// One outstanding wake per listener while its notified batches are still in the inbox.
+export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now = Date.now } = {}) {
   const inbox = inboxOf(root)
   let running = null, closed = false, controller
   const nextTry = new Map()
@@ -184,37 +186,45 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000 } = {}
     try { ids = readdirSync(join(inbox, 'new')).filter(id => !id.startsWith('.')).sort() } catch { return }
     const live = liveSids(root), routed = new Map(live.map(sid => [sid, []]))
     for (const id of ids) {
-      const to = wakes(root, read(join(inbox, 'new', id, 'batch.json'))?.owner ?? null, live)
-      if (to !== undefined) routed.get(to).push(id)
+      const batch = read(join(inbox, 'new', id, 'batch.json'))
+      const to = wakes(root, batch?.owner ?? null, live)
+      if (to !== undefined) routed.get(to).push({ id, at: batch?.at })
     }
     for (const [sid, mine] of routed) {
-      if (closed || Date.now() < (nextTry.get(sid) ?? 0)) continue
+      if (closed || now() < (nextTry.get(sid) ?? 0)) continue
       const p = paths(root, sid), config = read(p.config), receipts = read(p.receipts, {})
-      const pending = mine.filter(id => receipts[id] !== config.id)
+      const pending = mine.filter(({ id }) => receipts[id] !== config.id)
       if (!pending.length) {
         if (listenerStatus(root, sid).error) write(p.status, { id: config.id, error: null, at: new Date().toISOString() })
         nextTry.delete(sid)
         continue
       }
+      if (pending.length < mine.length) {
+        const status = read(p.status)
+        const recoverAt = (Date.parse(status?.at) || 0) + WAKE_RECOVERY_MS
+        // The host can drop an accepted wake. Only a fresh send can retry it after the grace period.
+        if (!status?.error && !pending.some(({ at }) => Date.parse(at) >= recoverAt)) continue
+      }
+      const batchIds = pending.map(({ id }) => id)
       controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 5000)
       let error = null
       try {
         const response = await fetch(config.url, {
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
-          body: JSON.stringify({ session: config.session ?? sid, batchId: pending[0], batchIds: pending }), signal: controller.signal,
+          body: JSON.stringify({ session: config.session ?? sid, batchId: batchIds[0], batchIds }), signal: controller.signal,
         })
         await response.body?.cancel()
         if (!response.ok) error = `notification returned HTTP ${response.status}`
       } catch { error = 'comment notification could not be delivered' } finally { clearTimeout(timeout) }
       if (closed || !active(read(p.config)) || read(p.config)?.id !== config.id) continue
       // Retain receipts only for batches still waiting. A taken batch never needs another wake.
-      if (!error) write(p.receipts, Object.fromEntries(mine.map(id => [id, config.id])))
-      write(p.status, { id: config.id, error, at: new Date().toISOString() })
-      if (error) nextTry.set(sid, Date.now() + retryMs); else nextTry.delete(sid)
+      if (!error) write(p.receipts, Object.fromEntries(mine.map(({ id }) => [id, config.id])))
+      write(p.status, { id: config.id, error, at: new Date(now()).toISOString() })
+      if (error) nextTry.set(sid, now() + retryMs); else nextTry.delete(sid)
     }
   }
-  const flush = () => running || (running = deliver().catch(() => { for (const sid of listenerSids(root)) nextTry.set(sid, Date.now() + retryMs) }).finally(() => { running = null }))
+  const flush = () => running || (running = deliver().catch(() => { for (const sid of listenerSids(root)) nextTry.set(sid, now() + retryMs) }).finally(() => { running = null }))
   const timer = intervalMs > 0 ? setInterval(flush, intervalMs) : null
   timer?.unref()
   return {

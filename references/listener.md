@@ -24,6 +24,11 @@ truth; webhook payloads are wake signals. Read `proto inbox` at the start and en
 turns. Never add a listener agent, helper thread, recurring polling schedule, or second
 subscription. Viewer comments sent by the owner use this same listener.
 
+One accepted wake covers comments still waiting in the inbox, including later sends. Reading the
+inbox picks up all waiting batches and lets the next send wake the agent again. If the host drops
+an accepted wake, a new comment sent after 30 minutes can wake the agent again. An active agent can
+read the inbox at any time to pick up the waiting comments.
+
 The project has one app, and each conversation in it has its own listener. A comment wakes the
 conversation that owns its prototype (the last to `add`, `work`, `ask`, `pick` or `fav` on it); when
 that one isn't listening, the listening conversation seen last. `proto inbox` takes this
