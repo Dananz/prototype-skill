@@ -22,7 +22,10 @@ export default function Variant() {
     {id:'region',label:'Region ${id}',kind:'select',value:region,defaultValue:'North',options:['North','South','East','International workspace with a long label'],set:setRegion},
     {id:'city',label:'City ${id}',kind:'select',value:city,defaultValue:'City 1',options:Array.from({length:40},(_,n)=>'City '+(n+1)),set:setCity},
   ])
-  return <main className="h-full p-8" data-tweak-demo="${id}" data-state={state} data-accent={accent} data-long={long} data-region={region} data-city={city} style={{color:accent}}><h1>{state === 'Empty' ? 'No projects yet' : state === 'Loading' ? 'Loading projects' : state === 'Error' ? 'Projects could not load' : long ? 'A very long project title that wraps across several lines' : 'Your projects'}</h1></main>
+  return <main className="flex h-full flex-col items-start p-8" data-tweak-demo="${id}" data-state={state} data-accent={accent} data-long={long} data-region={region} data-city={city} style={{color:accent}}>
+    <h1>{state === 'Empty' ? 'No projects yet' : state === 'Loading' ? 'Loading projects' : state === 'Error' ? 'Projects could not load' : long ? 'A very long project title that wraps across several lines' : 'Your projects'}</h1>
+    <button type="button" data-preview-footer className="mt-auto" onClick={() => setLong(!long)}>Preview footer</button>
+  </main>
 }`)
   writeFileSync(join(app, 'src/protos/tweaks-check', 'C.tsx'), `export default function Plain(){return <main className="h-full p-8" data-no-tweaks>No quick controls</main>}`)
   const assert = (ok, why) => { if (!ok) fail(`tweaks: ${why}`) }
@@ -33,6 +36,14 @@ export default function Variant() {
   }
   const click = (page, selector) => page.run(`document.querySelector(${JSON.stringify(selector)})?.click()`)
   const design = key => `window.__protoDesign()?.querySelector('[data-tweak-demo]')?.getAttribute('data-${key}')`
+  const drawer = 'document.querySelector("[data-tweaks-drawer]")'
+  const stage = 'document.querySelector("[data-layers]")'
+  const drawerFits = `${drawer}?.offsetHeight > 100 && Math.abs(${drawer}.offsetHeight - parseFloat(${drawer}.style.height)) <= 1 && Math.abs(${stage}.getBoundingClientRect().bottom - ${drawer}.getBoundingClientRect().top) <= 1`
+  const touchAt = async (page, x, y) => {
+    await page.touch('touchStart', [[x, y]])
+    await wait(60)
+    await page.touch('touchEnd', [])
+  }
   const page = await openPage(`${local}tweaks-check/A`)
   try {
     await until(page, `!!document.querySelector('[data-bar] [data-act="open:tweaks"]')`, 'desktop bar has no Tweaks button for declared controls')
@@ -105,12 +116,13 @@ export default function Variant() {
     assert(await phone.run('document.querySelector("[data-pill-bar]").getBoundingClientRect().right <= innerWidth'), 'dock overflows a 360px phone')
     await click(phone, '[data-pill-bar] [data-act=tweaks]')
     await until(phone, '!!document.querySelector("[data-tweaks-drawer]") && document.querySelector("[data-tweaks-drawer]").getBoundingClientRect().bottom <= document.querySelector("[data-pill-bar]").getBoundingClientRect().top', 'mobile drawer does not end above the dock')
+    await until(phone, drawerFits, 'mobile preview still extends behind the drawer')
     await click(phone, '[data-tweaks-drawer] [data-tweak=state] [data-tweak-option=Empty]')
     await until(phone, `${design('state')} === 'Empty'`, 'phone control did not update the design')
     // A long list opens over the drawer by touch, scrolls, and a tap on an option keeps the drawer.
     const tap = async sel => {
       const [x, y] = JSON.parse(await phone.run(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2])})()`))
-      await phone.touch('touchStart', [[x, y]]); await wait(60); await phone.touch('touchEnd', [])
+      await touchAt(phone, x, y)
     }
     await tap('[data-tweaks-drawer] [data-tweak-input=city]')
     await until(phone, `!!document.querySelector('[data-tweak-list=city]:not([data-closed]) [data-tweak-option="City 40"]')`, 'the long list did not open by touch on a phone')
@@ -146,5 +158,38 @@ export default function Variant() {
     await phoneKind.run(`location.hash='/tweaks-phone-check/B'`)
     await until(phoneKind, `window.__protoDesign()?.querySelector('[data-tweak-demo]')?.getAttribute('data-tweak-demo') === 'B' && document.querySelector('[data-tweak-body]').textContent.includes('Content state B')`, 'phone-kind navigation did not finish registering controls')
   } finally { phoneKind.close() }
+  const mobileFrame = await openPage(`${local}tweaks-phone-check/A`, { width: 390, height: 844, phone: true })
+  try {
+    const frame = 'document.querySelector("[data-layers] [data-phone]")'
+    const frameWidth = `${frame}.getBoundingClientRect().width`
+    const previewHeight = `${stage}.clientHeight`
+    const footer = 'document.querySelector("[data-layers] [data-preview-footer]")'
+    await until(mobileFrame, `!!${footer} && !!document.querySelector('[data-pill-bar] [data-act=tweaks]')`, 'phone preview did not mount')
+    const [width, height] = JSON.parse(await mobileFrame.run(`JSON.stringify([${frameWidth}, ${previewHeight}])`))
+    await click(mobileFrame, '[data-pill-bar] [data-act=tweaks]')
+    await until(mobileFrame, drawerFits, 'phone preview still extends behind the drawer')
+    assert(await mobileFrame.run(`Math.abs(${frameWidth} - ${width}) <= 1`), 'the phone preview zoom changed when the drawer opened')
+    const halfHeight = await mobileFrame.run(previewHeight)
+    await click(mobileFrame, '[data-tweaks-handle]')
+    await until(mobileFrame, `(${drawerFits}) && ${previewHeight} < ${halfHeight} - 60`, 'expanding the drawer did not resize the preview')
+    await click(mobileFrame, '[data-tweaks-handle]')
+    await until(mobileFrame, `(${drawerFits}) && Math.abs(${previewHeight} - ${halfHeight}) <= 2`, 'collapsing the drawer did not restore preview space')
+    const y = await mobileFrame.run(`Math.floor(${stage}.getBoundingClientRect().bottom - 30)`)
+    // The gutter scrolls the shell's preview independently of a phone design's own scrollers.
+    await mobileFrame.touch('touchStart', [[16, y]])
+    for (let d = 20; d <= 240; d += 20) {
+      await mobileFrame.touch('touchMove', [[16, y - d]])
+      await wait(15)
+    }
+    await mobileFrame.touch('touchEnd', [])
+    if (shots) { await wait(450); await mobileFrame.screenshot(join(shots, 'tweaks-phone-scroll.png')) }
+    await until(mobileFrame, `${footer}.getBoundingClientRect().bottom <= ${drawer}?.getBoundingClientRect().top`, 'a swipe did not bring the phone preview footer above the drawer')
+    const [x, fy] = JSON.parse(await mobileFrame.run(`(()=>{const b=${footer}.getBoundingClientRect();return JSON.stringify([b.x+b.width/2,b.y+b.height/2])})()`))
+    await touchAt(mobileFrame, x, fy)
+    await until(mobileFrame, `${design('long')} === 'true' && !!${drawer}`, 'tapping the phone preview did not reach the design or dismissed Tweaks')
+    if (shots) await mobileFrame.screenshot(join(shots, 'tweaks-phone-preview-footer.png'))
+    await click(mobileFrame, '[data-tweaks-close]')
+    await until(mobileFrame, `!${drawer} && ${previewHeight} === ${height}`, 'closing the drawer did not restore the full preview')
+  } finally { mobileFrame.close() }
   console.log('\nOK: Tweaks inspector and mobile dock drawer update, reset and scope controls')
 }
