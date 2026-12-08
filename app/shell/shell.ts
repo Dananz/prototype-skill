@@ -1519,7 +1519,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (!isl.hasAttribute('data-open') && isl.offsetHeight) islandH = isl.offsetHeight
     return Math.max(0, room.getBoundingClientRect().bottom - (host.getBoundingClientRect().bottom - 16 - islandH))
   }
-  function phoneZoom(w: number, h: number, room: HTMLElement, extraHeight: number) {
+  function phoneZoom(w: number, h: number, room: HTMLElement, extraHeight = 0) {
     const roomHeight = room.clientHeight + extraHeight
     // One variant alone on a phone fits exactly, inside the p-6 of data-phones and clear of the bar.
     if (fitsAlone()) return Math.floor(Math.max(0.4, Math.min(1, (roomHeight - barOver(room, extraHeight) - 48) / h, (room.clientWidth - 48) / w)) * 100) / 100 * frameZoom
@@ -4183,7 +4183,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     zone.toggleAttribute('data-tweaks-up', tweaksUp)
     drawTweaksDrawer({ ...props, open, bottom, stage: zone, anchor: () => islandHost.querySelector<HTMLElement>('[data-island]'),
       onClose: (reason, event, cancel) => {
-        if (reason === 'outside-press' && (event?.target as Element | null)?.closest?.('[data-act=tweaks], [data-layers], [data-view]')) return cancel()
+        // Base UI can report focus leaving the drawer after the press has already been handled.
+        if (reason === 'outside-press' || reason === 'focus-out') {
+          const target = reason === 'focus-out' ? (event as FocusEvent | undefined)?.relatedTarget : event?.target
+          if ((target as Element | null)?.closest?.('[data-act=tweaks], [data-layers], [data-view]')) return cancel()
+        }
         if (reason === 'escape-key') event?.preventDefault()
         tweaksOpen = false; render()
       },
