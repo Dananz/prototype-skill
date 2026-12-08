@@ -1,6 +1,6 @@
 // Options in place (app/shell/comments/options.tsx): dots on the elements a variant marks with
 // data-tweak / data-copy, the panel of pictured tiles beside them, previewing, keeping, the panel
-// staying put while an option resizes the element, tabs, Esc, hold to see the original, Send as one
+// staying put while an option resizes the element, property navigation, Esc, hold to see the original, Send as one
 // batch read back with proto inbox, the applied state after the agent's reply, a variant without
 // options, the phone sheet, and no dots in a shot unless asked.
 import { writeFileSync } from 'node:fs'
@@ -81,7 +81,7 @@ export default function Variant() {
     // control (the button) keeps its own click and opens from its dot.
     const hd = await dbox(page, '[data-copy=heading]')
     await page.hover(hd.x + 20, hd.y + hd.h / 2); await page.press(hd.x + 20, hd.y + hd.h / 2)
-    await until(page, `document.querySelectorAll('[data-options-pop] [data-option-tab]').length === 2`, 'a click on the heading did not open its panel')
+    await until(page, `!!document.querySelector('[data-options-pop] [data-option-facet-stepper]')`, 'a click on the heading did not open its panel')
     await page.press(hd.x + 20, hd.y + hd.h / 2)
     await until(page, `!document.querySelector('[data-options-pop]')`, 'a second click on the heading did not close its panel')
     // Selecting the heading's words ends with a click on it: no panel.
@@ -98,6 +98,7 @@ export default function Variant() {
     // The panel opens beside the element, never over it, with a picture per option.
     await click(page, '[data-option-dot="tweak:row-icon"]')
     await until(page, `document.querySelectorAll('[data-options-pop] [data-option-tile]').length === 5`, 'the row icon panel did not open with its five tiles')
+    assert(await page.run(`!document.querySelector('[data-options-pop] [data-option-facet-stepper]')`), 'one property shows the stepper')
     const el = await dbox(page, '[data-tweak=row-icon]'), pop = await box(page, '[data-options-pop]')
     assert(pop.x >= el.x + el.w || pop.x + pop.w <= el.x || pop.y >= el.y + el.h || pop.y + pop.h <= el.y, `the panel covers its element: ${JSON.stringify({ el, pop })}`)
     await until(page, `document.querySelectorAll('[data-options-pop] [data-option-picture]').length === 5 && !document.querySelector('[data-option-cover]')`, 'the tiles have no pictures of the element')
@@ -153,18 +154,24 @@ export default function Variant() {
     await page.key('Escape')
     await until(page, `!document.querySelector('[data-options-pop]')`, 'Esc did not close the divider panel')
 
-    // Words: the heading's other tab.
+    // Words: the heading's first property.
     await click(page, '[data-option-dot="copy:heading tweak:heading-size"]')
     await until(page, `document.querySelectorAll('[data-options-pop] [data-option-tile]').length === 2`, 'the heading words are not listed')
     await click(page, '[data-options-pop] [data-option-tile="1"]')
     await until(page, `window.__protoDesign()?.querySelector('[data-copy=heading]')?.textContent === 'You have three updates'`, 'choosing words did not change the heading')
     await page.key('Escape')
 
-    // Two facets are tabs; an option that resizes the element moves neither the panel nor its dot.
+    // Move between two properties. Resizing the element moves neither the panel nor its dot.
     await click(page, '[data-option-dot="copy:heading tweak:heading-size"]')
-    await until(page, `document.querySelectorAll('[data-options-pop] [data-option-tab]').length === 2`, 'the heading has no tabs for its words and its size')
-    await click(page, '[data-options-pop] [data-option-tab="1"]')
-    await until(page, `document.querySelectorAll('[data-options-pop] [data-option-picture]').length === 3 && !document.querySelector('[data-option-cover]')`, 'the size tab has no pictures')
+    await until(page, `document.querySelector('[data-options-pop] [data-option-facet-stepper]')?.textContent.includes('1 of 2')`, 'the heading did not show the first of two properties')
+    const previous = '[data-options-pop] [data-option-facet-prev]', next = '[data-options-pop] [data-option-facet-next]'
+    assert(await page.run(`document.querySelector('${previous}').getAttribute('aria-disabled') === 'true'`), 'previous is enabled on the first property')
+    await click(page, next)
+    await until(page, `document.querySelector('${next}').getAttribute('aria-disabled') === 'true'`, 'next is enabled on the last property')
+    await page.key('ArrowLeft')
+    await until(page, `document.querySelector('[data-options-pop] [data-option-tile="1"]')?.getAttribute('aria-pressed') === 'true'`, 'moving back with the keyboard lost the selected words')
+    await page.key('ArrowRight')
+    await until(page, `document.querySelectorAll('[data-options-pop] [data-option-picture]').length === 3 && !document.querySelector('[data-option-cover]')`, 'the size property has no pictures')
     await wait(200)
     const pop0 = await box(page, '[data-options-pop]'), dot0 = await box(page, '[data-option-dot="copy:heading tweak:heading-size"]'), h0 = await dbox(page, '[data-copy=heading]')
     const large = await box(page, '[data-options-pop] [data-option-tile="2"]')
@@ -240,7 +247,7 @@ export default function Variant() {
     assert(/Start button style \(useTweaks cta\): “Soft”, option 2 of 3/.test(inbox), 'the inbox has no option comment for the button style')
     assert((inbox.match(/action: option/g) || []).length === 2, 'the batch does not have exactly the two changed values')
     assert(/Heading \(heading\): “You have three updates”, option 2 of 2/.test(inbox) && /action: copy/.test(inbox), 'the batch has no copy comment for the heading words')
-    const batch = inbox.match(/batch (\S+)/)?.[1]
+    const batch = inbox.match(/^batch (\S+) ·/m)?.[1]
     assert(batch, 'no batch id in the inbox')
     proto(['reply', batch, 'Set both as the defaults', '--done'])
     await until(page, `!!document.querySelector('[data-options-tray] [data-options-undo]')`, 'the agent\'s reply did not show as applied', 15000)
@@ -248,7 +255,7 @@ export default function Variant() {
     // More options: a box for the user's words, sent at once, waited for, and settled by the agent's reply.
     const seen = new Set([batch])
     let read = ''
-    const latest = () => { read = proto(['inbox'], { stdout: true }); const id = [...read.matchAll(/batch (\S+)/g)].map(m => m[1]).find(x => !seen.has(x)); if (id) seen.add(id); return id }
+    const latest = () => { read = proto(['inbox'], { stdout: true }); const id = [...read.matchAll(/^batch (\S+) ·/gm)].map(m => m[1]).find(x => !seen.has(x)); if (id) seen.add(id); return id }
     await click(page, '[data-option-dot="tweak:cta"]')
     await until(page, `!!document.querySelector('[data-options-pop] [data-option-more]')`, 'the button style panel did not open')
     assert(await page.run(`!document.querySelector('[data-option-promote]')`), 'the panel still offers To prototype')
@@ -293,7 +300,7 @@ export default function Variant() {
     await wait(800)
     assert(await page.run(`!!document.querySelector('[data-options-sending]') && !document.querySelector('[data-options-undo]')`), 'the waiting choice reads as applied once 20 batches came after it')
     // The fillers are answered, so no later check finds them waiting.
-    for (const id of [...proto(['inbox'], { stdout: true }).matchAll(/batch (\S+)/g)].map(m => m[1])) { seen.add(id); if (id !== second) proto(['reply', id, 'Noted', '--done']) }
+    for (const id of [...proto(['inbox'], { stdout: true }).matchAll(/^batch (\S+) ·/gm)].map(m => m[1])) { seen.add(id); if (id !== second) proto(['reply', id, 'Noted', '--done']) }
     // The page has heard it listed (so once done and past the last 20, it reads as applied).
     await until(page, `Object.keys(sessionStorage).filter(k => k.startsWith('proto-options-')).some(k => Object.values(JSON.parse(sessionStorage.getItem(k))).some(r => r?.sent?.batch === ${JSON.stringify(second)} && r.sent.listed))`, 'the page never heard the waiting choice listed', 15000)
     proto(['reply', second, 'Set', '--done'])
@@ -332,7 +339,7 @@ export default function Variant() {
       assert(asked === 'ok', `asking for options on ${sel}: ${asked}`)
     }
     await until(plain, `document.querySelectorAll('[data-option-asking="ask"]').length === 2`, 'asking on a second element dropped the first one\'s wait')
-    for (const id of [...proto(['inbox'], { stdout: true }).matchAll(/batch (\S+)/g)].map(m => m[1])) proto(['reply', id, 'Added', '--done'])
+    for (const id of [...proto(['inbox'], { stdout: true }).matchAll(/^batch (\S+) ·/gm)].map(m => m[1])) proto(['reply', id, 'Added', '--done'])
   } finally { plain.close() }
   // ?options=0 has no dots, even on the design's own page.
   const off = await openPage(`${local}options-check/A?options=0`)
@@ -364,6 +371,7 @@ export default function Variant() {
     await until(phone, `document.querySelectorAll('[data-options-sheet] [data-option-tile]').length === 5`, 'the phone sheet did not open with the tiles')
     await until(phone, `document.querySelectorAll('[data-options-sheet] [data-option-picture]').length === 5`, 'the phone sheet tiles have no pictures')
     const sheet = '[data-options-sheet]'
+    assert(await phone.run(`!document.querySelector('${sheet} [data-option-facet-stepper]')`), 'one property shows the phone stepper')
     const tap = async sel => {
       const b = await box(phone, `${sheet} ${sel}`)
       assert(b, `nothing to tap at ${sel}`)
@@ -391,6 +399,18 @@ export default function Variant() {
     const kb = await box(phone, '[data-options-sheet] [data-options-keep]')
     await phone.touch('touchStart', [[kb.cx, kb.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `!document.querySelector('[data-options-sheet]') && ${design('icon')} === 'Ring'`, 'Keep did not close the sheet with the choice kept')
+    const heading = await box(phone, '[data-option-dot="copy:heading tweak:heading-size"]')
+    await phone.touch('touchStart', [[heading.cx, heading.cy]]); await phone.touch('touchEnd', [])
+    await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('1 מתוך 2')`, 'the phone sheet has no localized position')
+    await until(phone, `document.querySelector('${sheet}').getAnimations().length === 0`, 'the multi-property sheet did not finish opening')
+    const prevBox = await box(phone, `${sheet} [data-option-facet-prev]`), nextBox = await box(phone, `${sheet} [data-option-facet-next]`)
+    assert(prevBox.x > nextBox.x, 'the previous button should be on the right in Hebrew')
+    await until(phone, `document.querySelectorAll('${sheet} [data-option-tile]').length === 2 && !document.querySelector('[data-option-cover]')`, 'the first phone property did not finish drawing')
+    await tap('[data-option-facet-next]')
+    await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('2 מתוך 2')`, 'the phone next button did not switch to the second property')
+    await until(phone, `document.querySelectorAll('${sheet} [data-option-picture]').length === 3 && !document.querySelector('[data-option-cover]')`, 'the second phone property did not finish drawing')
+    await tap('[data-option-facet-prev]')
+    await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('1 מתוך 2')`, 'the phone previous button did not return to the first property')
   } finally { phone.close() }
   console.log('OK: options in place')
 }

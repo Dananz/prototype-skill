@@ -4,7 +4,7 @@
 // element looks like with it (pictures.ts). Pointing at a tile shows it on the design, a click keeps it
 // and the panel stays open to compare; the panel and the dot stay where they opened while the element
 // changes size. Shift-click on a dot (or the arrows on a focused dot) steps to the next option without
-// opening anything. Tabs when the element has several facets (its words and its size). The footer asks
+// opening anything. A stepper moves between an element’s properties (its words and its size). The footer asks
 // the agent for more options (in the user's words, if any), or shows the original while held (\ too).
 // The comments island lists what changed (OptionsTray) and sends it in one batch: one comment per
 // changed facet on its element, for the agent to make it the element's value and take the control out.
@@ -501,7 +501,42 @@ export function HoldOriginal({ compact = false, big = false }: { compact?: boole
   )
 }
 
-/** The panel's body, for the popover and the sheet: tabs, the tiles, and the footer. */
+/** Move between properties of the same element. Each property keeps its own selected value. */
+function FacetStepper({ facet, index, count, changed, big, onStep }: {
+  facet: Facet; index: number; count: number; changed: boolean; big?: boolean; onStep: (index: number) => void
+}) {
+  const step = (offset: number) => {
+    const next = index + offset
+    if (next >= 0 && next < count) onStep(next)
+  }
+  const button = `grid shrink-0 place-items-center rounded-xl text-zinc-600 hover:bg-black/5 aria-disabled:opacity-30 aria-disabled:hover:bg-transparent dark:text-zinc-300 dark:hover:bg-white/10 dark:aria-disabled:hover:bg-transparent ${big ? 'size-11' : 'size-9'}`
+  return (
+    <div role="group" aria-label={t('Option properties')} data-option-facet-stepper="" data-base-ui-swipe-ignore=""
+      className="flex items-center rounded-xl bg-zinc-900/[.05] dark:bg-white/[.07]"
+      onKeyDown={e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        e.stopPropagation()
+        step((e.key === 'ArrowLeft') === rtl ? 1 : -1)
+      }}>
+      <button type="button" data-option-facet-prev="" aria-label={t('Previous property')} aria-disabled={index === 0}
+        onClick={() => step(-1)} className={button}><Icon name="left" /></button>
+      <div aria-live="polite" aria-atomic="true" className="min-w-0 flex-1 px-1 text-center leading-tight">
+        <div className="flex items-center justify-center gap-1.5 font-semibold">
+          <bdi className="truncate">{facet.kind === 'words' ? t('Words') : facet.label}</bdi>
+          {changed && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-proto-primary" />}
+        </div>
+        <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          {t('{current} of {total}', { current: index + 1, total: count })}
+        </div>
+      </div>
+      <button type="button" data-option-facet-next="" aria-label={t('Next property')} aria-disabled={index === count - 1}
+        onClick={() => step(1)} className={button}><Icon name="right" /></button>
+    </div>
+  )
+}
+
+/** The panel's body, for the popover and the sheet: the property switcher, tiles, and footer. */
 export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
   const { optStore, optAct } = useCtx()
   const s = useOptState(optStore)
@@ -539,16 +574,7 @@ export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
   return (
     <div className="flex flex-col gap-2">
       {spot.facets.length > 1 && (
-        <div role="tablist" className="flex rounded-xl bg-zinc-900/[.05] p-0.5 dark:bg-white/[.07]">
-          {spot.facets.map((x, i) => (
-            <button key={x.key} type="button" role="tab" aria-selected={tab === i} data-option-tab={i} onClick={() => optAct.setTab(i)}
-              className={`relative flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-2 font-medium ${big ? 'h-9 text-[12px]' : 'h-7 text-[12px]'} ${tab === i ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white' : 'text-zinc-500'}`}>
-              <span className="shrink-0">{x.kind === 'words' ? t('Words') : x.label}</span>
-              <span dir="auto" className="min-w-0 truncate text-zinc-400">· {nameOf(st, x)}</span>
-              {isChanged(st, x) && <span className="size-1.5 shrink-0 rounded-full bg-proto-primary" />}
-            </button>
-          ))}
-        </div>
+        <FacetStepper facet={f} index={tab} count={spot.facets.length} changed={isChanged(st, f)} big={big} onStep={optAct.setTab} />
       )}
       <div onPointerLeave={() => { if (pv?.key === f.key) options.preview(st, null) }}>
         {words
@@ -1105,12 +1131,13 @@ function Popover({ spot, el, box, design }: { spot?: Spot; el?: HTMLElement; box
     next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
   const nOpts = f ? f.options.length : 0
+  const title = spot && spot.facets.length === 1 ? spot.label : t('Options for this element')
   return (
-    <div ref={ref} data-options-pop="" tabIndex={-1} role="dialog" aria-label={spot ? spot.label : t('Ask for options')} onKeyDown={onKey}
+    <div ref={ref} data-options-pop="" tabIndex={-1} role="dialog" aria-label={spot ? title : t('Ask for options')} onKeyDown={onKey}
       style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, minWidth: 248, ...(pos ? {} : { opacity: 0 }) } as CSSProperties}
       className={`pointer-events-auto absolute z-20 max-w-[calc(100%-1rem)] rounded-[20px] p-2 text-[13px] outline-none transition-opacity duration-150 starting:opacity-0 ${CARD}`}>
       <div className="flex items-center gap-1.5 pb-2 ps-1.5">
-        <span dir="auto" className="min-w-0 truncate font-semibold">{spot ? spot.label : t('Options for this element')}</span>
+        <span dir="auto" className="min-w-0 truncate font-semibold">{title}</span>
         {spot && <span className="shrink-0 text-[12px] text-zinc-400">· {spot.facets.length > 1 ? tn(spot.facets.length, '{n} property', '{n} properties') : tn(nOpts, '{n} option', '{n} options')}</span>}
         <button type="button" aria-label={t('Close')} title={`${t('Close')} · Esc`} onClick={() => optAct.close()} className={`${IB} -my-1 ms-auto !h-8 !min-w-8 rounded-full`}><Icon name="x" className="size-3.5" /></button>
       </div>
@@ -1170,7 +1197,7 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
             <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             <Drawer.Content className="px-3">
               <div className="flex items-center gap-1.5 pb-2 ps-1.5">
-                <Drawer.Title className="min-w-0 truncate text-[15px] font-semibold">{keep ? keep.label : t('Options for this element')}</Drawer.Title>
+                <Drawer.Title className="min-w-0 truncate text-[15px] font-semibold">{keep && keep.facets.length === 1 ? keep.label : t('Options for this element')}</Drawer.Title>
                 {keep && <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{keep.facets.length > 1 ? tn(keep.facets.length, '{n} property', '{n} properties') : tn(n, '{n} option', '{n} options')}</span>}
                 {changed
                   ? <Drawer.Close data-options-keep="" className={`${PRIMARY} ms-auto flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[12px] font-semibold`}><Icon name="check" className="size-4" />{t('Keep')}</Drawer.Close>

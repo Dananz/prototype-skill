@@ -104,8 +104,8 @@ element's value and take the control out.
 
 A `select` and a `color` with two or more `presets` (today's value counts as one) qualify, and a
 `toggle` reads as Shown and Hidden. A line of copy (`useCopy`, `data-copy`) on the same element
-becomes a Words tab beside the control: list both ids, space-separated, for two controls on one
-element. Several elements carrying the same id are one spot and change together (a label in every
+adds Words as a property. List multiple tweak ids space-separated for controls on one element.
+The options panel shows previous and next buttons only when the element has more than one property. Several elements carrying the same id are one spot and change together (a label in every
 row; each row on its own needs a control per row). Dots never show in a share, a shot (unless
 `proto shoot --options`), a tool, or side by side.
 
