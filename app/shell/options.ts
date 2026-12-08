@@ -1,7 +1,7 @@
 // Options on the design: the elements a variant offers a few values for, right where they are. An
 // element is marked `data-tweak="<id>"` (a useTweaks select, a color with presets, or a toggle read as
 // shown or hidden) and/or `data-copy="<id>"` (a useCopy line: its words). Several ids on one element
-// (space-separated in data-tweak, or both attributes) are its facets, shown as tabs; several elements
+// (space-separated in data-tweak, or both attributes) are its facets, browsed with a stepper; several elements
 // with the same ids are one spot that repeats (a label in every row), changed together.
 //
 // The values stay the design's own (shell/tweaks.ts, shell/copy.ts): choosing sets them. Everything
