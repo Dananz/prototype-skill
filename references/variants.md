@@ -17,12 +17,12 @@
 
 ## Small changes stay in place (`useTweaks` & `useCopy`)
 
-When a request changes one value on one element (color, icon, size, weight, corners, words, style variant, visibility—or several identical elements changing together):
-- Leave 2–8 options in place on the working variant (`proto ask` first) instead of creating a new prototype:
+When a request explores alternatives for one element or region (color, icon, size, weight, corners, words, style, or visibility, including repeated elements changing together):
+- Start with 2–8 live choices on the working variant (`proto ask` first) and extend the existing set when asked for more:
   - Words → `useCopy` (`references/copy.md`) with `data-copy="<id>"`.
   - Any other value → one `useTweaks` control (`references/tweaks.md`) (`select` with plain names, `color` with presets, or `toggle`) with `data-tweak="<id>"` on the element (today's value first; label names the element).
 - 3+ small decisions on one variant trigger a round of decisions (`data-round` forces one; `data-round="off"` disables).
-- Promote options to a slot prototype (`proto add <new-slug> --from <slug>/<letter> --slot <id>`) only when the user asks to see them as real designs/side-by-side, when >8 options are needed, or when they keep iterating on the same element.
+- Use a slot prototype (`proto add <new-slug> --from <slug>/<letter> --slot <id>`) for structural or behavioral alternatives, or when the user explicitly asks for separate designs to compare side by side.
 
 ## Technical rules for variants
 
