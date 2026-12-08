@@ -67,5 +67,6 @@ Verify from screenshots (`proto shoot <slug> --sheet`, plus single shots for sma
 
 Once all directions are built and shot (`proto shoot <slug> --sheet`), review every direction with fresh eyes (via one fresh subagent on the session model if supported, else a dedicated self-review pass):
 - Score each direction 1–10 on **distinctive** (memorable vs generic template) and **right for the subject**.
+- Run the slop audit in `references/unslop.md` (spacing, copy, charts, motion tells) and fold its findings into the fixes.
 - Name the **top 3 concrete fixes per direction** (specific element + exact change, e.g. "price is focal point; headline at 64 px competes—drop to 40 px"), flag any safe/duplicate direction, any UX friction, and any section-3 default.
 - Any direction <7 on distinctive gets a bolder structural/visual risk, not minor polish. Apply the concrete fixes in Round 1, re-shoot `--sheet`, then complete Round 2 polish and final `--sheet`.
