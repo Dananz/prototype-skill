@@ -39,9 +39,10 @@ export default function Variant() {
 ```
 
 A color is a six-digit hex string. Declare at least two named `presets`, including the default, so the canvas has choices. Tweaks also offers a custom color picker.
-A select has string `options`; short sets are segmented, longer sets use a list with previous
-and next around it, a counter and a track of dots, and the arrow keys step it while Tweaks is
-open (the select used last, else the first long one). The Tweaks button shows a dot whenever
+A select has string `options`. Short sets with compact labels fit in one row. Longer labels or
+larger sets show one choice at a time, with previous and next arrows, a counter, and a dropdown
+for jumping to a choice. The arrow keys step the select used last, or the first with arrows,
+while Tweaks is open. The Tweaks button shows a dot whenever
 the design has tweaks, and the number changed once any are. A
 toggle has a boolean value and renders as an on/off switch. Any control may include a short
 `note`.

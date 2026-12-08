@@ -19,7 +19,7 @@ export default function Variant() {
     {id:'accent',label:'Accent color ${id}',kind:'color',value:accent,defaultValue:'${id === 'A' ? '#4f46e5' : '#047857'}',set:setAccent},
     {id:'state',label:'Content state ${id}',kind:'select',value:state,defaultValue:'Full',options:['Full','Empty','Loading','Error'],set:setState},
     {id:'long',label:'Long text ${id}',kind:'toggle',value:long,defaultValue:false,set:setLong},
-    {id:'region',label:'Region ${id}',kind:'select',value:region,defaultValue:'North',options:['North','South','East','West','International workspace with a long label'],set:setRegion},
+    {id:'region',label:'Region ${id}',kind:'select',value:region,defaultValue:'North',options:['North','South','East','International workspace with a long label'],set:setRegion},
     {id:'city',label:'City ${id}',kind:'select',value:city,defaultValue:'City 1',options:Array.from({length:40},(_,n)=>'City '+(n+1)),set:setCity},
   ])
   return <main className="h-full p-8" data-tweak-demo="${id}" data-state={state} data-accent={accent} data-long={long} data-region={region} data-city={city} style={{color:accent}}><h1>{state === 'Empty' ? 'No projects yet' : state === 'Loading' ? 'Loading projects' : state === 'Error' ? 'Projects could not load' : long ? 'A very long project title that wraps across several lines' : 'Your projects'}</h1></main>
@@ -54,10 +54,11 @@ export default function Variant() {
     await click(page, '[data-tweak-body] [data-tweak-reset=state]')
     await until(page, `${design('state')} === 'Full'`, 'per-control reset failed')
     assert(await page.run(`${design('accent')} === '#be123c' && ${design('long')} === 'true'`), 'single reset changed unrelated controls')
-    // A long select steps with previous and next (wrapping), counts where it is, and opens its list.
+    // Even four choices use the stepper when their labels would stack as an open list.
+    assert(await page.run(`!!document.querySelector('[data-tweak-body] [data-tweak=region] [data-tweak-step=next]')`), 'four choices with a long label should use the stepper')
     await click(page, '[data-tweak-body] [data-tweak=region] [data-tweak-step=prev]')
     await until(page, `${design('region')} === 'International workspace with a long label'`, 'previous did not wrap to the last option')
-    await until(page, `document.querySelector('[data-tweak-body] [data-tweak-count=region]')?.textContent === '5/5'`, 'the counter did not follow the step')
+    await until(page, `document.querySelector('[data-tweak-body] [data-tweak-count=region]')?.textContent === '4/4'`, 'the counter did not follow the step')
     await click(page, '[data-tweak-body] [data-tweak=region] [data-tweak-step=next]')
     await until(page, `${design('region')} === 'North'`, 'next did not wrap to the first option')
     if (await page.run(`document.querySelector('[data-tweaks-pop]').hidden`)) await click(page, '[data-bar] [data-act="open:tweaks"]')
