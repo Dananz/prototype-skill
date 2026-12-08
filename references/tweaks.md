@@ -20,19 +20,25 @@ export default function Variant() {
   const [longText, setLongText] = useState(false)
   useTweaks([
     { id: 'accent', kind: 'color', label: 'Accent color', value: accent,
-      defaultValue: '#4f46e5', set: setAccent },
+      defaultValue: '#4f46e5', presets: [{ name: 'Indigo', value: '#4f46e5' }, { name: 'Forest', value: '#047857' }],
+      set: setAccent },
     { id: 'state', kind: 'select', label: 'Content state', value: state,
       defaultValue: 'Full', options: ['Full', 'Empty', 'Loading', 'Error'], set: setState },
     { id: 'long-text', kind: 'toggle', label: 'Long text', value: longText,
       defaultValue: false, note: 'Check wrapping and overflow', set: setLongText },
   ])
   // Use accent, state and longText in the design’s existing rendering and behavior.
-  return <div style={{ color: accent }}>{state === 'Empty' ? 'Nothing here yet' : longText ? 'A much longer project name to check wrapping' : 'Your project'}</div>
+  return <section data-tweak="state accent long-text">
+    {state === 'Full' ? (
+      <h2 style={{ color: accent }}>
+        {longText ? 'A much longer project name to check wrapping' : 'Your project'}
+      </h2>
+    ) : <p>{state === 'Empty' ? 'Nothing here yet' : state === 'Loading' ? 'Loading…' : 'Could not load the project'}</p>}
+  </section>
 }
 ```
 
-A color is a six-digit hex string. It may provide `presets: [{ name: 'Forest',
-value: '#047857' }]`; otherwise the shell offers five starting colors and a custom picker.
+A color is a six-digit hex string. Declare at least two named `presets`, including the default, so the canvas has choices. Tweaks also offers a custom color picker.
 A select has string `options`; short sets are segmented, longer sets use a list with previous
 and next around it, a counter and a track of dots, and the arrow keys step it while Tweaks is
 open (the select used last, else the first long one). The Tweaks button shows a dot whenever
@@ -54,9 +60,9 @@ its type is available, or add theme controls when appearance is not being evalua
 | Checkout | Valid / invalid form, discount applied, payment failure |
 | Static composition study | Often none |
 
-Before finishing, exercise each control and its reset on desktop and mobile. Confirm it
-changes the actual preview, each reset restores its declared default, and the mobile dock
-opens the controls in a drawer.
+Before finishing, use `proto shoot <route> --options` to inspect the canvas dots on desktop and
+mobile. Check that each changed control opens its live choices there, selecting a choice updates
+Tweaks, and changing or resetting it in Tweaks updates the canvas selection and the design.
 
 In Vue, use refs and a function so declarations update reactively:
 
@@ -64,9 +70,12 @@ In Vue, use refs and a function so declarations update reactively:
 const accent = ref('#4f46e5')
 useTweaks(() => [
   { id: 'accent', kind: 'color', label: 'Accent color', value: accent.value,
-    defaultValue: '#4f46e5', set: value => { accent.value = value } },
+    defaultValue: '#4f46e5', presets: [{ name: 'Indigo', value: '#4f46e5' }, { name: 'Forest', value: '#047857' }],
+    set: value => { accent.value = value } },
 ])
 ```
+
+Put `data-tweak="accent"` on the Vue element that uses the accent.
 
 Unregistering happens automatically when the variant unmounts. Tweaks does not save design
 edits to source files or persist arbitrary values across reloads. A comment written on the
@@ -76,8 +85,13 @@ user saw; a value becomes the variant's default only when a comment asks for tha
 
 ## Options on the design
 
-A control that offers options for one element (Small changes stay in place, in SKILL.md) is also
-tried on that element: put `data-tweak="<id>"` on it. The page marks it with a small dot at its top
+Pair the `useTweaks` control with `data-tweak="<id>"` in the same edit. Anchor it to the smallest
+region that shows the full change and stays mounted across the choices. For example, attach goal
+style and today-marker style to the chart region with `data-tweak="goal-style today-style"`,
+including any readout that a choice moves below the chart. Both surfaces use the same choices,
+current value, setter, and default. Adding more choices extends that existing control.
+
+The page marks the region with a small dot at its top
 corner; hovering the element outlines and names it, and a click on the dot opens a panel beside it
 with a picture of the element for each option (drawn from the design itself), the current one marked
 Now. Pointing at a picture shows it on the design, a click keeps it, and the panel stays open to

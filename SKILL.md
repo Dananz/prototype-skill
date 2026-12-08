@@ -20,6 +20,10 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
 5. **Send one live link for the current task** as soon as `proto add` prints it (keep `?c=`). Never repeat links unless asked.
 6. **Visual/interaction QA uses `proto shoot` only:** Use `proto shoot <route> [--click "<css>"] [--state <id>] [--size WxH] [--theme dark]` to test clicks, toggles, forms, and layouts (<1 s). **Never** launch Playwright/Puppeteer MCP, probe local ports, `rg scripts/`, or read unrelated memory/team files during a prototype run.
 
+## Live options on the canvas
+
+Every `useTweaks` control is also a live option on the canvas. Put `data-tweak="<id>"` on the element or region it changes. Every on-canvas tweak option uses that same registered control and value in Tweaks. Apply this on new prototypes, follow-ups, and page comments. Read `references/tweaks.md` when adding or extending either entry point, and verify the option dot on the affected design before replying.
+
 ## Fast Route by Request Type (load only the reference you need)
 
 | Request | Fast path | Extra reference to read |
@@ -40,7 +44,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
    - If the output ends with `; listening` → **skip `references/listener.md` and skip `--reconcile`**.
    - Skip `references/comments.md` unless a comment contains `action:`, `from a link`, `at:`, `view:`, or `shared:`.
    - Only read additional files if a file was too large to be printed by `proto inbox --ask`. (If you didn't pass `--ask`, run `proto ask --to <slug>/<letter> --each …` before editing.)
-2. **Small changes stay in place:** Only when the user asks for *options/alternatives* on one element (e.g. "try a few colors/wordings", "give me options")—NOT a single explicit value change like `Change "X" to "Y"`—leave 2–8 options in place via `useCopy` (`data-copy`) or `useTweaks` (`data-tweak`) on the working variant instead of creating new prototypes (`references/variants.md`).
+2. **Small changes stay in place:** A request for options on one element or region, including “more options,” adds live choices to the working variant with `useCopy` + `data-copy` for words or `useTweaks` + `data-tweak` for other values. Start with 2–8 choices and extend the set on request. Apply a single requested value directly. See `references/variants.md`.
 3. **Apply all edits in ONE patch pass:** Use targeted patch/diff edits—never rewrite whole files when a focused edit suffices. Fix any layout push/overlap in the same pass. A comment on a `shared:` component edits only that single use (pass a prop) unless the user said "all/every".
 4. **Verify once + batch reply:**
    - Run ONE verification shot (`proto shoot --pin <batch>/<n>` for pinned visual details, `proto shoot <route> [--click "<css>"]` for layout/toggles/new components, or `proto shoot <slug> --sheet` for multi-variant batches; skip shooting if purely non-visual) and inspect it.
