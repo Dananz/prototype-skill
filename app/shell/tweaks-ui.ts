@@ -23,6 +23,7 @@ export type TweaksDrawerProps = TweakControlsProps & {
   bottom: number
   /** The bar it grows out of: the comments island, whose top it sits on. */
   anchor: () => HTMLElement | null
+  stage: HTMLElement
   onClose: (reason: string, event: Event | undefined, cancel: () => void) => void
   onGone: () => void
   returnFocus: () => HTMLElement | null
@@ -143,9 +144,8 @@ function Controls(p: TweakControlsProps) {
 }
 
 // A phone has the tweaks grow out of the bottom bar, as its comments list does: one surface with the
-// bar, only the height moving, a grip that snaps to half or full and drags it shut. Base UI keeps the
-// dialog's focus, Escape and outside press; its own swipe is off, the grip here does that.
-function useGrowth(p: TweaksDrawerProps, popup: { current: HTMLDivElement | null }) {
+// bar, only the height moving, a grip that snaps to half or full and drags it shut.
+function useGrowth(p: TweaksDrawerProps, popup: HTMLDivElement | null) {
   const [bottom, setBottom] = useState(p.bottom)
   const [limits, setLimits] = useState({ half: 280, full: 560, natural: 0 })
   const [snap, setSnap] = useState<'half' | 'full'>('half')
@@ -159,9 +159,8 @@ function useGrowth(p: TweaksDrawerProps, popup: { current: HTMLDivElement | null
     const measure = () => {
       const top = bar?.isConnected ? bar.getBoundingClientRect().top : innerHeight - p.bottom
       const hostTop = host?.getBoundingClientRect().top ?? 0, hostH = host?.clientHeight ?? innerHeight
-      const el = popup.current
       // Head, controls and the controls' own padding: shorter than half, it stops at its contents.
-      const natural = el ? (el.querySelector<HTMLElement>('[data-tweaks-head]')?.offsetHeight ?? 0) + (el.querySelector<HTMLElement>('[data-tweaks-controls]')?.offsetHeight ?? 0) + 24 : 0
+      const natural = popup ? (popup.querySelector<HTMLElement>('[data-tweaks-head]')?.offsetHeight ?? 0) + (popup.querySelector<HTMLElement>('[data-tweaks-controls]')?.offsetHeight ?? 0) + 24 : 0
       // Full stops short of the stage's top; half reaches its middle, as the comments list does.
       const full = Math.max(0, top - hostTop - 16)
       const half = Math.min(full, Math.max(160, top - hostTop - hostH / 2))
@@ -172,11 +171,11 @@ function useGrowth(p: TweaksDrawerProps, popup: { current: HTMLDivElement | null
     const ro = new ResizeObserver(measure)
     if (bar) ro.observe(bar, { box: 'border-box' })
     if (host) ro.observe(host)
-    const controls = popup.current?.querySelector<HTMLElement>('[data-tweaks-controls]')
+    const controls = popup?.querySelector<HTMLElement>('[data-tweaks-controls]')
     if (controls) ro.observe(controls)
     addEventListener('resize', measure)
     return () => { ro.disconnect(); removeEventListener('resize', measure) }
-  }, [p.open, p.bottom, p.fields.length])
+  }, [p.open, p.bottom, popup])
   const settled = Math.min(limits.natural || limits[snap], limits[snap])
   const cancel = () => { gesture.current = null; setDrag(null) }
   const finish = (e: PointerEvent) => {
@@ -204,7 +203,7 @@ function useGrowth(p: TweaksDrawerProps, popup: { current: HTMLDivElement | null
         const b = (e.target as Element).closest('button')
         if (b && !b.hasAttribute('data-tweaks-handle')) return
         suppressClick.current = false
-        gesture.current = { id: e.pointerId, y: e.clientY, from: popup.current?.offsetHeight ?? settled, moved: false }
+        gesture.current = { id: e.pointerId, y: e.clientY, from: popup?.offsetHeight ?? settled, moved: false }
       },
       onPointerMove: (e: PointerEvent<HTMLElement>) => {
         const g = gesture.current
@@ -228,9 +227,23 @@ function useGrowth(p: TweaksDrawerProps, popup: { current: HTMLDivElement | null
 }
 
 function TweaksDrawer(p: TweaksDrawerProps) {
-  const popup = useRef<HTMLDivElement>(null)
+  const [popup, setPopup] = useState<HTMLDivElement | null>(null)
   const changed = p.fields.filter(isChanged).length
   const grow = useGrowth(p, popup)
+  useLayoutEffect(() => {
+    if (!popup) return
+    const measure = () => {
+      const rect = popup.getBoundingClientRect()
+      const inset = rect.height ? Math.max(0, p.stage.getBoundingClientRect().bottom - rect.top) : 0
+      p.stage.style.setProperty('--tweaks-inset', `${inset}px`)
+    }
+    // Observe the rendered height so the preview follows the grip and both height transitions.
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(popup, { box: 'border-box' })
+    ro.observe(p.stage)
+    return () => { ro.disconnect(); p.stage.style.removeProperty('--tweaks-inset') }
+  }, [popup, p.stage, grow.bottom])
   return h(Drawer.Root, {
     open: p.open, modal: false,
     onOpenChange: (open: boolean, details: { reason: string; event?: Event; cancel: () => void }) => { if (!open) p.onClose(details.reason, details.event, details.cancel) },
@@ -239,8 +252,8 @@ function TweaksDrawer(p: TweaksDrawerProps) {
     h(Drawer.Portal, { container: uiBox() },
       h(Drawer.Viewport, { className: 'pointer-events-none fixed inset-0 z-[200] flex items-end', style: { paddingBottom: `${grow.bottom}px` } },
         h(Drawer.Popup, {
-          ref: popup, 'data-tweaks-drawer': '', 'data-base-ui-swipe-ignore': '', finalFocus: p.returnFocus,
-          initialFocus: () => popup.current?.querySelector<HTMLElement>('[data-tweaks-close]') ?? null,
+          ref: setPopup, 'data-tweaks-drawer': '', 'data-base-ui-swipe-ignore': '', finalFocus: p.returnFocus,
+          initialFocus: () => popup?.querySelector<HTMLElement>('[data-tweaks-close]') ?? null,
           onKeyDownCapture: (e: KeyboardEvent) => {
             if (e.key !== 'Escape') return
             e.preventDefault(); e.stopPropagation()
