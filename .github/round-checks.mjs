@@ -63,7 +63,7 @@ export default function One() {
   const segs = `[...document.querySelectorAll('[data-round-segment]')].map(s => s.dataset.roundSegment).join(',')`
   const dots = `document.querySelectorAll('[data-option-dot]').length`
   const seen = new Set()
-  const batches = () => [...proto(['inbox'], { stdout: true }).matchAll(/batch (\S+)/g)].map(m => m[1])
+  const batches = () => [...proto(['inbox'], { stdout: true }).matchAll(/^batch (\S+) ·/gm)].map(m => m[1])
 
   for (const v of ['A', 'B', 'C']) await registered(`round-check/${v}`)
   // The tree's tool strip (the project tree on, as the page opens by default).
@@ -79,6 +79,7 @@ export default function One() {
     assert(chip && strip && !overlap(chip, strip), `the Building chip (or the strip missing) is under the tool strip: ${JSON.stringify({ chip, strip })}`)
 
     // A step: the question, the spotlight, the tiles; 2 picks the second words and moves on.
+    await steady(page, '[data-round-rest] [data-round-start]')
     await click(page, '[data-round-rest] [data-round-start]')
     await until(page, `${q} === 'Which words?' && /Step 1 of 7/.test(document.querySelector('[data-round-count]')?.textContent) && !!document.querySelector('[data-round-spotlight]') && document.querySelectorAll('[data-round-card] [data-option-tile]').length === 3`, 'the first step did not open on the heading words with its spotlight and tiles')
     await page.key('2')
@@ -109,18 +110,19 @@ export default function One() {
     await page.key('Escape')
     await until(page, `/Stopped at step 5 of 7/.test(document.querySelector('[data-round-title]')?.textContent ?? '')`, 'Esc did not leave the step for the row at rest, or the row does not say where it stopped')
     await until(page, `document.querySelector('[data-strip] [data-round-btn] [data-round-count]')?.textContent === '3'`, 'the strip button does not count the 3 decisions still open')
-    // Put away: the dots come back, the strip's button pulses and brings it back. (The island grows to
+    // Put away: only the undecided dots come back. The strip's button pulses and brings the round back.
+    // (The island grows to
     // hold the row, a 500 ms transition: pressed once it has.)
     await wait(700)
     await click(page, '[data-round-rest] [data-round-hide]')
-    await until(page, `!document.querySelector('[data-round-rest]') && ${dots} === 7`, 'putting the round away did not bring the dots back')
+    await until(page, `!document.querySelector('[data-round-rest]') && ${dots} === 4`, 'putting the round away did not leave just the unreviewed dots')
     assert(await page.run(`/pulse/.test(document.querySelector('[data-strip] [data-round-btn] [data-round-count]')?.className ?? '') && /Bring back the round/.test(document.querySelector('[data-strip] [data-round-btn]')?.getAttribute('aria-label') ?? '')`), 'the strip button does not pulse and offer the round back while it is away')
     await click(page, '[data-strip] [data-round-btn]')
     await until(page, `!!document.querySelector('[data-round-rest]') && ${dots} === 0`, 'the strip button did not bring the round back')
 
     // A click on an element at rest: see all, with the dots, its panel open, the bar at the top.
-    const hero = await dbox(page, '[data-tweak="hero-tone"]')
-    await page.hover(hero.x + 30, hero.y + 30); await page.press(hero.x + 30, hero.y + 30)
+    const row = await dbox(page, '[data-tweak="row-icon"]')
+    await page.hover(row.cx, row.cy); await page.press(row.cx, row.cy)
     await until(page, `!!document.querySelector('[data-round-browse]') && ${dots} === 7 && !!document.querySelector('[data-options-pop]')`, 'a click on an element at rest did not open see all with its panel')
     // The hero's dot and its badge's (just inside the hero's corner) sit apart, each with its own hit area.
     const heroDot = await box(page, '[data-option-dot="tweak:hero-tone"]'), badgeDot = await box(page, '[data-option-dot="tweak:new-badge"]')
@@ -170,7 +172,7 @@ export default function One() {
     assert(await page.run(`${design('cta')} === ${JSON.stringify(cta0)}`), 'a digit key changed a value after Send')
     await page.key('Escape')
     await until(page, `!document.querySelector('[data-round-card]')`, 'Esc did not leave the step while sent')
-    for (const id of [...inbox.matchAll(/batch (\S+)/g)].map(m => m[1])) proto(['reply', id, 'Set', '--done'])
+    for (const id of [...inbox.matchAll(/^batch (\S+) ·/gm)].map(m => m[1])) proto(['reply', id, 'Set', '--done'])
     assert(page.errors().length === 0, `the page reported errors: ${page.errors().join(' | ')}`)
   } finally { page.close() }
 
@@ -288,7 +290,7 @@ export default function One() {
     let plain = ''
     for (let i = 0; i < 40 && !/typo here/.test(plain); i++) { plain = proto(['inbox'], { stdout: true }); if (!/typo here/.test(plain)) await wait(250) }
     assert(/typo here/.test(plain) && !/answer as:/.test(plain), `proto inbox prints a way to answer on a comment left to the agent: ${plain.slice(0, 600)}`)
-    for (const id of [...plain.matchAll(/batch (\S+)/g)].map(m => m[1])) proto(['reply', id, 'Fixed', '--done'])
+    for (const id of [...plain.matchAll(/^batch (\S+) ·/gm)].map(m => m[1])) proto(['reply', id, 'Fixed', '--done'])
     await until(com, `document.querySelector('[data-island] [data-shoot="comment"]')?.getAttribute('aria-pressed') !== 'true' || !document.querySelector('[data-composer]')`, 'the composer did not close after sending')
     if (await com.run(`document.querySelector('[data-island] [data-shoot="comment"]')?.getAttribute('aria-pressed') !== 'true'`)) await click(com, '[data-island] [data-shoot="comment"]')
     await until(com, `document.querySelector('[data-island] [data-shoot="comment"]')?.getAttribute('aria-pressed') === 'true'`, 'the island select tool did not turn on again')
@@ -303,7 +305,7 @@ export default function One() {
     let inbox = ''
     for (let i = 0; i < 40 && !/answer as:/.test(inbox); i++) { inbox = proto(['inbox'], { stdout: true }); if (!/answer as:/.test(inbox)) await wait(250) }
     assert(/A few directions for this[\s\S]*answer as: variants, as the user chose/.test(inbox), `proto inbox does not print the composer's choice: ${inbox.slice(0, 600)}`)
-    for (const id of [...inbox.matchAll(/batch (\S+)/g)].map(m => m[1])) proto(['reply', id, 'Noted', '--done'])
+    for (const id of [...inbox.matchAll(/^batch (\S+) ·/gm)].map(m => m[1])) proto(['reply', id, 'Noted', '--done'])
   } finally { com.close() }
   const refused = await fetch(`${local}__proto/comments`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ comments: [{ route: 'round-check/A', text: 'x', action: 'more', ask: 'options' }] }) })
   assert(refused.status >= 400, 'the server kept a choice of how to answer on an action')

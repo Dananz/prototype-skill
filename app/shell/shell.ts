@@ -4155,7 +4155,15 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   }
   function paintTweaks() {
     const host = toolHost(), fields = tweakList()
+    const option = comments.options
+    const markerControls = (st.open === 'tweaks' || tweaksOpen) && host && host === option.store.get().stage
+      ? { markers: option.markersForTweaks(option.round.up()), onMarker: (id: string, shown: boolean) => {
+        if (host !== option.store.get().stage) return
+        option.setTweakMarker(id, shown)
+      } }
+      : {}
     const props = {
+      ...markerControls,
       fields,
       onChange: (id: string, value: string | boolean) => { if (host && host === toolHost()) tweaks.change(host, id, value) },
       onReset: (id?: string) => { if (host && host === toolHost()) tweaks.reset(host, id) },
@@ -4199,6 +4207,13 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     for (const edge of overlay.querySelectorAll<HTMLElement>('[data-edge]')) edge.style.visibility = open ? 'hidden' : ''
     raisePill()
   }
+  let markerRec = comments.options.store.get().rec
+  comments.options.store.subscribe(() => {
+    const rec = comments.options.store.get().rec
+    if (rec === markerRec) return
+    markerRec = rec
+    if (st.open === 'tweaks' || tweaksOpen) queueMicrotask(paintTweaks)
+  })
   let tweakRenderQueued = false
   if (!framed) tweaks.subscribe(() => {
     if (tweakRenderQueued) return

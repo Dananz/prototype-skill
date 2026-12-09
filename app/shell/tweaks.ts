@@ -2,7 +2,13 @@
 // rather than to the shell, so changing a control uses its current state setter.
 import { notify, shared } from './shared'
 
-type Base = { id: string; label: string; note?: string }
+type Base = {
+  id: string
+  label: string
+  note?: string
+  /** The default was agreed on. Keep this control available in Tweaks and on demand on the design. */
+  settled?: boolean
+}
 
 export type Tweak = Base & (
   | { kind: 'color'; value: string; defaultValue: string; presets?: { name: string; value: string }[]; set: (value: string) => void }

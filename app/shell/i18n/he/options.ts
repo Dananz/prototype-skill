@@ -18,6 +18,8 @@ export default {
   'Shift-click for the next option': 'Shift ולחיצה לאפשרות הבאה',
   'Ask for options': 'בקשת אפשרויות',
   'Options for this element': 'אפשרויות לאלמנט הזה',
+  'Show dot on design': 'הצגת נקודה על העיצוב',
+  'Hide dot on design': 'הסתרת נקודה מהעיצוב',
   'Options for this element…': 'אפשרויות לאלמנט הזה…',
   'Arrows to move · Enter to keep · Esc to close': 'חצים למעבר · Enter לבחירה · Esc לסגירה',
   'Sent:': 'נשלח:',

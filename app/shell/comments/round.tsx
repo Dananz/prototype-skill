@@ -29,7 +29,7 @@ export type Step = { sp: Spot; f: Facet; k: number }
 type Box = { x: number; y: number; w: number; h: number }
 
 /** Every step of a round: each element's facets, in the order the elements come. */
-export const stepsOf = (st: Element | null | undefined): Step[] => spotsOf(st).flatMap(sp => sp.facets.map((f, k) => ({ sp, f, k })))
+export const stepsOf = (st: Element | null | undefined): Step[] => spotsOf(st).flatMap(sp => sp.facets.flatMap((f, k) => f.settled ? [] : [{ sp, f, k }]))
 /** What a step came to: a value other than today's is a change, whatever was said about it. */
 export const verdictOf = (st: Element, decided: Record<string, Decided>, f: Facet): Decided | 'pending' =>
   isChanged(st, f) ? 'picked' : decided[f.key] === 'skipped' ? 'skipped' : decided[f.key] ? 'kept' : 'pending'
@@ -39,7 +39,7 @@ export function offerOf(st: HTMLElement, looked: string[]): 'forced' | 'auto' | 
   const mark = st.matches('[data-round]') ? st : st.querySelector<HTMLElement>('[data-round]')
   const v = mark?.getAttribute('data-round')
   if (v === 'off' || v === 'false') return 'off'
-  const spots = spotsOf(st)
+  const spots = spotsOf(st).filter(sp => sp.facets.some(f => !f.settled))
   if (!spots.length) return null
   if (mark) return 'forced'
   return spots.filter(sp => !looked.includes(sp.key)).length >= 3 ? 'auto' : null
@@ -54,7 +54,12 @@ export function createRoundActions(os: OptStore, act: OptActions, idle: RoundVie
   const stage = () => get().stage
   const rec = (): RoundRec => get().rec.round ?? { decided: {} }
   const keep = (f: (r: RoundRec) => RoundRec) => os.keep(r => ({ ...r, round: f(r.round ?? { decided: {} }) }))
-  const decide = (key: string, d: Decided) => keep(r => ({ ...r, decided: { ...r.decided, [key]: d } }))
+  const decide = (step: Step, d: Decided) => {
+    keep(r => ({ ...r, decided: { ...r.decided, [step.f.key]: d } }))
+    if (step.sp.facets.every(f => f.settled || rec().decided[f.key] === 'picked' || rec().decided[f.key] === 'kept')) {
+      act.review(step.sp)
+    }
+  }
   const steps = () => stepsOf(stage())
   let adv = 0
   const quiet = () => { clearTimeout(adv); const st = stage(); if (st) options.preview(st, null) }
@@ -123,7 +128,7 @@ export function createRoundActions(os: OptStore, act: OptActions, idle: RoundVie
       if (!st || !x || !x.f.options[i] || act.phase() === 'sent') return
       options.preview(st, null)
       options.choose(st, x.f, i)
-      decide(x.f.key, i === x.f.today ? 'kept' : 'picked')
+      decide(x, i === x.f.today ? 'kept' : 'picked')
       clearTimeout(adv)
       if (next) { const at = x.f.key; adv = window.setTimeout(() => { if (get().round === 'step' && get().cur === at) ra.advance() }, 460) }
     },
@@ -131,20 +136,20 @@ export function createRoundActions(os: OptStore, act: OptActions, idle: RoundVie
       const st = stage(), x = steps().find(y => y.f.key === get().cur)
       if (!st || !x || act.phase() === 'sent') return
       options.choose(st, x.f, x.f.today)
-      decide(x.f.key, 'kept')
+      decide(x, 'kept')
       ra.advance()
     },
     skip() {
       const x = steps().find(y => y.f.key === get().cur)
       if (!x) return
-      if (!rec().decided[x.f.key]) decide(x.f.key, 'skipped')
+      if (!rec().decided[x.f.key]) decide(x, 'skipped')
       ra.advance()
     },
     /** Enter: what shows is the decision (today's, if nothing was picked), then the next step. */
     next() {
       const x = steps().find(y => y.f.key === get().cur)
       if (!x) return
-      if (act.phase() !== 'sent' && (!rec().decided[x.f.key] || rec().decided[x.f.key] === 'skipped')) decide(x.f.key, isChanged(stage()!, x.f) ? 'picked' : 'kept')
+      if (act.phase() !== 'sent' && (!rec().decided[x.f.key] || rec().decided[x.f.key] === 'skipped')) decide(x, isChanged(stage()!, x.f) ? 'picked' : 'kept')
       ra.advance()
     },
     summary() { quiet(); act.close(); os.set({ round: 'summary', cur: null, back: false }) },

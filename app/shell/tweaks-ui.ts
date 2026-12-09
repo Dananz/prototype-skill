@@ -13,6 +13,8 @@ export type TweakControlsProps = {
   fields: Tweak[]
   onChange: (id: string, value: string | boolean) => void
   onReset: (id?: string) => void
+  markers?: ReadonlyMap<string, boolean>
+  onMarker?: (id: string, shown: boolean) => void
   /** The select the arrow keys step: the one used last. */
   onActive?: (id: string) => void
 }
@@ -85,9 +87,21 @@ function Stepper({ field, labelId, onChange }: { field: Extract<Tweak, { kind: '
       ...field.options.map((option, n) => h('button', { key: option, type: 'button', tabIndex: -1, title: option, onClick: () => onChange(field.id, option), className: `h-1 rounded-full transition-[width,background-color] duration-150 motion-reduce:transition-none ${n === i ? 'w-4 bg-sky-500 dark:bg-sky-400' : 'w-1.5 bg-zinc-200 hover:bg-zinc-400 dark:bg-zinc-700 dark:hover:bg-zinc-500'}` }))) : null)
 }
 
-function Field({ field, onChange, onReset, onActive }: { field: Tweak } & Pick<TweakControlsProps, 'onChange' | 'onReset' | 'onActive'>) {
+function Field({ field, onChange, onReset, onActive, markers, onMarker }: { field: Tweak } & Omit<TweakControlsProps, 'fields'>) {
   const labelId = useId(), noteId = useId()
   const changed = isChanged(field)
+  const shown = markers?.get(field.id)
+  const markerAction = shown ? t('Hide dot on design') : t('Show dot on design')
+  const marker = shown === undefined ? null : h('button', {
+    type: 'button', 'data-tweak-marker': field.id, 'aria-describedby': labelId,
+    'aria-label': markerAction, title: markerAction,
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      // The replaced SVG must not reach the shell's outside-click handler after the eye changes.
+      event.stopPropagation()
+      onMarker?.(field.id, !shown)
+    },
+    className: `${IB} -ms-2 shrink-0 px-0`,
+  }, icon(shown ? 'eye' : 'eyeoff', shown ? 'size-3.5 text-proto-primary' : 'size-3.5'))
   const control = field.kind === 'color' ? (() => {
     const presets = field.presets ?? accents
     return h('div', null,
@@ -126,8 +140,9 @@ function Field({ field, onChange, onReset, onActive }: { field: Tweak } & Pick<T
 
   return h('section', { 'data-tweak': field.id, className: 'min-w-0', onFocusCapture: field.kind === 'select' ? () => onActive?.(field.id) : undefined, onPointerDownCapture: field.kind === 'select' ? () => onActive?.(field.id) : undefined, onClickCapture: field.kind === 'select' ? () => onActive?.(field.id) : undefined },
     h('div', { className: 'mb-2 flex min-h-7 items-center justify-between gap-2' },
-      h('h3', { id: labelId, dir: 'auto', className: 'min-w-0 break-words text-xs font-medium' }, field.label,
-        changed ? h('span', { 'aria-label': t('Changed'), title: t('Changed'), className: 'ms-1.5 inline-block size-1.5 rounded-full bg-sky-500' }) : null),
+      h('div', { className: 'flex min-w-0 items-center gap-0.5' }, marker,
+        h('h3', { id: labelId, dir: 'auto', className: 'min-w-0 break-words text-xs font-medium' }, field.label,
+          changed ? h('span', { 'aria-label': t('Changed'), title: t('Changed'), className: 'ms-1.5 inline-block size-1.5 rounded-full bg-sky-500' }) : null)),
       h('div', { className: 'flex shrink-0 items-center gap-2' },
         stepped(field) ? h('span', { dir: 'ltr', 'data-tweak-count': field.id, className: 'text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500' }, `${field.options.indexOf(field.value) + 1}/${field.options.length}`) : null,
         field.kind === 'toggle' ? control : null,
@@ -139,7 +154,7 @@ function Field({ field, onChange, onReset, onActive }: { field: Tweak } & Pick<T
 function Controls(p: TweakControlsProps) {
   const changed = p.fields.filter(isChanged).length
   return h('div', { 'data-tweaks-controls': '', className: 'space-y-5' },
-    ...p.fields.map(field => h(Field, { key: field.id, field, onChange: p.onChange, onReset: p.onReset, onActive: p.onActive })),
+    ...p.fields.map(field => h(Field, { key: field.id, field, onChange: p.onChange, onReset: p.onReset, onActive: p.onActive, markers: p.markers, onMarker: p.onMarker })),
     h('button', { type: 'button', 'data-tweak-reset': 'all', onClick: () => p.onReset(), disabled: !changed, className: `${button} w-full border border-zinc-200 dark:border-zinc-700` }, icon('replay', 'size-3.5'), t('Reset all tweaks')))
 }
 

@@ -131,6 +131,31 @@ export default function Variant() {
     await page.key('Escape')
     await until(page, `!document.querySelector('[data-options-pop]') && ${design('icon')} === 'Bolt'`, 'Esc did not close the panel, or lost the choice')
 
+    if (process.env.QUIET_OPTIONS_SHOTS) { await wait(650); await page.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'desktop-reviewed.png')) }
+
+    const rowDot = '[data-option-dot="tweak:row-icon"]'
+    await until(page, `!document.querySelector('${rowDot}') && !document.querySelector('[data-options-chip]')`, 'a reviewed marker or choice was left on screen')
+    await page.press(el.cx, el.cy)
+    assert(await page.run(`!document.querySelector('[data-options-pop]')`), 'a click on the reviewed element reopened the options')
+    const showMarker = async id => {
+      await click(page, '[data-bar] [data-act="open:tweaks"]')
+      const eye = `[data-tweaks-pop]:not([hidden]) [data-tweak-marker="${id}"]`
+      await until(page, `document.querySelector('${eye}')?.getAttribute('aria-label') === 'Show dot on design'`, `Tweaks has no eye for the hidden ${id} marker`)
+      assert(await page.run(`!document.querySelector('[data-tweak-marker="loose"]')`), 'a tweak without a canvas marker has an eye')
+      await page.run(`document.querySelector('${eye}').scrollIntoView({ block: 'nearest' })`)
+      await until(page, `(() => {
+        const el = document.querySelector('${eye}'), r = el?.getBoundingClientRect()
+        return r && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      })()`, `the ${id} eye is not reachable`)
+      if (process.env.QUIET_OPTIONS_SHOTS && id === 'row-icon') await page.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'desktop-eye-hidden.png'))
+      await click(page, eye)
+      await until(page, `document.querySelector('${eye}')?.getAttribute('aria-label') === 'Hide dot on design'`, `the ${id} eye did not update`)
+      await page.key('Escape')
+      await until(page, `!document.querySelector('[data-tweaks-pop]:not([hidden])')`, 'Escape did not close Tweaks')
+    }
+    await showMarker('row-icon')
+    await until(page, `!!document.querySelector('${rowDot}') && !!document.querySelector('[data-options-chip]')`, 'the eye did not restore the selected marker')
+
     // The keyboard: arrows move between tiles and show each (never the variants), Enter keeps.
     await click(page, '[data-option-dot="tweak:row-icon"]')
     await until(page, `document.querySelectorAll('[data-options-pop] [data-option-picture]').length === 5 && !document.querySelector('[data-option-cover]')`, 'the panel did not open again')
@@ -162,6 +187,8 @@ export default function Variant() {
     await page.key('Escape')
 
     // Move between two properties. Resizing the element moves neither the panel nor its dot.
+    await showMarker('heading-size')
+    await until(page, `!!document.querySelector('[data-option-dot="copy:heading tweak:heading-size"]')`, 'the heading eye did not restore its dot')
     await click(page, '[data-option-dot="copy:heading tweak:heading-size"]')
     await until(page, `document.querySelector('[data-options-pop] [data-option-facet-stepper]')?.textContent.includes('1 of 2')`, 'the heading did not show the first of two properties')
     const previous = '[data-options-pop] [data-option-facet-prev]', next = '[data-options-pop] [data-option-facet-next]'
@@ -194,6 +221,8 @@ export default function Variant() {
     assert((await dbox(page, '[data-tweak=cta]')).w !== w0, 'the outlined button is as wide as the filled one, so the check proves nothing')
     await page.key('Escape')
     await until(page, `!document.querySelector('[data-options-pop]')`, 'Esc did not close the button style panel')
+    await showMarker('cta')
+    await until(page, `!!document.querySelector('[data-option-dot="tweak:cta"]')`, 'the button eye did not restore its dot')
     await click(page, '[data-option-dot="tweak:cta"]')
     await until(page, `document.querySelectorAll('[data-options-pop] [data-option-tile]').length === 3`, 'the button style panel did not open again')
     for (let i = 0; i < 12; i++) { assert(await page.run(`!document.querySelector('[data-option-cover]')`), 'the pictures were drawn again after the element\'s own option changed its width'); await wait(60) }
@@ -399,6 +428,8 @@ export default function Variant() {
     const kb = await box(phone, '[data-options-sheet] [data-options-keep]')
     await phone.touch('touchStart', [[kb.cx, kb.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `!document.querySelector('[data-options-sheet]') && ${design('icon')} === 'Ring'`, 'Keep did not close the sheet with the choice kept')
+    if (process.env.QUIET_OPTIONS_SHOTS) { await wait(650); await phone.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-reviewed.png')) }
+    await until(phone, `!document.querySelector('[data-option-dot="tweak:row-icon"]') && !document.querySelector('[data-options-chip]')`, 'Keep left the reviewed dot or choice on the phone')
     const heading = await box(phone, '[data-option-dot="copy:heading tweak:heading-size"]')
     await phone.touch('touchStart', [[heading.cx, heading.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('1 מתוך 2')`, 'the phone sheet has no localized position')
@@ -406,11 +437,122 @@ export default function Variant() {
     const prevBox = await box(phone, `${sheet} [data-option-facet-prev]`), nextBox = await box(phone, `${sheet} [data-option-facet-next]`)
     assert(prevBox.x > nextBox.x, 'the previous button should be on the right in Hebrew')
     await until(phone, `document.querySelectorAll('${sheet} [data-option-tile]').length === 2 && !document.querySelector('[data-option-cover]')`, 'the first phone property did not finish drawing')
+    await until(phone, `(() => {
+      const next = document.querySelector('${sheet} [data-option-facet-next]')
+      const r = next?.getBoundingClientRect(), popup = next?.closest('${sheet}')
+      const host = document.querySelector('[data-copy-sheet]')
+      return r && Math.abs(popup.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1
+        && next.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    })()`, 'the next property button was not reachable by touch')
     await tap('[data-option-facet-next]')
     await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('2 מתוך 2')`, 'the phone next button did not switch to the second property')
     await until(phone, `document.querySelectorAll('${sheet} [data-option-picture]').length === 3 && !document.querySelector('[data-option-cover]')`, 'the second phone property did not finish drawing')
     await tap('[data-option-facet-prev]')
     await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('1 מתוך 2')`, 'the phone previous button did not return to the first property')
   } finally { phone.close() }
+  proto(['add', 'quiet-chart', '--title', 'Chart', '--variants', 'A:Scrollable'])
+  const chartPath = join(app, 'src/protos/quiet-chart', 'A.tsx')
+  const chartDesign = `
+import { useState } from 'react'
+import { useTweaks } from '../../tweaks'
+export default function Scrollable() {
+  const [layout, setLayout] = useState('Spacious')
+  const [labels, setLabels] = useState(true)
+  useTweaks([
+    { id: 'layout', kind: 'select', label: 'מרווח בין עמודות', value: layout,
+      defaultValue: 'Spacious', options: ['Compact', 'Spacious'], set: setLayout, settled: true },
+    { id: 'labels', kind: 'toggle', label: 'מספרים על העמודות', value: labels,
+      defaultValue: true, set: setLabels, settled: true },
+  ])
+  return <main className="p-8" data-round="off" dir="ltr">
+    <h1 className="mb-6 font-semibold">Steps this month</h1>
+    <div data-tweak="layout labels" data-chart className="overflow-x-auto" aria-label="Chart">
+      <div className={layout === 'Spacious' ? 'flex w-[1200px] gap-8' : 'flex w-[1000px] gap-4'}>
+        {Array.from({ length: 16 }, (_, i) => <div key={i} className="grid h-32 min-w-12 place-items-center rounded-md bg-emerald-700 text-white">{labels ? i + 1 : null}</div>)}
+      </div>
+    </div>
+  </main>
+}`
+  writeFileSync(chartPath, chartDesign)
+  await registered('quiet-chart/A')
+  const chart = await openPage(`${local}quiet-chart/A?lang=he`, { width: 390, height: 844, phone: true })
+  try {
+    const dot = '[data-option-dot="tweak:layout tweak:labels"]'
+    const sheet = '[data-options-sheet]'
+    const current = `${sheet} [data-option-tile][aria-pressed="true"]`
+    const drawer = '[data-tweaks-drawer]'
+    const eye = `${drawer} [data-tweak-marker="layout"]`
+    const otherEye = `${drawer} [data-tweak-marker="labels"]`
+    const dock = '[data-act="tweaks"]'
+    const eyesSay = label => `[document.querySelector('${eye}'), document.querySelector('${otherEye}')].every(el => el?.getAttribute('aria-label') === '${label}')`
+    const drawerSettled = `(() => {
+      const el = document.querySelector('${eye}'), r = el?.getBoundingClientRect()
+      return r && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && !el.closest('${drawer}').getAnimations().length
+    })()`
+    const scroller = "window.__protoDesign()?.querySelector('[data-chart]')"
+    const touch = async sel => {
+      const b = await box(chart, sel)
+      assert(b, `nothing to tap at ${sel}`)
+      await chart.touch('touchStart', [[b.cx, b.cy]])
+      await chart.touch('touchEnd', [])
+    }
+    await until(chart, `!!${scroller}`, 'the settled chart did not mount')
+    assert(await chart.run(`!document.querySelector('${dot}')`), 'an authored settled control showed a dot')
+    const b = await dbox(chart, '[data-chart]')
+    const y = b.y + 18
+    await chart.touch('touchStart', [[b.x + 150, y]])
+    for (const offset of [130, 105, 80, 55, 30]) {
+      await chart.touch('touchMove', [[b.x + offset, y]])
+      await wait(35)
+    }
+    await chart.touch('touchEnd', [])
+    await until(chart, `${scroller}.scrollLeft > 40 && !document.querySelector('${sheet}')`, 'a horizontal swipe on the settled chart did not scroll freely')
+    await touch(dock)
+    await until(chart, `document.querySelector('[data-tweak-option="Spacious"]')?.getAttribute('aria-pressed') === 'true'`, 'settled value is missing from Tweaks')
+    await until(chart, eyesSay('הצגת נקודה על העיצוב'), 'the shared marker does not have a show action next to each tweak')
+    await until(chart, drawerSettled, 'the eye is out of reach in the phone drawer')
+    assert(await chart.run(`['${eye}', '${otherEye}'].every(selector => {
+      const marker = document.querySelector(selector), label = document.getElementById(marker.getAttribute('aria-describedby'))
+      return marker.getBoundingClientRect().left >= label.getBoundingClientRect().right
+    })`), 'the Hebrew eyes must sit to the right of their tweak names')
+    if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-eye-hidden.png'))
+    await touch(eye)
+    await until(chart, `${eyesSay('הסתרת נקודה מהעיצוב')} && !!document.querySelector('${dot}')`, 'the eyes or the shared marker did not update')
+    if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-eye-shown.png'))
+    await touch(dock)
+    await until(chart, `!document.querySelector('${drawer}')`, 'Tweaks did not close')
+    await until(chart, `(() => {
+      const button = document.querySelector('${dot}'), r = button?.getBoundingClientRect()
+      return r && button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    })()`, 'the restored marker was not reachable by touch')
+    await touch(dot)
+    await until(chart, `document.querySelector('${current}')?.dataset.optionTile === '1'`, 'the restored options did not show the retained choice')
+    await until(chart, `(() => {
+      const popup = document.querySelector('${sheet}'), host = document.querySelector('[data-copy-sheet]')
+      return popup && Math.abs(popup.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1
+    })()`, 'the restored sheet did not settle')
+    if (process.env.QUIET_OPTIONS_SHOTS) {
+      await until(chart, `!document.querySelector('[data-option-cover]') && document.querySelectorAll('${sheet} [data-option-picture]').length === 2`, 'the chart option tiles did not finish drawing')
+      await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-chart-open.png'))
+    }
+    const scrollBefore = await chart.run(`${scroller}.scrollLeft`)
+    const exposed = await dbox(chart, '[data-chart]')
+    await chart.touch('touchStart', [[exposed.x + 195, exposed.y + 18]])
+    for (const offset of [170, 145, 120, 95, 70]) {
+      await chart.touch('touchMove', [[exposed.x + offset, exposed.y + 18]])
+      await wait(35)
+      if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, `phone-swipe-${offset}.png`))
+    }
+    await chart.touch('touchEnd', [])
+    await until(chart, `!document.querySelector('${sheet}') && ${scroller}.scrollLeft > ${scrollBefore} + 40`, 'resuming the chart swipe did not scroll and dismiss options')
+    if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-chart-scrolled.png'))
+    await touch(dock)
+    await until(chart, drawerSettled, 'the phone drawer did not reopen')
+    await touch(eye)
+    await until(chart, `${eyesSay('הצגת נקודה על העיצוב')} && !document.querySelector('${dot}')`, 'the eyes could not hide the shared marker again')
+    await touch(dock)
+    writeFileSync(chartPath, chartDesign.replace('settled: true', 'settled: false').replace("'Compact', 'Spacious'", "'Compact', 'Spacious', 'Wide'"))
+    await until(chart, `!!document.querySelector('${dot}')`, 'new options on the chart did not bring its marker back')
+  } finally { chart.close() }
   console.log('OK: options in place')
 }
