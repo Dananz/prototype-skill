@@ -7,7 +7,7 @@
 // opening anything. A stepper moves between an element’s properties (its words and its size). The footer asks
 // the agent for more options (in the user's words, if any), or shows the original while held (\ too).
 // The comments island lists what changed (OptionsTray) and sends it in one batch: one comment per
-// changed facet on its element, for the agent to make it the element's value and take the control out.
+// changed facet on its element, for the agent to make it the default and keep the tweak available.
 // While sent, the dots of those elements wait; when the agent is done, the tray says it is set.
 // An element with no options can ask for some (its right-click menu), and waits for them.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react'
@@ -37,7 +37,7 @@ export type Decided = 'picked' | 'kept' | 'skipped'
 export type RoundRec = { decided: Record<string, Decided>; hidden?: boolean; offered?: boolean }
 /** `listed`: the server has listed the batch (it lists the last 20), so one no longer listed is long done.
  *  `looked`: the spots whose panel was opened (or whose step was shown): looked at by the user. */
-export type Rec = { sent?: { batch: string; items: SentItem[]; undo?: boolean; listed?: boolean }; dismissed?: string; asks: Ask[]; fresh: string[]; looked?: string[]; round?: RoundRec }
+export type Rec = { sent?: { batch: string; items: SentItem[]; undo?: boolean; listed?: boolean }; dismissed?: string; asks: Ask[]; fresh: string[]; looked?: string[]; reviewed?: Record<string, string>; markers?: Record<string, { shown: boolean; alternatives: string }>; round?: RoundRec }
 /** The round's card: at rest (the island's row), a step, the summary, or see-all (a bar, with the dots). */
 export type RoundMode = 'rest' | 'step' | 'summary' | 'browse'
 export type OptState = {
@@ -92,6 +92,9 @@ export function createOptionsStore(session: string) {
 export type OptStore = ReturnType<typeof createOptionsStore>
 
 type Phase = 'idle' | 'sent' | 'applied'
+// A new property or set of alternatives on an old spot is a new review.
+const alternativesOf = (spot: Spot) => JSON.stringify(spot.facets.map(f => f.options.map(o => o.value).sort()))
+
 const batchState = (store: Store, id: string) => store.get().inbox?.batches.find(b => b.id === id)?.state
 
 export function createOptionsActions(os: OptStore, host: Host, comments: Store) {
@@ -102,6 +105,53 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
   const targetOf = (sp: Spot) => { const st = stage(), el = sp.els[0]; return st && el ? describe(st, el) : undefined }
   const act = {
     spots: () => spotsOf(stage()),
+    reviewed(spot: Spot) {
+      return spot.facets.every(f => f.settled) || get().rec.reviewed?.[spot.key] === alternativesOf(spot)
+    },
+    markerOverride(spot: Spot) {
+      const entry = get().rec.markers?.[spot.key]
+      return entry?.alternatives === alternativesOf(spot) ? entry.shown : undefined
+    },
+    visible(spot: Spot, quiet = false) {
+      const override = act.markerOverride(spot)
+      if (override !== undefined) return override
+      if (quiet) return false
+      const s = get()
+      return (s.round === 'browse' && !s.rec.round?.hidden) || s.rec.fresh.includes(spot.key) || !act.reviewed(spot)
+    },
+    markersForTweaks(quiet: boolean) {
+      const markers = new Map<string, boolean>()
+      for (const spot of act.spots()) {
+        const shown = act.visible(spot, quiet)
+        for (const facet of spot.facets) if (facet.from === 'tweak') {
+          markers.set(facet.id, shown || markers.get(facet.id) === true)
+        }
+      }
+      return markers
+    },
+    setTweakMarker(id: string, shown: boolean) {
+      const spots = act.spots().filter(sp => sp.facets.some(f => f.from === 'tweak' && f.id === id))
+      if (!spots.length) return
+      if (!shown && spots.some(sp => sp.key === get().open)) act.close()
+      os.keep(r => {
+        const markers = { ...r.markers }
+        for (const spot of spots) markers[spot.key] = { shown, alternatives: alternativesOf(spot) }
+        return { ...r, markers }
+      })
+    },
+    review(spot: Spot) {
+      if (!spot.facets.some(f => f.from === 'tweak')) return
+      const signature = alternativesOf(spot)
+      if (get().rec.reviewed?.[spot.key] !== signature) {
+        os.keep(r => ({ ...r, reviewed: { ...r.reviewed, [spot.key]: signature } }))
+      }
+    },
+    /** Close a phone's sheet with the current choices for that area. */
+    keepChoices() {
+      const spot = act.spots().find(sp => sp.key === get().open)
+      if (spot) act.review(spot)
+      act.close()
+    },
     /** The page moved or redrew: the design the dots are on now, and whether a round may show on it. */
     setStage(st: HTMLElement | null, route: string, roundOk = true) {
       const s = get()
@@ -294,6 +344,7 @@ const filled = (c: string) => c !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test
 /** Whether an element is a line of words (no background or border of its own, no picture in it). */
 function wordy(el: HTMLElement) {
   const cs = styleOf(el)
+  if (el.scrollWidth > el.clientWidth && ['auto', 'scroll'].includes(cs.overflowX)) return false
   return !(filled(cs.backgroundColor) || cs.backgroundImage !== 'none' || parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderBottomWidth) > 0 || !el.textContent?.trim() || el.querySelector('svg, img, video, canvas'))
 }
 /** Where an element shows: a line of text (no background or border of its own) by its words, so its dot
@@ -564,7 +615,11 @@ export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
     const over = document.querySelector<HTMLElement>('[data-options-pop] [data-option-tile]:hover') ?? document.activeElement?.closest<HTMLElement>('[data-options-pop] [data-option-tile]')
     if (over) options.preview(st, f, Number(over.dataset.optionTile))
   }, [drawing]) // eslint-disable-line react-hooks/exhaustive-deps
-  const pick = (i: number) => () => { options.choose(st, f, i); options.preview(st, null) }
+  const pick = (i: number) => () => {
+    options.choose(st, f, i)
+    options.preview(st, null)
+    optAct.review(spot)
+  }
   const k = fitOf(pics, big ? 84 : 70, big ? 68 : 58)
   const tiles = f.options.map((_, i) => (
     <Tile key={`${f.key}-${i}`} f={f} i={i} pic={pics[i]} k={k} bg={bg} big={big} drawing={drawing}
@@ -789,15 +844,29 @@ export function OptionsLayer() {
   const [origin, setOrigin] = useState<Origin>({ x: 0, y: 0, k: 1 })
   const quiet = !!st && on && roundAct.up()
   // A panel opened while the dots wait (from the right-click menu) is placed by its element's mark.
-  const resting = quiet && !s.open
+  const resting = quiet && !s.open && !Object.values(s.rec.markers ?? {}).some(m => m.shown)
   useEffect(() => {
     if (!st || !on) { setMarks([]); return }
     if (resting) return
     const layer = host.layer
+    const clickable = new Set<HTMLElement>()
     let raf = 0, last = '', dirty = true, list: Spot[] = [], words = new WeakMap<HTMLElement, boolean>(), W = -1, H = -1, paused = false
     const tick = () => {
       raf = 0
-      if (dirty) { dirty = false; list = spotsOf(st); words = new WeakMap() }
+      if (dirty) {
+        dirty = false
+        const spots = spotsOf(st)
+        const shown = spots.filter(spot => optAct.visible(spot, quiet))
+        const waiting = phase === 'sent' && !quiet ? new Set(s.rec.sent?.items.map(i => i.key)) : null
+        const measured = new Set([...shown.map(sp => sp.key), s.open])
+        list = spots.filter(sp => measured.has(sp.key) || waiting?.has(sp.key))
+        words = new WeakMap()
+        const next = new Set(shown.flatMap(sp => sp.els))
+        for (const el of clickable) if (!next.has(el)) el.removeAttribute('data-options-clickable')
+        for (const el of next) if (!clickable.has(el)) el.setAttribute('data-options-clickable', '')
+        clickable.clear()
+        for (const el of next) clickable.add(el)
+      }
       if (!list.length) {
         paused = true
         if (last !== '[]') { last = '[]'; setMarks([]) }
@@ -833,10 +902,11 @@ export function OptionsLayer() {
     const offs = [tweaks.subscribe(changed), copy.subscribe(changed)]
     return () => {
       cancelAnimationFrame(raf); mo.disconnect(); offs.forEach(o => o())
+      for (const el of clickable) el.removeAttribute('data-options-clickable')
       doc.removeEventListener('scroll', scrolled, true); document.removeEventListener('scroll', scrolled, true)
       win.removeEventListener('resize', scrolled); removeEventListener('resize', scrolled)
     }
-  }, [st, on, host, resting])
+  }, [st, on, host, resting, optAct, phase, quiet, s.rec, s.round, s.open])
 
   // Pointing at an element with options outlines it and names it.
   useEffect(() => {
@@ -845,13 +915,13 @@ export function OptionsLayer() {
       if (e.pointerType !== 'mouse') return
       const m = (e.target as Element | null)?.closest?.<HTMLElement>(MARKED)
       const sp = m && st.contains(m) ? spotsOf(st).find(x => x.els.includes(m)) : null
-      setHover(h => sp ? (h?.key === sp.key && h.n === sp.els.indexOf(m!) ? h : { key: sp.key, n: sp.els.indexOf(m!) }) : null)
+      setHover(h => sp && optAct.visible(sp, roundAct.up()) ? (h?.key === sp.key && h.n === sp.els.indexOf(m!) ? h : { key: sp.key, n: sp.els.indexOf(m!) }) : null)
     }
     const out = () => setHover(null)
     st.addEventListener('pointerover', over)
     st.addEventListener('pointerleave', out)
     return () => { st.removeEventListener('pointerover', over); st.removeEventListener('pointerleave', out) }
-  }, [st, on, narrow])
+  }, [st, on, narrow, optAct, roundAct])
 
   // A click on an element with options opens its panel (again: closes it), as its dot does, when the
   // element is not a control of its own (a link, a button, a field) nor inside one: those keep their
@@ -860,32 +930,58 @@ export function OptionsLayer() {
   useEffect(() => {
     if (!st || !on || mode !== 'idle') return
     const doc = st.ownerDocument
+    let touchedSheet: string | null = null
+    const resumePreview = () => {
+      const key = optStore.get().open
+      if (!narrow || !key || key === ASK || !spotsOf(st).some(sp => sp.key === key && optAct.reviewed(sp))) return false
+      touchedSheet = null
+      optAct.close()
+      return true
+    }
+    // Only a gesture that started with this sheet open can dismiss it. Drawing option tiles
+    // can also resize the preview and move its scroll position as the sheet opens.
+    const touch = (e: PointerEvent) => {
+      touchedSheet = e.pointerType === 'touch' && st.contains(e.target as Node) ? optStore.get().open : null
+    }
+    const scroll = (e: Event) => {
+      const target = e.target as Node | null
+      if (touchedSheet && touchedSheet === optStore.get().open &&
+          (target === doc || st.contains(target) || target?.contains(st))) resumePreview()
+    }
     const click = (e: MouseEvent) => {
+      touchedSheet = null
       if (e.button !== 0 || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
       // The end of selecting words (a drag, a double-click) is no click on the element.
-      if (doc.getSelection?.()?.isCollapsed === false) return
+      if (doc.getSelection?.()?.isCollapsed === false || resumePreview()) return
       const t = e.target as Element | null
       const m = t?.closest?.<HTMLElement>(MARKED)
       if (!m || !st.contains(m)) return
       const own = t!.closest(INTERACTIVE)
       if (own && (st.contains(own) || own === st)) return
       const sp = spotsOf(st).find(x => x.els.includes(m))
-      if (!sp) return
-      if (roundAct.clickSpot(sp.key)) return
+      if (!sp || !optAct.visible(sp)) return
+      if (optAct.markerOverride(sp) !== true && roundAct.clickSpot(sp.key)) return
       if (optStore.get().open === sp.key) optAct.close()
       else optAct.open(sp.key)
     }
     st.addEventListener('click', click)
+    if (narrow) {
+      doc.addEventListener('pointerdown', touch, true)
+      doc.addEventListener('scroll', scroll, true)
+    }
     // It says so: a pointer over the elements a click opens.
     if (!doc.getElementById('proto-options-click')) {
       const css = doc.createElement('style')
       css.id = 'proto-options-click'
-      css.textContent = `[data-options-on] :is(${MARKED}):not(${INTERACTIVE}) { cursor: pointer }`
+      css.textContent = `[data-options-clickable]:not(${INTERACTIVE}) { cursor: pointer }`
       doc.head.append(css)
     }
-    st.setAttribute('data-options-on', '')
-    return () => { st.removeEventListener('click', click); st.removeAttribute('data-options-on') }
-  }, [st, on, mode, optAct, optStore, roundAct])
+    return () => {
+      st.removeEventListener('click', click)
+      doc.removeEventListener('pointerdown', touch, true)
+      doc.removeEventListener('scroll', scroll, true)
+    }
+  }, [st, on, mode, narrow, optAct, optStore, roundAct])
 
   // Keys while a panel is open or something changed, in the page and in a device view's frame: Esc
   // closes the panel, and \ held shows the original.
@@ -946,7 +1042,7 @@ export function OptionsLayer() {
   const sent = phase === 'sent' ? s.rec.sent : undefined
   const sentKeys = new Set(sent?.items.map(i => i.key) ?? [])
   const applied = phase === 'applied' ? s.rec.sent : undefined
-  const hoverSpot = hover && hover.key !== s.open && !quiet ? spots.find(x => x.key === hover.key) : undefined
+  const hoverSpot = hover && hover.key !== s.open ? spots.find(x => x.key === hover.key && optAct.visible(x, quiet)) : undefined
   const hoverMark = hover && hoverSpot ? markOf(hover.key, hover.n) : undefined
   const optionCount = (sp: Spot) => sp.facets.reduce((n, f) => n + f.options.length, 0)
   const asking = s.rec.asks.filter(a => a.kind === 'ask' && !a.seen)
@@ -974,12 +1070,13 @@ export function OptionsLayer() {
           <div className="origin-top-left" style={{ width: s.cover.w, height: s.cover.h, transform: `scale(${k})` }} dangerouslySetInnerHTML={{ __html: s.cover.html }} />
         </div>
       })()}
-      {!quiet && (() => {
-        const dots = apart(spots.flatMap(sp => {
+      {(() => {
+        const visible = spots.filter(sp => optAct.visible(sp, quiet) || (!quiet && sentKeys.has(sp.key)))
+        const dots = apart(visible.flatMap(sp => {
           const m = sp.key === s.open && pinned ? { ...markOf(sp.key)!, box: pinned } : markOf(sp.key)
           return m ? [{ key: sp.key, at: dotAt(m), rtl: m.rtl }] : []
         }), narrow ? 34 : 22)
-        return spots.map(sp => {
+        return visible.map(sp => {
           const at = placed(dots, sp.key)
           if (!at) return null
           if (sentKeys.has(sp.key)) return <span key={sp.key} data-option-waiting={sp.key} className="absolute grid size-4 place-items-center rounded-full bg-amber-500 text-white shadow-[0_0_0_2px_white] dark:shadow-[0_0_0_2px_#18181b]" style={{ left: at.x - 8, top: at.y - 8 }}><Icon name="spinner" className="size-2.5 animate-spin" /></span>
@@ -995,6 +1092,8 @@ export function OptionsLayer() {
         return <span key={`w-${i.facet}`} className="absolute grid size-4 place-items-center rounded-full bg-amber-500 text-white shadow-[0_0_0_2px_white] dark:shadow-[0_0_0_2px_#18181b]" style={{ left: at.x - 8, top: at.y - 8 }}><Icon name="spinner" className="size-2.5 animate-spin" /></span>
       })}
       {applied && applied.items.map(i => {
+        const spot = spots.find(sp => sp.key === i.key)
+        if (spot && !optAct.visible(spot)) return null
         const el = i.target ? find(st, i.target) : null
         if (!el) return null
         const b = shapeIn(el, host.layer), at = dotAt({ box: b, rtl: styleOf(el).direction === 'rtl' })
@@ -1200,7 +1299,7 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
                 <Drawer.Title className="min-w-0 truncate text-[15px] font-semibold">{keep && keep.facets.length === 1 ? keep.label : t('Options for this element')}</Drawer.Title>
                 {keep && <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{keep.facets.length > 1 ? tn(keep.facets.length, '{n} property', '{n} properties') : tn(n, '{n} option', '{n} options')}</span>}
                 {changed
-                  ? <Drawer.Close data-options-keep="" className={`${PRIMARY} ms-auto flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[12px] font-semibold`}><Icon name="check" className="size-4" />{t('Keep')}</Drawer.Close>
+                  ? <button type="button" data-options-keep="" onClick={optAct.keepChoices} className={`${PRIMARY} ms-auto flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[12px] font-semibold`}><Icon name="check" className="size-4" />{t('Keep')}</button>
                   : <Drawer.Close aria-label={t('Close')} className="ms-auto grid size-9 place-items-center rounded-full text-zinc-500 active:bg-zinc-900/5 dark:active:bg-white/10"><Icon name="x" /></Drawer.Close>}
               </div>
               {keep ? <OptionsBody spot={keep} big /> : askEl ? <AskBody el={askEl} big /> : null}
@@ -1244,6 +1343,11 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
   if (!pending.length && phase === 'idle' && !asks.length) return null
   const spots = spotsOf(st)
   const changedSpots = spots.filter(sp => pending.some(p => p.spot.key === sp.key))
+  const compact = pending.length > 0 && pending.every(p => !optAct.visible(p.spot))
+  const sendControls = <>
+    <HoldOriginal big={phone} />
+    <SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} />
+  </>
   const h = phone ? 'h-8 text-[12px]' : 'h-7 text-[12px]'
   const row = `flex items-center gap-1 px-2 ${phone ? 'overflow-x-auto py-2 [scrollbar-width:none]' : 'flex-wrap py-1.5'}`
   return (
@@ -1277,7 +1381,13 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
           <span dir="auto" className="min-w-0 truncate">{asks.map(a => a.kind === 'more' ? t('More options for {label}', { label: a.label }) : a.kind === 'promote' ? t('A prototype of {label}', { label: a.label }) : t('Options for {label}', { label: a.label })).join(' · ')}</span>
         </div>
       )}
-      {pending.length > 0 && (
+      {compact && (
+        <div className="flex flex-wrap items-center justify-end gap-1 px-2 py-1.5">
+          <span className="me-auto px-1 text-xs font-medium text-zinc-500">{tn(changedSpots.length, '{n} change', '{n} changes')}</span>
+          {sendControls}
+        </div>
+      )}
+      {pending.length > 0 && !compact && (
         <>
           <p className={`font-medium text-zinc-500 ${phone ? 'px-4 pt-3 text-[12px]' : 'px-3 pt-2.5 text-[11px]'}`}>{tn(changedSpots.length, '{n} change', '{n} changes')}</p>
           <ul className={`overflow-y-auto px-2 ${phone ? 'mb-2 max-h-40 pt-1' : 'mb-1.5 max-h-36 pt-0.5'}`}>
@@ -1297,8 +1407,7 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
             })}
           </ul>
           <div className="flex items-center justify-end gap-1 px-2 pb-2">
-            <HoldOriginal big={phone} />
-            <SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} />
+            {sendControls}
           </div>
         </>
       )}

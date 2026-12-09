@@ -99,8 +99,15 @@ Now. Pointing at a picture shows it on the design, a click keeps it, and the pan
 compare; a click on the element itself does the same when it is no link, button or field of its
 own. Shift-click on the dot steps to the next option without opening anything. Hold Original
 (or `\`) to see the design as it was. What changed waits in the comments island and goes to the
-agent in one Send, one `option` comment per value (`copy` for words), for it to make that the
-element's value and take the control out.
+agent in one Send, one `option` comment per value (`copy` for words). For a tweak, make the
+chosen value the initial state and `defaultValue`. Keep its setter, alternatives and
+`data-tweak` ID, and set `settled: true`. When asked for new alternatives, clear `settled`.
+
+Choosing a tile puts that area's dot and click target away by default. On a phone, Keep or returning to
+the preview closes the sheet and leaves the choice in effect. Opening a panel to look around
+leaves an unreviewed dot available. The shell remembers reviewed areas per variant in this tab.
+New properties or alternatives bring a dot back for review. Use the eye next to a control’s name in Tweaks to show or hide its marker. Controls on the same region share a marker. The visibility
+setting applies to that region's current alternatives and leaves the chosen value in place.
 
 A `select` and a `color` with two or more `presets` (today's value counts as one) qualify, and a
 `toggle` reads as Shown and Hidden. A line of copy (`useCopy`, `data-copy`) on the same element

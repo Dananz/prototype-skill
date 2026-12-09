@@ -22,7 +22,11 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
 
 ## Live options on the canvas
 
-Every `useTweaks` control is also a live option on the canvas. Put `data-tweak="<id>"` on the element or region it changes. Every on-canvas tweak option uses that same registered control and value in Tweaks. Apply this on new prototypes, follow-ups, and page comments. Read `references/tweaks.md` when adding or extending either entry point, and verify the option dot on the affected design before replying.
+Put `data-tweak="<id>"` on the region a `useTweaks` control changes. The canvas and Tweaks
+use the same registered control and value. Read `references/tweaks.md` and verify new markers
+on the design. After a choice, the shell hides the reviewed area's marker. When the user makes
+a choice the default, keep the control and alternatives and set `settled: true`. Clear
+`settled` when the user asks to explore new alternatives.
 
 ## Fast Route by Request Type (load only the reference you need)
 

@@ -22,6 +22,7 @@ export type Facet = {
   id: string
   from: 'tweak' | 'copy'
   kind: 'words' | 'select' | 'color' | 'toggle'
+  settled?: boolean
   label: string
   options: Option[]
   /** The option the design has as written: a tweak's default, a line's first words. */
@@ -41,7 +42,7 @@ function tweakFacet(tw: Tweak): Facet | null {
   else options = [{ name: t('Shown'), value: true }, { name: t('Hidden'), value: false }]
   if (tw.kind !== 'toggle' && options.length && !options.some(o => same(o.value, tw.defaultValue))) options = [{ name: String(tw.defaultValue), value: tw.defaultValue }, ...options]
   if (options.length < 2) return null
-  return { key: `tweak:${tw.id}`, id: tw.id, from: 'tweak', kind: tw.kind, label: tw.label, options, today: options.findIndex(o => same(o.value, tw.defaultValue)) }
+  return { key: `tweak:${tw.id}`, id: tw.id, from: 'tweak', kind: tw.kind, settled: tw.settled, label: tw.label, options, today: options.findIndex(o => same(o.value, tw.defaultValue)) }
 }
 
 /** The ids an element carries: its line of copy, then its tweaks. */
