@@ -30,10 +30,11 @@ Every `useTweaks` control is also a live option on the canvas. Put `data-tweak="
 |---|---|---|
 | **Page comments / edits to existing prototype** | Jump straight to **Comments & Edits** below | None for standard edits (only `references/comments.md` if `action:`, `from a link`, `at:`, or `view:` appears) |
 | **Share / update / fork (only when user asks)** | Jump straight to **Share, Update, Fork** below | None for `share`, `share file`, `share update`, `fork` (`references/share.md` only for `share-repair`, viewer comments, or host setup) |
-| **New prototype (from scratch)** | **New Prototype Flow** below | `references/craft.md` (and `references/direction.md` for subagents; `references/intake.md` if brief is vague) |
+| **New prototype (from scratch)** | **New Prototype Flow** below | Selected design guide (and `references/direction.md` for subagents; `references/intake.md` if vague) |
 | **Redesign existing screen (Current first)** | Check `proto kit` first, then match `A:Current` (<2% error) | `references/current-match.md` |
-| **Unslop (only when the user names it, or `action: unslop`)** | Run it on a copy, never the variant itself. A general "polish" or "clean up" request is not one: it follows the normal flow | `references/unslop.md` |
 | **Specific features (only when needed)** | — | `references/rtl.md` (Hebrew/Arabic/Persian/Urdu), `references/images.md` (photo-led images), `references/tweaks.md` (`useTweaks`), `references/copy.md` (`useCopy`), `references/hints.md` (`useHints`), `references/motion.md` (`useMotion`), `references/designs.md` (`proto design`), `references/variants.md` (slots/`--from`/subagent table), `references/workflow.md` (picks/history/lifecycle), `references/build.md` (ship winner/snapshots), `references/shell-ui.md` (shell UI questions) |
+
+Use `proto skill <id>` for a skill explicitly named for the task. Read its resolved entry once and its references as needed. Optional skills require an explicit name or their dedicated action. Generic polish and cleanup follow normal edits. For a named polish skill, a request to run the project's polish skill, or the dedicated page action, read `references/polish.md`.
 
 ---
 
@@ -54,15 +55,18 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 
 ---
 
-## New Prototype Flow (Flows A, C, D, E — Target: 5 Turns Total)
+## Current and Design Kits (Flow D)
 
-### Turn 1: Load craft + start + add + fonts in ONE command (1st visible target: <15 s)
+Check `proto kit` and follow `references/current-match.md` through matching Current, saving the kit, and verifying alternatives within that kit. Load a guide only for genuinely new directions after Current. In that case, select it below and apply the new-direction plan and critic to those alternatives.
+
+## New Prototype Flow (Flows A, C, E — Target: 5 Turns Total)
+
+### Turn 1: Select design guide + start + add + fonts (1st visible target: <15 s)
 
 1. **Vague new product from scratch** (no Current, no kit, no brand, open brief, and user didn't say "just build"): read `references/intake.md`, run `proto up … && proto intake set <questions.json>`, send the session link, and **stop** until answers arrive.
-2. **Existing product redesign:** Check `proto kit`, read `references/current-match.md` (skip `references/craft.md`), match `A:Current` (<2% error via `proto compare`), save the kit, then build B+.
-3. **New product (default):** Run **one single chained command** (loads craft rules, boots server, scaffolds variants, creates briefs dir, prints link + font catalog):
+2. **New visual direction:** Use one guide. An explicit task choice wins, then the project preference, then bundled **frontend-design**. Add `--use <id>` only for a task choice. Run **one chained command**:
    ```sh
-   cat "<skill-dir>/references/craft.md" && proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
+   proto skill --for design --print && proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
    ```
    (Preserve exploration count: user's count if given; else **5 for a screen or a flow**, 3 for a component/section, 2 for a binary choice.)
    - **Send the printed direct prototype link immediately** (keep `?c=`).
@@ -81,8 +85,8 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 ### Turn 3: Remaining variants + first contact sheet
 
 - **2–4 directions (default in main session):** Write all remaining variants (`B.tsx`, `C.tsx`…) directly in **one** pass (~100–160 crisp lines each, importing `./data`, replacing each placeholder whole so HMR shows each land cleanly)—no subagents needed (measured: subagents for 3 variants double tokens and add latency).
-- **5+ directions:** Launch one subagent per remaining variant (`B`..`E`) in parallel in one turn (`"Read <skill-dir>/references/direction.md first"`, passing brief + `data.ts` paths) and wait once.
-- Rules for every variant: `font('Family:wght@…')` from `../../fonts` (never restyle the shell via `@theme`), Phosphor icons (`@phosphor-icons/react`), Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, touch targets >=36 px (44 px primary), `h-full` or `min-h-full` (`<Fit>` for fixed-size screens), `data-opened-by` on popups/menus/drawers, and `data-diff` + `"New:"` in `about` for any added capability on a rearrangement.
+- **5+ directions:** Launch one subagent per remaining variant (`B`..`E`) in parallel in one turn (`"Read <skill-dir>/references/direction.md first"`, passing the resolved guide, brief and `data.ts` paths) and wait once.
+- Rules for every variant: `font('Family:wght@…')` from `../../fonts` (never restyle the shell via `@theme`), Phosphor icons (`@phosphor-icons/react`), Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, touch targets >=36 px (44 px primary), `h-full` or `min-h-full` (`<Fit>` for fixed-size screens), `data-opened-by` on popups/menus/drawers, and `data-diff` + `"New:"` in `about` for any added capability on a rearrangement. Keep product behavior and required design-system constraints. Preserve referenced brand assets, meet WCAG AA, honor project font requirements and respect reduced motion.
 - Immediately run **one chained command**:
   ```sh
   proto done <slug> && proto shoot <slug> --sheet
@@ -92,7 +96,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 ### Turn 4 & 5: Visual QA — Critic + 2 Defect Rounds + Recommend
 
 Never skip visual QA, contact sheets, critic, or perf checks:
-1. **Turn 4 (Critic + Round 1):** Inspect `<slug>-sheet.png` (open a single shot only for small details). Run the **Critic pass** (`references/craft.md` section 10: distinctive + right-for-subject scores, top 3 concrete fixes per direction, section-3 defaults). Apply Round 1 fixes across all affected variants in **one** edit pass, then run `proto shoot <slug> --sheet`.
+1. **Turn 4 (Critic + Round 1):** Inspect `<slug>-sheet.png` (open a single shot only for small details). Read `references/design-qa.md` and run the **Critic pass** (distinctive + right-for-subject scores, top 3 concrete fixes per direction, stock design defaults). Apply Round 1 fixes across all affected variants in **one** edit pass, then run `proto shoot <slug> --sheet`.
 2. **Turn 5 (Round 2 + Finish):** Inspect the updated `<slug>-sheet.png`, apply Round 2 polish fixes (alignment, hierarchy, mobile 360 px fit, clipping, contrast), then run **one chained finish command**:
    ```sh
    proto shoot <slug> --sheet && proto done <slug> && proto recommend <slug> <number> --why "<<=140 chars>" 1 "<take <=70 chars>" 2 "<take>" …

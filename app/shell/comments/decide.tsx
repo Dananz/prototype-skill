@@ -40,6 +40,9 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
   const agent = useAgentName()
   const { store, act } = useCtx()
   const state = useStore(store)
+  const polish = state.inbox?.polish ?? { id: 'unslop', key: 'prototype:unslop', label: 'Unslop', warning: undefined }
+  const isUnslop = polish.key === 'prototype:unslop'
+  const polishLabel = isUnslop ? t('Unslop into a new variant') : t('Polish with {skill} into a new variant', { skill: polish.label })
   const listening = !!state.inbox?.listening
   const pending = (a: Ask) => state.inbox?.batches.some(b => b.comments.some(c => c.route === `${subject.proto}/${subject.variant}` && c.action === a && !c.scoped && !c.done && !c.withdrawn))
   const sending = useRef(false)
@@ -52,6 +55,14 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [said, setSaid] = useState<Ask | null>(null)
+  // A settings change can refresh the menu without silently changing an open note's skill.
+  const [polishDraft, setPolishDraft] = useState(polish)
+  const openPolish = () => { field.clear(); setError(''); setPolishDraft(polish); setAsk('unslop') }
+  const noteFor = (a: Ask) => a !== 'unslop' || polishDraft.key === 'prototype:unslop' ? NOTE[a] : {
+    title: (v: string) => t('Polish {v} with {skill}', { v, skill: polishDraft.label }),
+    hint: NOTE.unslop.hint,
+    done: (v: string) => t('Asked to polish {v} with {skill}', { v, skill: polishDraft.label }),
+  }
   // A pick shows at once; the page's copy of meta.ts catches up a moment later.
   const [want, setWant] = useState<boolean | null>(null)
   useEffect(() => { if (want !== null && subject.picked === want) setWant(null) }, [subject.picked, want])
@@ -80,7 +91,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
     // A pick shows at once, and goes back with the reason when the server couldn't make it.
     if (flip) setWant(a === 'pick')
     try {
-      await act.decide(subject, a, words)
+      await act.decide(subject, a, words, a === 'unslop' ? polishDraft : undefined)
       // The tiles stay open on a plain pick (it shows there, in green); a pick with a note closes them.
       if (flip) { const noted = ask === 'pick'; setAsk(null); field.clear(); if (!tiles || noted) onDone?.() }
       else { setAsk(null); field.clear(); setSaid(a as Ask) }
@@ -117,7 +128,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
 
   if (said) return (
     <div role="status" className={sheet ? 'px-1 py-1.5' : 'p-3'}>
-      <p className="flex items-center gap-2 text-[13px] font-medium"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-proto-primary-soft text-proto-primary-soft-fg"><Icon name="check" className="size-3" /></span>{NOTE[said].done(v)}</p>
+      <p className="flex items-center gap-2 text-[13px] font-medium"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-proto-primary-soft text-proto-primary-soft-fg"><Icon name="check" className="size-3" /></span>{noteFor(said).done(v)}</p>
       <p className="mt-1.5 ps-7 text-xs text-zinc-500">{listening ? t('Sent to {agent}.', { agent }) : t('It waits until {agent} listens, on its next turn.', { agent })}</p>
     </div>
   )
@@ -146,9 +157,9 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       <div className="flex items-center gap-1 pb-1.5">
         <button onClick={() => { if (!sending.current) { setAsk(null); field.clear(); setError('') } }} aria-label={t('Back')} className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white"><Icon name="left" /></button>
         <Icon name={ACTION[ask].icon} className="size-3.5 text-zinc-400" />
-        <span className="text-[13px] font-semibold">{NOTE[ask].title(v)}</span>
+        <span className="text-[13px] font-semibold">{noteFor(ask).title(v)}</span>
       </div>
-      <div {...field.props} data-placeholder={NOTE[ask].hint} aria-label={t('Note for {action}', { action: NOTE[ask].title(v) })}
+      <div {...field.props} data-placeholder={noteFor(ask).hint} aria-label={t('Note for {action}', { action: noteFor(ask).title(v) })}
         className={`block max-h-40 min-h-[76px] w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-zinc-900/[.04] px-3 py-2 text-[13px] leading-5 outline-none ring-1 ring-inset ring-transparent focus:ring-proto-primary-ring dark:bg-white/[.06] [@media(pointer:coarse)]:text-base ${PLACEHOLDER}`} />
       {field.pictures}{field.menu}
       {oops}
@@ -174,11 +185,12 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       </button>
     })}
     <button role={sheet ? undefined : 'menuitem'} data-request-extra="unslop" disabled={busy || !!pending('unslop')}
-      onClick={() => { field.clear(); setError(''); setAsk('unslop') }}
+      onClick={openPolish}
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
-      <Icon name="eraser" className="size-4" /><span className="flex-1">{t('Unslop into a new variant')}</span>
+      <Icon name="eraser" className="size-4" /><span className="flex-1">{polishLabel}</span>
       {pending('unslop') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>
+    {polish.warning && <p className="px-2 pb-1 text-xs text-zinc-500">{polish.warning}</p>}
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
       onClick={() => void openBrief()}
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
@@ -229,12 +241,13 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
             <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{t('Guided tour of the screen')}</span><span className="block text-[12px] text-zinc-500">{t('{agent} adds a step-by-step explanation to this version', { agent })}</span></span>
             {(tourReady || tourWaiting) && <span className="shrink-0 text-xs text-zinc-500">{tourReady ? t('Ready') : t('Requested')}</span>}
           </button>
-          <button data-tile="unslop" data-request-extra="unslop" onClick={() => { field.clear(); setError(''); setAsk('unslop') }} disabled={busy || !!pending('unslop')} className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
+          <button data-tile="unslop" data-request-extra="unslop" onClick={openPolish} disabled={busy || !!pending('unslop')} className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
             <span className="text-sky-700 dark:text-sky-400"><Icon name="eraser" className="size-5" /></span>
-            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{t('Unslop into a new variant')}</span><span className="block text-[12px] text-zinc-500">{t('{agent} runs unslop on a copy; this version stays as it is', { agent })}</span></span>
+            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{polishLabel}</span><span className="block text-[12px] text-zinc-500">{isUnslop ? t('{agent} runs unslop on a copy; this version stays as it is', { agent }) : t('{agent} uses {skill} on a copy', { agent, skill: polish.label })}</span></span>
             {pending('unslop') && <span className="shrink-0 text-xs text-zinc-500">{t('Requested')}</span>}
           </button>
         </div>
+        {polish.warning && <p className="mt-2 text-xs text-zinc-500">{polish.warning}</p>}
         <div className="mt-3 flex flex-wrap items-center gap-x-1 border-t border-black/[.06] pt-2 dark:border-white/10">
           <button data-tile="link" onClick={() => { tiles.onLink(); setLinked(true); window.setTimeout(() => setLinked(false), 1600) }} className={quiet}><Icon name={linked ? 'check' : 'link-simple'} className="size-4" /><span className="truncate">{linked ? t('Copied') : t('Copy link')}</span></button>
           <button data-tile="brief" data-brief-open onClick={() => void openBrief()} disabled={busy} className={quiet}><Icon name="text" className="size-4" /><span className="truncate">{t('Summary of all versions')}</span></button>

@@ -94,6 +94,7 @@ type Place = { view: 'session' } | { view: 'proto'; proto: string } | { view: 'v
 type Layer = { el: HTMLElement; refs: unknown[]; ready: Promise<unknown>; dispose: () => void; player?: { toggle: () => void; jump: (i: number) => void }; remount?: () => Promise<unknown>; refresh?: () => void }
 // Comments sent from the page to the agent running the session (`proto inbox`), and what came back.
 export type Inbox = {
+  polish?: { id: string; key: string; label: string; warning?: string }
   /** Questions the agent asked before building (proto intake set), while they wait or were just answered. */
   intake?: Intake | null
   new: number
@@ -126,7 +127,7 @@ export type CommentBatch = {
 /** How a send went: its batch, and for each decision in it whether the server made it, or why not
  *  (marked: the pick is in meta.ts and only the working variant didn't move; nothing: an unpick of a
  *  variant that wasn't the pick). */
-export type Sent = { id: string; results: { n: number; action: Action; done: boolean; failed?: string; marked?: boolean; nothing?: boolean }[] }
+export type Sent = { id: string; results: { n: number; action: Action; done: boolean; failed?: string; marked?: boolean; nothing?: boolean; polishLabel?: string }[] }
 type Status = { lastEdit: number; edits?: Record<string, number>; keep: boolean; idleHours: number; deleteDays: number; work?: Ref | null; works?: Record<string, Ref | null>; inbox?: Inbox
   /** The project's conversations by name (server.mjs). */
   conversations?: Record<string, string> }
@@ -4465,7 +4466,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     try {
       const res = await transport.sendBatch({ theme: st.dark ? 'dark' : 'light', ...batch })
       const body: { error?: string; sent: string; moved?: boolean; results?: Sent['results'] } & Status = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(body.error || `the server answered ${res.status}`)
+      if (!res.ok) {
+        if (res.status === 409 && batch.comments.some(c => c.action === 'unslop')) await refreshStatus()
+        throw new Error(body.error || `the server answered ${res.status}`)
+      }
       // The answer says where the working variant is now. A move session.json hasn't brought yet is
       // still expected; one it already brought (or none) is not.
       const moved = myWork(body)

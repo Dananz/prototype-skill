@@ -190,6 +190,10 @@ the app; Shift + right-click keeps the browser menu. Delete a pending request to
 <br><sub>Comments on the design go to your agent, who makes the change and replies.</sub>
 </p>
 
+## Design guides and optional skills
+
+Prototype uses **frontend-design** for new directions and offers **Unslop** as an explicit polish action. Choose an installed or bundled skill by name for one task, or set project preferences independently. [Configure or maintain external skills](docs/external-skills.md).
+
 ## How it works
 
 Apps live in `<project>/.prototypes/<session>/`, git-ignored, and leave your product files

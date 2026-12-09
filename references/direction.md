@@ -7,15 +7,15 @@ every `proto` call (`--session <id>`, and `--project <root>` when given), and fo
 product, the reference screenshots and `A.tsx` to start from. `proto` is
 `node "<resolved-skill-dir>/scripts/proto.mjs"`, using the absolute path from your prompt. Everything else is here.
 
-When the brief has a `"brand"`, craft.md section 1 says how it binds you: its logo files in
-`src/assets/brand/` imported as they are, its name, voice and one moment of its key color; your
-surface, palette, type and risk are still your own line's.
+When the brief has a `"brand"`, import its logos from `src/assets/brand/` unchanged. Keep its
+name, voice and one moment of its key color. The direction can choose its own surface, palette,
+type and risk within the brief.
 
 ## Build, verify, finish
 
-1. Read `craft.md` (next to this file), the brief JSON, and `data.ts` (if present—shared pure domain data, read-only) in **one** command.
+1. Read the selected guide at the path the parent passed, the brief JSON, and `data.ts` (if present—shared pure domain data, read-only) in **one** command.
 2. Write `src/protos/<slug>/<letter>.tsx` complete and clean in one pass (valid JSX, importing `./data` if provided, `font()` from `../../fonts`, Phosphor icons, Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, working interactions). Where an image will land later, draw a clean placeholder shape using `image()`.
-3. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run craft.md questions 1, 5, and 7, fix any issue, and run `proto done <slug>/<letter>`. Where matching a reference, loop on `proto compare`.
+3. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run design-qa.md questions 1, 5, and 7, fix any issue, and run `proto done <slug>/<letter>`. Where matching a reference, loop on `proto compare`.
 
 ## Images
 
@@ -40,5 +40,4 @@ const hero = image('kiosk-B-hero')
   `meta.ts`, `theme.css` and the other variants are read-only, and you install nothing; ask for
   those in your reply.
 - Every `proto` call carries the flags from your prompt. Never `proto up`, `add`, `pick` or `work`.
-- Reply in at most five lines: what you built, its weakest point, and which default from
-  craft.md it is closest to.
+- Reply in at most five lines: what you built, its weakest point, and which stock design default it is closest to.

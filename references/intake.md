@@ -74,7 +74,7 @@ Not every question needs one: chips are right for "who" and "what do you have".
 "left to you" marks a question they handed back), and the path of each file they dropped, with which
 option it was dropped on. Use it as the brief's facts:
 
-- The answers go into the brief file's `facts`, and into each direction's plan (craft.md).
+- The answers go into the brief file's `facts`, and into each direction's plan (`proto plan`).
 - A question they left to you is yours to decide: pick, and say in your reply what you picked.
 - Dropped files are real assets: copy a logo or photos into `src/assets/` and use them as they are
   (SKILL.md step 2.2), don't redraw them.

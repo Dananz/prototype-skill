@@ -202,7 +202,7 @@ export const aboutOf = (i: Item) => i.action === 'more-variants'
   : i.action === 'build' ? t('Build {v}', { v: variantRef(null, i.variant) })
   : i.action === 'try-it' ? t('Needs explanation: {v}', { v: variantRef(null, i.variant) })
   : i.action === 'copy-options' ? t('Generate copy options for {v}', { v: variantRef(null, i.variant) })
-  : i.action === 'unslop' ? t('Unslop {v} into a new variant', { v: variantRef(null, i.variant) })
+  : i.action === 'unslop' ? (i.polishLabel && i.polishLabel !== 'Unslop' ? t('Polish {v} with {skill}', { v: variantRef(null, i.variant), skill: i.polishLabel }) : t('Unslop {v} into a new variant', { v: variantRef(null, i.variant) }))
   : i.action === 'copy' ? t('Copy for {v}', { v: variantRef(null, i.variant) })
   : i.action === 'share-fix' ? t('Fix before sharing {v}', { v: variantRef(null, i.variant) })
   : i.action === 'share-repair' ? t('Repair the published prototype for {v}', { v: variantRef(null, i.variant) })

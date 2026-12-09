@@ -18,3 +18,6 @@ export function letterOf(n) {
 
 /** A variant as the user writes it, a number (29, #29) or the letter (AC, ac), as its letter ID; '' if neither. */
 export const idOf = spec => { const s = String(spec ?? '').replace(/^#/, ''); return /^\d+$/.test(s) ? letterOf(s) : /^[A-Za-z]{1,2}$/.test(s) ? s.toUpperCase() : '' }
+
+// File extensions the registry accepts for a variant.
+export const VARIANT_EXTENSIONS = ['tsx', 'jsx', 'vue', 'svelte']

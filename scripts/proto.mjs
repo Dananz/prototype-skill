@@ -51,6 +51,8 @@
 //             request, or too little context): the page shows them as their own screen, and the answers
 //             arrive in `proto inbox` as an intake batch. See references/intake.md for the file's shape.
 //   proto intake [status] | clear   what is open and whether it was answered, or take the questions away
+//   proto skill <id> | --for <workflow> [--use <id>] [--print] | --list
+//   proto polish <slug>/<variant> [--use <id> | --request <batch>/<n>]
 //   proto inbox --listen <config.json> | --unlisten   one persistent wakeup subscription (url, id, threadId)
 //   proto inbox --status   check the listener without taking pending comments
 //   proto inbox --reconcile [--json]   lifecycle status and exact host task action, no comments taken
@@ -110,6 +112,7 @@
 
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { adoptListener, clearDeliveredError, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
+import { selectSkill, skillCatalog } from '../app/skills.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -117,7 +120,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assignmentNeeded, buildUpNeeded, isCurrent } from '../app/assignment.mjs'
-import { idOf, letterOf, numberOf } from '../app/numbers.mjs'
+import { idOf, letterOf, numberOf, VARIANT_EXTENSIONS } from '../app/numbers.mjs'
 import { linksIn } from '../app/links.mjs'
 import { designFile, designIds, designOf, designText, entryOf, freeId, readDesign } from './design.mjs'
 import { snapshot, versionLabel, versionsOf } from '../app/history.mjs'
@@ -156,7 +159,7 @@ const flags = {}
 const args = []
 // Flags that are only on or off never take the next word, so `add --from-picks mix` or
 // `pick --off hero` still reads the slug as the slug.
-const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork'])
+const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list'])
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) { args.push(a); continue }
@@ -831,12 +834,12 @@ function plan() {
     return [id, d.family, !f ? 'no display face' : brand.has(f) ? '' : never.get(f) || (!ok.size || ok.has(f) ? '' : `not a ${d.script} title face in the catalog`)]
   }).filter(([, , why]) => why)
   if (banned.length) die(`not a title face: ${banned.map(([id, f, why]) => `${id} ${f || '?'} (${why})`).join(', ')}. Title faces come from \`proto fonts\` (references/fonts.json), or the brand's own faces in "brandFonts". Choose another for ${banned.map(([id]) => id).join(', ')}.`)
-  // The two palettes generated pages land on whatever the subject (craft.md, section 3): a warm
+  // The two palettes generated pages land on whatever the subject (frontend-design.md, section 3): a warm
   // cream surface with a clay or tomato accent, and a near-black surface with one bright accent.
-  // Words in craft.md didn't keep a smaller model off them; a refusal here does, as it does for
+  // Words in frontend-design.md didn't keep a smaller model off them; a refusal here does, as it does for
   // fonts. A direction the brief asks for one of them says so in "defaultWhy".
   const stock = directions.map(([id, d]) => [id, d.defaultWhy ? '' : stockPalette(d.surface, d.accent)]).filter(([, why]) => why)
-  if (stock.length) die(`a default palette: ${stock.map(([id, why]) => `${id} (${why})`).join(', ')}. These are the looks generated pages land on whatever the subject (references/craft.md, section 3). Take ${stock.map(([id]) => id).join(', ')}'s surface or accent from the subject's world instead, or, when the brief itself asks for this look, say so in that direction's "defaultWhy".`)
+  if (stock.length) die(`a default palette: ${stock.map(([id, why]) => `${id} (${why})`).join(', ')}. These are the looks generated pages land on whatever the subject (references/frontend-design.md, section 3). Take ${stock.map(([id]) => id).join(', ')}'s surface or accent from the subject's world instead, or, when the brief itself asks for this look, say so in that direction's "defaultWhy".`)
   const kit = STACKS[s.stack]
   const card = readFileSync(join(APP, 'stubs', kit.plan), 'utf8')
   const shown = []
@@ -2068,7 +2071,7 @@ const ACTIONS = {
   'more-variants': 'new variants in this prototype (the route is the prototype; count says how many): continue its letters with proto add <slug> --variants "…", each a new direction, different from the existing variants and from each other',
   build: 'build this variant into the codebase',
   'try-it': 'add useHints for this variant only: useful demo values, steps and scenarios; preserve the working design; reply --done after checking it',
-  unslop: 'run unslop on a new variant copied from this one, never on this one: read references/unslop.md and follow it',
+  unslop: 'run the selected polish skill on a new variant: read references/polish.md for the queued workflow',
   'copy-options': 'add useCopy for this variant only: headline and primary text by default, or the requested lines; keep current words first, add 2 to 4 alternatives; reply --done after checking fit. On an element with quoted words (highlighted in the page): options for those words only, as one useCopy line on that element (data-copy)',
   copy: 'make this the line\'s text in the variant: put it first in that line\'s useCopy options',
   option: 'chosen on the design from a useTweaks control marked on this element (data-tweak): make the chosen value this element\'s value in the variant, as written, then take that control out (its useTweaks entry, its state and the element\'s data-tweak); an undo asks to put back the value it had before. One proto reply <batch> "…" --done for the batch',
@@ -2191,6 +2194,7 @@ function pendingAssignment(dir, c) {
 }
 
 function actionText(dir, c) {
+  if (c.action === 'unslop') return `${ACTIONS.unslop}${c.polishSkill ? `; selected: ${c.polishSkill}` : ''}`
   const suffix = standsIn(dir, c)
   if (c.failed && FAILED[c.action]) return FAILED[c.action](c, c.failed) + suffix
   if (c.action === 'pick' && c.assignment && !c.done) {
@@ -3102,8 +3106,92 @@ function fonts(hebrew = !!flags.hebrew) {
   console.log(`\nNever for a title: ${(cat.neverTitle || []).map(n => n.family).join(', ')}`)
 }
 
+// A named skill can be invoked without starting an app or touching a project.
+function resolvedSkill(options) {
+  try {
+    const skill = selectSkill(projectRoot(), options)
+    const path = resolve(SKILL, skill.entry)
+    if (!existsSync(path)) throw new Error(`Effective instructions for "${skill.id}" are missing: ${path}`)
+    if (skill.warning) console.error(`proto: ${skill.warning}`)
+    return { ...skill, path }
+  } catch (error) { die(error.message) }
+}
+
+function skillCmd() {
+  if (flags.list) {
+    for (const [id, { label }] of Object.entries(skillCatalog())) console.log(`prototype:${id}  ${label}`)
+    return
+  }
+  const choice = flags.use ?? args[0]
+  const skill = resolvedSkill({ workflow: flags.for, choice })
+  console.log(`skill ${skill.key}: ${skill.path}`)
+  if (flags.print) console.log(readFileSync(skill.path, 'utf8').trimEnd())
+}
+
+async function polish() {
+  const route = args[0] || ''
+  if (!/^[a-z0-9][a-z0-9-]*\/[A-Z]{1,2}$/.test(route)) die('proto polish needs the source variant: <slug>/<number>')
+  if (flags.request !== undefined && flags.use !== undefined) die('a queued polish request already has its skill selected')
+  const dir = sessionDir(), session = need(dir), [slug, source] = route.split('/')
+  const folder = join(dir, 'src', 'protos', slug)
+  const variantFile = (id, ext) => join(folder, `${id}.${ext}`)
+  const extensionOf = id => VARIANT_EXTENSIONS.find(ext => existsSync(variantFile(id, ext)))
+  const ref = flags.request
+  if (ref !== undefined && !/^[\w-]{1,60}\/[1-9]\d*$/.test(String(ref))) die('--request needs the full batch ID and comment number')
+  const request = () => {
+    if (!ref) return null
+    const [batch, n] = ref.split('/')
+    const file = join(inboxDir(dir), 'taken', batch, 'batch.json')
+    const comment = readJson(file, null)?.comments?.find(c => c.n === Number(n))
+    if (comment?.action !== 'unslop' || comment.route !== route || comment.done || comment.withdrawn) throw new Error(`${ref} is not an open polish request for ${route}`)
+    if (comment.target || comment.point || comment.region) throw new Error(`${ref} is a legacy targeted polish request. Ask the user to use the whole-variant action.`)
+    return comment
+  }
+  let skill, copyPath
+  try {
+    const queued = request()
+    // Requests from before skill selection was introduced are explicitly Unslop.
+    skill = resolvedSkill({ workflow: 'polish', choice: queued ? queued.polishSkill ?? 'prototype:unslop' : flags.use })
+    copyPath = locked(dir, () => {
+      const active = request()
+      const meta = readMeta(dir, slug)
+      const ext = extensionOf(source)
+      if (!meta || !ext) throw new Error(`no source variant ${route}`)
+      const variants = meta.variants ?? {}
+      const previous = active && Object.entries(meta.polishRequests ?? {}).find(([, address]) => address === ref)?.[0]
+      const previousExt = previous && extensionOf(previous)
+      if (previousExt) return variantFile(previous, previousExt)
+      const onDisk = readdirSync(folder).filter(file => VARIANT_EXTENSIONS.includes(file.split('.').pop())).map(file => file.split('.')[0])
+      const last = Math.max(0, ...Object.keys(variants).map(numberOf), ...onDisk.map(numberOf))
+      const id = letterOf(last + 1)
+      if (!id || id.length > 2) throw new Error(`${slug} has no free variant letters`)
+      const file = variantFile(id, ext), metaFile = join(folder, 'meta.ts')
+      const state = readSession(dir), building = state.building ?? {}
+      const copy = `${slug}/${id}`
+      writeWhole(file, readFileSync(variantFile(source, ext)), scratchOf(dir))
+      try {
+        writeJson(sessionFile(dir), { ...state, building: { ...building, [copy]: new Date().toISOString() } }, scratchOf(dir))
+        meta.variants = { ...variants, [id]: `${variants[source] ?? source} · ${skill.label}` }
+        if (active) meta.polishRequests = { ...meta.polishRequests, [id]: ref }
+        // Match add --join's ownership while keeping the original conversation, pick and settings.
+        meta.owner = sessionId()
+        writeWhole(metaFile, withMeta(readFileSync(metaFile, 'utf8'), meta), scratchOf(dir))
+      } catch (error) {
+        rmSync(file, { force: true })
+        writeJson(sessionFile(dir), state, scratchOf(dir))
+        throw error
+      }
+      return file
+    })
+  } catch (error) { die(error.message) }
+  const letter = basename(copyPath).split('.')[0]
+  console.log(`copy ${slug}/${letter}: ${copyPath}`)
+  console.log(`skill ${skill.key}: ${skill.path}`)
+  if (session.url) console.log(linkFor(session.url, `${slug}/${letter}`))
+}
+
 const commands = {
-  up, add, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(false), ls,
+  up, add, skill: skillCmd, polish, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(false), ls,
   stop: async () => { await stop(); console.log('stopped (files kept; proto up restarts it on the same link)') },
   // --project is the project's folder on every command, so the whole app is --all.
   rm: () => flags.all ? removeApp(sessionDir()) : rmMine(),

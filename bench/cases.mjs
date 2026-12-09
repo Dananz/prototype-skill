@@ -209,6 +209,16 @@ export const AGENT_CASES = [
     prompt: ({ project, session }) =>
       `/prototype:prototype Export variants #1 and #2 of the "pricing" prototype as a standalone shareable HTML file using \`proto share file pricing/1 pricing/2\`. Do not publish online and do not run proto share setup. Report the output path and review result. Use --project "${project}" --session "${session}".`,
   },
+  // ---------- Explicit polish through the point where the user confirms the audit ----------
+  ...[
+    ['P1-button', 'A request to use the dedicated polish action is waiting. Read the inbox and show the audit and direction. Stop for my confirmation before applying the polish.'],
+    ['P2-chat', 'Use Unslop on pricing variant #1. Show the audit and direction, then stop for my confirmation before applying the polish.'],
+    ['P3-alternate', 'Run the project’s configured polish skill on pricing variant #1. Show the audit and direction, then stop for my confirmation before applying the polish.'],
+  ].map(([id, request]) => ({
+    id, flow: 'Polish', kind: 'polish-audit', slug: 'pricing',
+    prompt: ({ project, session }) => `/prototype:prototype ${request} Use --project "${project}" --session "${session}".`,
+  })),
+
 ]
 
 export const CLI_CASES = [

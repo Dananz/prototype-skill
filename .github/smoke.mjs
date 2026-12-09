@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startChrome, stopChrome } from '../scripts/chrome.mjs'
 import { shareOnlineChecks } from './share-online-checks.mjs'
+import { skillPolishSmoke } from './skill-polish-smoke.mjs'
 import { optionalExtras } from './optional-extras.mjs'
 import { designKit } from './design-kit.mjs'
 import { speedChecks } from './speed-checks.mjs'
@@ -119,9 +120,9 @@ process.env.PROTO_NO_UPDATE ??= '1'
 // The run's session never asks a share host anything on its own (it could reach the owner's real
 // host and Keychain); share-tray-checks runs its own server under a temporary HOME for that.
 process.env.PROTO_SHARE_POLL_MS ??= '0'
-const proto = (args, { ok = true, stdout = false } = {}) => {
+const proto = (args, { ok = true, stdout = false, session = 'smoke' } = {}) => {
   console.log(`\n$ proto ${args.join(' ')}`)
-  const r = spawnSync(process.execPath, [join(skill, 'scripts', 'proto.mjs'), ...args, '--project', project, '--session', 'smoke'], { encoding: 'utf8', timeout: 600_000 })
+  const r = spawnSync(process.execPath, [join(skill, 'scripts', 'proto.mjs'), ...args, '--project', project, '--session', session], { encoding: 'utf8', timeout: 600_000 })
   process.stdout.write(r.stdout || '')
   process.stderr.write(r.stderr || '')
   if (ok && r.status !== 0) fail(`proto ${args[0]} exited ${r.status}`)
@@ -239,6 +240,14 @@ let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
 // its own connection: the spawnSync calls block this script for many seconds, long enough for
 // the server to close an idle kept-alive socket without fetch noticing.
 // A focused run uses the same real browser/server harness as the full suite.
+const postJson = (path, body) => fetch(`${local}__proto/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+if (process.argv.includes('--skill-polish-only')) {
+  await skillPolishSmoke({ proto, app, local, openPage, postJson, evidence: process.env.PROTO_POLISH_EVIDENCE || keepShots })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
+
 if (process.argv.includes('--resume-only')) {
   await resumeChecks({ proto, app, local, openPage, fail })
   proto(['rm', '--all'])
@@ -839,7 +848,6 @@ proto(['reply', batch, 'All handled', '--done'])
 state = await (await fetch(`${local}__proto/status`)).json()
 if (state.inbox.batches.find(b => b.id === batch)?.state !== 'done') fail('the batch is not done after replying to all of it')
 proto(['reply', 'nope/1', 'x'], { ok: false })
-const postJson = (path, body) => fetch(`${local}__proto/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
 if ((await postJson('comments', '{"comments":[{"route":"BAD","text":"x"}]}')).status !== 400) fail('a comment with a bad route was accepted')
 // A sent comment deleted in the page is withdrawn: `proto inbox` leaves it out and counts it, and
 // a waiting batch left with nothing is dropped, so the agent never hears of it.

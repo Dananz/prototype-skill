@@ -1,7 +1,7 @@
 // Parses Claude Code `--output-format stream-json --verbose` traces into structured latency,
 // token, tool-call, file-rewrite, skill/reference-load, and Phase 1 profiling metrics.
 import { existsSync, statSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
 const tsOf = obj => {
   const s = obj?.timestamp || obj?.written_at
@@ -22,6 +22,23 @@ function classifyBash(cmd = '') {
     return 'proto:shoot-single'
   }
   return `proto:${sub}`
+}
+
+// Record selected guides printed by the CLI and Markdown files a tool reads. Exclude source
+// metadata and guides that are only mentioned in CLI instructions or shown as resolved paths.
+function referenceReads(files, skillDir, command, output = '') {
+  const expanded = String(command).replace(/((?:vendor|references)\/[\w./-]*)\{([\w.,/-]+)\}(\.md)/g,
+    (_all, dir, alternatives, extension) => alternatives.split(',').map(name => dir + name + extension).join(' '))
+  const paths = [...expanded.matchAll(/(?:vendor|references)\/[\w./-]+\.md/g)].map(match => match[0])
+  if (/\bskill\b.*--print\b/.test(command)) {
+    for (const match of String(output).matchAll(/^skill [^:]+:[^:]+: (.+\.md)$/gm)) {
+      if (match[1].startsWith(skillDir + '/')) paths.push(match[1].slice(skillDir.length + 1))
+    }
+  }
+  for (const path of paths) {
+    const full = join(skillDir, path)
+    if (existsSync(full)) files.set(path, statSync(full).size)
+  }
 }
 
 export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [], initialFiles = new Set() }) {
@@ -113,10 +130,8 @@ export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [
           const fp = String(blk.input?.file_path || '')
           if (fp.endsWith('/SKILL.md') || fp === 'SKILL.md') {
             skillBytesLoaded = Math.max(skillBytesLoaded, skillSize)
-          } else if (fp.includes('/references/')) {
-            const rf = basename(fp)
-            const full = join(skillDir, 'references', rf)
-            if (existsSync(full)) refFilesLoaded.set(rf, statSync(full).size)
+          } else {
+            referenceReads(refFilesLoaded, skillDir, fp)
           }
         } else if (name === 'Skill') {
           if (String(blk.input?.skill || '').includes('prototype')) {
@@ -147,13 +162,7 @@ export function parseTrace(ndjson, { skillDir, projectDir, startMs, fsEvents = [
             if (bucket === 'proto:add' && /https?:\/\/\S+/.test(out) && t && timeToLinkMs === null) {
               timeToLinkMs = Math.max(0, t - startMs)
             }
-            // Detect references read via bash (cat/sed/head)
-            const cmdStr = String(started.input?.command || '')
-            for (const m of cmdStr.matchAll(/references\/([a-z0-9._-]+)/gi)) {
-              const rf = m[1]
-              const full = join(skillDir, 'references', rf)
-              if (existsSync(full)) refFilesLoaded.set(rf, statSync(full).size)
-            }
+            referenceReads(refFilesLoaded, skillDir, started.input?.command || '', out)
           }
         }
       }
@@ -271,11 +280,7 @@ export function parseCodexTrace(ndjson, { skillDir, startMs, endMs, fsEvents = [
         const cmd = String(it.command || '')
         const bucket = classifyBash(cmd)
         bashByCmd[bucket] = (bashByCmd[bucket] || 0) + 1
-        for (const m of cmd.matchAll(/references\/([a-z0-9._-]+)/gi)) {
-          const rf = m[1]
-          const full = join(skillDir, 'references', rf)
-          if (existsSync(full)) refFilesLoaded.set(rf, statSync(full).size)
-        }
+        referenceReads(refFilesLoaded, skillDir, cmd, it.aggregated_output)
         // Detect whole-file writes vs patch/sed edits inside shell commands
         for (const m of cmd.matchAll(/(?:cat\s*>\s*|tee\s+)["']?([^\s"'|;>]+\.(?:tsx|ts|vue|css))["']?/g)) {
           const fp = m[1]

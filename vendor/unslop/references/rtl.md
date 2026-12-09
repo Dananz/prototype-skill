@@ -70,7 +70,7 @@ The direction, icon, mixed text and number rules above hold for Hebrew. Type, pu
 | --- | --- | --- | --- |
 | Precise, technical, calm, or neutral and everyday | Noto Sans Hebrew | Noto Sans | Noto Sans Mono for figures |
 | Warm, friendly, modern | Rubik | Rubik | |
-| Literary, editorial, traditional | Noto Sans Hebrew for the interface | the matching Latin | Frank Ruhl Libre for headlines and reading text |
+| Literary, editorial, traditional | Noto Sans Hebrew for the interface | the matching Latin | Rubik for headlines |
 
 - Heebo and Open Sans on every element are the Hebrew equivalent of Inter that nobody chose. Keep them when they are part of a real brand, otherwise pick for the character.
 - Hebrew letters do not join, so tracking does not break words the way it does in Arabic. Still keep letter spacing at 0 on interface text. Hebrew has no capitals, so there are no uppercase tracked labels to fix, and tracking adds nothing.

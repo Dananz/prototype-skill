@@ -2,7 +2,7 @@
 
 When changing something that already exists (a screen, tab, or component), variant **A is "Current"**: a faithful rebuild of what ships today, close enough that the user cannot tell it from a screenshot of the real app at a glance. Every other variant starts as a copy of Current and changes only what its direction is about.
 
-> **Speed rule:** Do **not** read `references/craft.md` while matching Current (or for a 2-variant Current + alternative redesign that stays in the product's design system). Chain `proto up … && proto add …` in one command, send the live link immediately, and skip `proto perf` unless a variant has animation, canvas, or drag.
+> **Speed rule:** Skip the design guide while matching Current or building alternatives within the product’s design system. For a new visual direction after Current, resolve `proto skill --for design --print` as described in SKILL.md. Chain `proto up … && proto add …` in one command, send the live link immediately, and skip `proto perf` unless a variant has animation, canvas, or drag.
 
 ## 1. Check the project's design kit first
 
@@ -40,7 +40,7 @@ proto add <slug> --title "…" --variants "A:Current,B:…" --kit [--current <sc
    ```sh
    proto shoot <slug>/A --ref .proto/ref/<slug>/<file>.png && proto done <slug>/A && proto kit save <slug> --sources <theme and chrome source files> && proto kit screen <screen> <slug>/A --sources <screen component files>
    ```
-   Fill in the printed `design-system.md` concisely (product, key tokens, invented values, parts, pitfalls). Then write variant B+ directly (no `proto plan` needed when staying in the product's design system), verify with `proto shoot <slug> --sheet` (plus `--click` if testing toggles), polish, and finish with `proto done <slug>/B && proto recommend <slug> …`.
+   Fill in the printed `design-system.md` concisely (product, key tokens, invented values, parts, pitfalls). For a kit-preserving variant, build B+ directly. Skip `proto plan` and the new-direction guide and critic reference. Use these checks for B+: inspect `proto shoot <slug> --sheet`, check the layout at 360 px plus contrast, focus and real interactions (`--click` for toggles), correct defects and re-shoot. Finish with `proto done <slug>/B && proto recommend <slug> …`.
 
 ## 3. Reusable region specs (for multi-round rebuilds)
 
@@ -50,4 +50,4 @@ When refining the same complex region over many rounds, extract its measurements
 
 ## 4. External brand source
 
-When a request points to an external repo, website, or App Store page (not Current—nothing ships to match), inspect it first (`gh repo view`, `gh api`, or browser) and save real logos/assets to `src/assets/brand/`, plus notes under `"brand"` and `"brandFonts"` in `.proto/briefs/<slug>.json`. Follow `references/craft.md` section 1: brand is an anchor (keep logo untouched, name, voice, one moment of key color), never a single template repeated across directions.
+When a request points to an external repo, website, or App Store page (not Current—nothing ships to match), inspect it first (`gh repo view`, `gh api`, or browser) and save real logos/assets to `src/assets/brand/`, plus notes under `"brand"` and `"brandFonts"` in `.proto/briefs/<slug>.json`. Keep the logo untouched, name, voice and one moment of key color. Allow new directions their own composition and palette within the brief.

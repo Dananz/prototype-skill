@@ -8,7 +8,7 @@ import { test } from 'node:test'
 test('picks accept file-based variants with about metadata and reject missing variants', async () => {
   const root = mkdtempSync(join(tmpdir(), 'proto-pick-files-'))
   try {
-    for (const name of ['server', 'compress', 'assignment', 'listener', 'history', 'brief', 'numbers']) {
+    for (const name of ['server', 'compress', 'assignment', 'listener', 'history', 'brief', 'numbers', 'skills']) {
       copyFileSync(new URL(`../app/${name}.mjs`, import.meta.url), join(root, `${name}.mjs`))
     }
     const proto = join(root, 'src/protos/signup')

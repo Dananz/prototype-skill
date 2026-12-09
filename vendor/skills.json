@@ -1,0 +1,154 @@
+{
+  "frontend-design": {
+    "repository": "anthropics/skills",
+    "revision": "41bbe19d1a1a7eaab5e7bb9050a417e5c6cffc8f",
+    "directory": "skills/frontend-design",
+    "license": "LICENSE.txt",
+    "entry": "references/frontend-design.md",
+    "files": [],
+    "edits": [
+      {
+        "file": "entry.md",
+        "heading": [
+          "Frontend Design",
+          "Ground your designs in the subject matter"
+        ],
+        "override": "subject.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
+          "Frontend Design",
+          "Design principles"
+        ],
+        "override": "principles.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
+          "Frontend Design",
+          "Process: plan, review against the brief, build, critique"
+        ],
+        "override": "planning.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
+          "Frontend Design",
+          "Restraint and self-critique"
+        ],
+        "override": "tooling.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
+          "Frontend Design",
+          "More on writing in design"
+        ],
+        "ignore": true
+      }
+    ],
+    "required": {
+      "entry.md": [
+        "Brand is an anchor",
+        "proto plan",
+        "responsive >=360 px",
+        "WCAG AA contrast",
+        "prefers-reduced-motion",
+        "@phosphor-icons/react",
+        "proto fonts",
+        "keep its logo untouched",
+        "real aesthetic risk"
+      ]
+    },
+    "label": "frontend-design"
+  },
+  "unslop": {
+    "repository": "heydamir/unslop",
+    "revision": "8091f22aaf303843caf45528541f746b4767e3de",
+    "directory": "skills/unslop",
+    "license": "../../LICENSE",
+    "entry": "vendor/unslop/guide.md",
+    "files": [
+      "references/cjk.md",
+      "references/effects.md",
+      "references/refs.md",
+      "references/rtl.md",
+      "references/signs.md",
+      "references/tokens.md",
+      "references/visuals.md",
+      "references/refs/meadow-3d.webp",
+      "references/refs/beacon-engraving.webp",
+      "references/refs/unslop-dashboard-after.webp",
+      "references/refs/unslop-hero-after.webp",
+      "references/refs/story-dashboard-frames.webp",
+      "scripts/story.mjs",
+      "scripts/story-path.mjs"
+    ],
+    "edits": [
+      {
+        "file": "entry.md",
+        "heading": [
+          "Unslop",
+          "Run it"
+        ],
+        "override": "run.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
+          "Unslop",
+          "Direction"
+        ],
+        "override": "direction.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
+          "Unslop",
+          "3. Icons"
+        ],
+        "override": "icons.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
+          "Unslop",
+          "Do not"
+        ],
+        "override": "constraints.md"
+      },
+      {
+        "file": "references/tokens.md",
+        "heading": [
+          "Tokens",
+          "Type families"
+        ],
+        "override": "type-families.md"
+      },
+      {
+        "file": "references/rtl.md",
+        "heading": [
+          "Right to left",
+          "Hebrew",
+          "Type"
+        ],
+        "override": "hebrew-type.md"
+      }
+    ],
+    "required": {
+      "entry.md": [
+        "Damir Sokolovsky",
+        "## Checklist",
+        "**Audit.**",
+        "**Set the direction and stop.**",
+        "wait for their answer",
+        "when the user asks for a video",
+        "WCAG AA",
+        "Phosphor",
+        "Keep referenced logos exactly as supplied."
+      ]
+    },
+    "label": "Unslop"
+  }
+}

@@ -99,6 +99,7 @@ export type Item = Draft & {
   n: number
   /** What it is on; an action has none. */
   target?: Target
+  polishLabel?: string
   action?: Action
   /** More variants: how many were asked for. The item has no variant (it is on the prototype). */
   count?: number

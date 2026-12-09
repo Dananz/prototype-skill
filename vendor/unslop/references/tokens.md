@@ -75,11 +75,11 @@ Pick by the character in the direction. All of these are free, and a partner can
 | Character | Interface family | Optional partner |
 | --- | --- | --- |
 | Precise, technical, calm | Geist, Inter, IBM Plex Sans | Geist Mono, IBM Plex Mono, JetBrains Mono for figures and meta |
-| Warm, friendly, human | Instrument Sans, DM Sans, Figtree | Instrument Serif or Newsreader for the hero headline only |
-| Editorial, literary, crafted | Inter or Instrument Sans for the interface | Newsreader, Instrument Serif or Fraunces for headlines |
+| Warm, friendly, human | Instrument Sans, DM Sans, Figtree | Bricolage Grotesque for the hero headline |
+| Editorial, literary, crafted | Inter or Instrument Sans for the interface | Archivo or Barlow for headlines |
 | Playful, bold | Space Grotesk, Bricolage Grotesque | a mono for small labels |
 
-A display serif belongs to large headlines only, never to labels or buttons.
+Use the Prototype `font()` helper and respect the project’s type constraints.
 
 For Arabic, Persian, Urdu and Hebrew, the families and sizes are in [rtl.md](rtl.md). The letter spacing values below are for Latin only.
 
