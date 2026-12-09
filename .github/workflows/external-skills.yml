@@ -47,17 +47,18 @@ jobs:
         with:
           name: external-skill-refresh
           path: ${{ runner.temp }}/skill-refresh/
+      # A schedule payload carries no repository object, and always runs on the default branch.
       # Scheduled runs only report, unless a maintainer opts in with the repository variable
       # SKILL_UPDATE_PUBLISH set to true; then they open or update the same draft as a manual publish.
       - name: Publish reviewed refresh branch
         if: >-
-          steps.refresh.outputs.status == '0' && github.ref_name == github.event.repository.default_branch && (
-            (github.event_name == 'workflow_dispatch' && inputs.publish) ||
+          steps.refresh.outputs.status == '0' && (
+            (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_name == github.event.repository.default_branch) ||
             (github.event_name == 'schedule' && vars.SKILL_UPDATE_PUBLISH == 'true'))
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.SKILL_UPDATE_TOKEN }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
         run: |
           if git diff --quiet; then exit 0; fi
           : "${GH_TOKEN:?Configure SKILL_UPDATE_TOKEN for PR publication}"

@@ -359,8 +359,11 @@ test('legacy targeted Unslop requests on disk neither block nor disable whole-va
 test('the weekly refresh opens a draft only after a maintainer opts in', () => {
   const workflow = readFileSync(join(repo, '.github/workflows/external-skills.yml'), 'utf8')
   const publish = workflow.split('- name: Publish reviewed refresh branch')[1].split('\n        shell:')[0]
-  assert.match(publish, /github\.event_name == 'schedule' && vars\.SKILL_UPDATE_PUBLISH == 'true'/)
-  assert.match(publish, /github\.event_name == 'workflow_dispatch' && inputs\.publish/)
+  // A schedule payload has no repository object, so the scheduled arm must not compare against it.
+  assert.match(publish, /\(github\.event_name == 'schedule' && vars\.SKILL_UPDATE_PUBLISH == 'true'\)\)/)
+  assert.match(publish, /github\.event_name == 'workflow_dispatch' && inputs\.publish && github\.ref_name == github\.event\.repository\.default_branch\)/)
+  assert.doesNotMatch(publish.replace(/\(github\.event_name == 'workflow_dispatch'[^)]*\)/, ''), /repository\.default_branch/)
+  assert.match(workflow, /BASE_BRANCH: \$\{\{ github\.event\.repository\.default_branch \|\| github\.ref_name \}\}/)
   assert.match(publish, /steps\.refresh\.outputs\.status == '0'/)
   assert.match(workflow, /schedule:\n\s+- cron:/)
   assert.match(workflow, /GH_TOKEN: \$\{\{ secrets\.SKILL_UPDATE_TOKEN \}\}/)
