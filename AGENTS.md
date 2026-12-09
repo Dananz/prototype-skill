@@ -3,6 +3,13 @@
 These instructions apply when developing this repository and opening or updating
 its pull requests. `SKILL.md` describes the Prototype plugin's behavior for users.
 
+## Optional skills
+
+Prototype can bundle multiple discoverable skills. Run an optional skill only
+when the user explicitly asks to use it in chat or chooses its dedicated control.
+Keep general requests such as “polish this screen” in the normal Prototype workflow.
+Apply this rule to each optional skill's description and entry points.
+
 ## Pull requests: publish screenshots automatically
 
 Use `.github/PULL_REQUEST_TEMPLATE.md` for every PR. When a change affects the
