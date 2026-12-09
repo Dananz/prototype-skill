@@ -4185,6 +4185,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       onClose: (reason, event, cancel) => {
         // Base UI can report focus leaving the drawer after the press has already been handled.
         if (reason === 'outside-press' || reason === 'focus-out') {
+          // Base UI also dismisses during an outside swipe. Keep the drawer open while the page scrolls.
+          if (reason === 'outside-press' && (event?.type === 'touchmove' || event?.type === 'touchend')) return cancel()
           const target = reason === 'focus-out' ? (event as FocusEvent | undefined)?.relatedTarget : event?.target
           if ((target as Element | null)?.closest?.('[data-act=tweaks], [data-layers], [data-view]')) return cancel()
         }
