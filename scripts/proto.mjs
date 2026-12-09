@@ -53,6 +53,7 @@
 //   proto intake [status] | clear   what is open and whether it was answered, or take the questions away
 //   proto skill <id> | --for <workflow> [--use <id>] [--print] | --list
 //   proto polish <slug>/<variant> [--use <id> | --request <batch>/<n>]
+//   proto polish <slug>/<copy> --discard   remove an untouched polish copy (declined, or nothing to change)
 //   proto inbox --listen <config.json> | --unlisten   one persistent wakeup subscription (url, id, threadId)
 //   proto inbox --status   check the listener without taking pending comments
 //   proto inbox --reconcile [--json]   lifecycle status and exact host task action, no comments taken
@@ -159,7 +160,7 @@ const flags = {}
 const args = []
 // Flags that are only on or off never take the next word, so `add --from-picks mix` or
 // `pick --off hero` still reads the slug as the slug.
-const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list'])
+const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard'])
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) { args.push(a); continue }
@@ -2194,6 +2195,7 @@ function pendingAssignment(dir, c) {
 }
 
 function actionText(dir, c) {
+  if (c.action === 'unslop' && (c.target || c.point || c.region)) return 'a legacy Unslop request on part of a variant; polish now runs on a whole variant, so make no copy: tell the user to use the whole-variant action, with proto reply <batch>/<n> "…" --done'
   if (c.action === 'unslop') return `${ACTIONS.unslop}${c.polishSkill ? `; selected: ${c.polishSkill}` : ''}`
   const suffix = standsIn(dir, c)
   if (c.failed && FAILED[c.action]) return FAILED[c.action](c, c.failed) + suffix
@@ -2622,7 +2624,7 @@ function stillOpen(dir, skip) {
     for (const c of readJson(join(inboxDir(dir), 'taken', id, 'batch.json'), null)?.comments || []) {
       if (c.done || c.withdrawn) continue
       const left = c.until ? marksOf(building, c.until).length : 0
-      lines.push(`  ${id}/${c.n} ${c.from ? `(from a link, by @${c.from.viewer})` : `"${clip(c.text, 50)}"`}: ${c.assignment || c.buildUp ? actionText(dir, c) : c.until ? `closes itself when ${c.until.join(', ')} is built (${left} building)` : c.reply ? `replied "${clip(c.reply.text, 50)}", never closed` : 'not answered'}`)
+      lines.push(`  ${id}/${c.n} ${c.from ? `(from a link, by @${c.from.viewer})` : `"${clip(c.text, 50)}"`}: ${c.assignment || c.buildUp || (c.action === 'unslop' && (c.target || c.point || c.region) && !c.until) ? actionText(dir, c) : c.until ? `closes itself when ${c.until.join(', ')} is built (${left} building)` : c.reply ? `replied "${clip(c.reply.text, 50)}", never closed` : 'not answered'}`)
     }
   }
   if (lines.length) console.log(`Still open from earlier (the page says "Agent is on it"); once each one's work is in: proto reply <batch>/<n> "…" --done\n${lines.join('\n')}\n`)
@@ -3136,6 +3138,7 @@ async function polish() {
   const folder = join(dir, 'src', 'protos', slug)
   const variantFile = (id, ext) => join(folder, `${id}.${ext}`)
   const extensionOf = id => VARIANT_EXTENSIONS.find(ext => existsSync(variantFile(id, ext)))
+  if (flags.discard) return discardPolish({ dir, slug, copy: source, folder, variantFile, extensionOf })
   const ref = flags.request
   if (ref !== undefined && !/^[\w-]{1,60}\/[1-9]\d*$/.test(String(ref))) die('--request needs the full batch ID and comment number')
   const request = () => {
@@ -3160,7 +3163,14 @@ async function polish() {
       const variants = meta.variants ?? {}
       const previous = active && Object.entries(meta.polishRequests ?? {}).find(([, address]) => address === ref)?.[0]
       const previousExt = previous && extensionOf(previous)
-      if (previousExt) return variantFile(previous, previousExt)
+      if (previousExt) {
+        // A retry from another conversation takes the copy over, as add --join would; the copy itself stays.
+        if (meta.owner !== sessionId()) {
+          meta.owner = sessionId()
+          writeWhole(join(folder, 'meta.ts'), withMeta(readFileSync(join(folder, 'meta.ts'), 'utf8'), meta), scratchOf(dir))
+        }
+        return variantFile(previous, previousExt)
+      }
       const onDisk = readdirSync(folder).filter(file => VARIANT_EXTENSIONS.includes(file.split('.').pop())).map(file => file.split('.')[0])
       const last = Math.max(0, ...Object.keys(variants).map(numberOf), ...onDisk.map(numberOf))
       const id = letterOf(last + 1)
@@ -3173,6 +3183,7 @@ async function polish() {
         writeJson(sessionFile(dir), { ...state, building: { ...building, [copy]: new Date().toISOString() } }, scratchOf(dir))
         meta.variants = { ...variants, [id]: `${variants[source] ?? source} · ${skill.label}` }
         if (active) meta.polishRequests = { ...meta.polishRequests, [id]: ref }
+        meta.polishFrom = { ...meta.polishFrom, [id]: source }
         // Match add --join's ownership while keeping the original conversation, pick and settings.
         meta.owner = sessionId()
         writeWhole(metaFile, withMeta(readFileSync(metaFile, 'utf8'), meta), scratchOf(dir))
@@ -3188,6 +3199,41 @@ async function polish() {
   console.log(`copy ${slug}/${letter}: ${copyPath}`)
   console.log(`skill ${skill.key}: ${skill.path}`)
   if (session.url) console.log(linkFor(session.url, `${slug}/${letter}`))
+}
+
+// proto polish <slug>/<copy> --discard: the user declined the audit, or it found nothing to change.
+// The copy goes only while it is still the untouched provisional copy of its source.
+function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
+  let ref
+  try {
+    ref = locked(dir, () => {
+      const meta = readMeta(dir, slug)
+      const from = meta?.polishFrom?.[copy]
+      if (!from) throw new Error(`${slug}/${copy} is not a polish copy made by proto polish`)
+      if (meta.picked === copy) throw new Error(`${slug}/${copy} is picked; pick another variant first`)
+      const ext = extensionOf(copy), sourceExt = extensionOf(from)
+      if (!ext) throw new Error(`no variant ${slug}/${copy}`)
+      if (!sourceExt || !readFileSync(variantFile(copy, ext)).equals(readFileSync(variantFile(from, sourceExt)))) {
+        throw new Error(`${slug}/${copy} has been edited since it was copied from ${slug}/${from}; keep it, or ask the user before removing it by hand`)
+      }
+      const request = meta.polishRequests?.[copy]
+      const without = (record = {}) => Object.fromEntries(Object.entries(record).filter(([id]) => id !== copy))
+      meta.variants = without(meta.variants)
+      meta.polishFrom = without(meta.polishFrom)
+      if (meta.polishRequests) meta.polishRequests = without(meta.polishRequests)
+      const metaFile = join(folder, 'meta.ts')
+      writeWhole(metaFile, withMeta(readFileSync(metaFile, 'utf8'), meta), scratchOf(dir))
+      rmSync(variantFile(copy, ext), { force: true })
+      const state = readSession(dir)
+      if (state.building?.[`${slug}/${copy}`]) {
+        const building = { ...state.building }
+        delete building[`${slug}/${copy}`]
+        writeJson(sessionFile(dir), { ...state, building }, scratchOf(dir))
+      }
+      return request
+    })
+  } catch (error) { die(error.message) }
+  console.log(`discarded ${slug}/${copy}${ref ? `. Close the request: proto reply ${ref} "<why>" --done` : ''}`)
 }
 
 const commands = {

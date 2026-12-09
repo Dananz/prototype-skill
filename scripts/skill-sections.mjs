@@ -5,8 +5,11 @@ export function markdownBody(text) {
 
 function scan(text) {
   const lines = text.split('\n'), sections = [], stack = [], prose = []
-  let fence, previousProse = -2
+  let fence, comment = false, previousProse = -2
   for (const [line, value] of lines.entries()) {
+    // An HTML comment block (CommonMark type 2) hides everything up to its closing --> from headings and links.
+    if (comment) { comment = !value.includes('-->'); continue }
+    if (!fence && /^ {0,3}<!--/.test(value)) { comment = !value.replace(/^ {0,3}<!--/, '').includes('-->'); continue }
     const ticks = value.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
     if (fence) {
       if (ticks?.[1][0] === fence[0] && ticks[1].length >= fence.length && !ticks[2].trim()) fence = undefined
@@ -37,7 +40,10 @@ export function adaptMarkdown(text, edits, file, replacement) {
     const name = `${file} > ${edit.heading.join(' > ')}`
     if (matches.length !== 1) throw new Error(`${name}: ${matches.length ? 'ambiguous' : 'missing'} heading`)
     if ((edit.ignore === true) === (typeof edit.override === 'string')) throw new Error(`${name}: choose ignore or override`)
-    return { ...matches[0], edit, name }
+    if (edit.intro !== undefined && (edit.intro !== true || edit.ignore)) throw new Error(`${name}: intro takes an override only`)
+    // intro: only the heading and the text before its first subsection, so the subsections keep their own edits.
+    const child = edit.intro && sections.find(s => s.start > matches[0].start && s.start < matches[0].end)
+    return { ...matches[0], ...(edit.intro ? { end: child?.start ?? matches[0].end } : {}), edit, name: edit.intro ? `${name} (intro)` : name }
   }).sort((a, b) => a.start - b.start)
   for (const [i, section] of selected.entries()) {
     if (i && section.start < selected[i - 1].end) throw new Error(`${section.name}: overlaps ${selected[i - 1].name}`)

@@ -6,7 +6,7 @@ Pick by the character in the direction. All of these are free, and a partner can
 | --- | --- | --- |
 | Precise, technical, calm | Geist, Inter, IBM Plex Sans | Geist Mono, IBM Plex Mono, JetBrains Mono for figures and meta |
 | Warm, friendly, human | Instrument Sans, DM Sans, Figtree | Bricolage Grotesque for the hero headline |
-| Editorial, literary, crafted | Inter or Instrument Sans for the interface | Archivo or Barlow for headlines |
+| Editorial, literary, crafted | Inter or Instrument Sans for the interface | Archivo Black or Barlow Condensed for headlines |
 | Playful, bold | Space Grotesk, Bricolage Grotesque | a mono for small labels |
 
 Use the Prototype `font()` helper and respect the project’s type constraints.

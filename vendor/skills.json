@@ -10,6 +10,14 @@
       {
         "file": "entry.md",
         "heading": [
+          "Frontend Design"
+        ],
+        "intro": true,
+        "override": "intro.md"
+      },
+      {
+        "file": "entry.md",
+        "heading": [
           "Frontend Design",
           "Ground your designs in the subject matter"
         ],
@@ -61,7 +69,10 @@
         "real aesthetic risk"
       ]
     },
-    "label": "frontend-design"
+    "label": "frontend-design",
+    "forbidden": [
+      "take aesthetic risk if justified"
+    ]
   },
   "unslop": {
     "repository": "heydamir/unslop",
@@ -134,6 +145,22 @@
           "Type"
         ],
         "override": "hebrew-type.md"
+      },
+      {
+        "file": "references/tokens.md",
+        "heading": [
+          "Tokens",
+          "Neutral ramps"
+        ],
+        "override": "neutral-ramps.md"
+      },
+      {
+        "file": "references/tokens.md",
+        "heading": [
+          "Tokens",
+          "Icons"
+        ],
+        "override": "token-icons.md"
       }
     ],
     "required": {
@@ -147,8 +174,24 @@
         "WCAG AA",
         "Phosphor",
         "Keep referenced logos exactly as supplied."
+      ],
+      "references/tokens.md": [
+        "Phosphor through the project",
+        "at least 4.5 to 1, on every surface",
+        "Check the contrast of any text color you change"
       ]
     },
-    "label": "Unslop"
+    "label": "Unslop",
+    "forbidden": [
+      "lucide",
+      "Lucide",
+      "Archivo or Barlow for headlines",
+      "#737373",
+      "#7b7266",
+      "#6b7487",
+      "#85858b",
+      "#8a847a",
+      "#7a8296"
+    ]
   }
 }

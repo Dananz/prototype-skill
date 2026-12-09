@@ -1,6 +1,6 @@
 // Maintainer command. Runtime consumes only the generated catalog and selected effective files.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -101,7 +101,31 @@ function showDiff(path, old, next, log) {
   } finally { rmSync(temp, { recursive: true, force: true }) }
 }
 
-export async function refresh({ root = repo, mode = 'check', chosen = [], revision, fetchFile = remoteFile, head = latest, log = console.log }) {
+// One writer per checkout: a refresh reads the registry, may wait on the network, then rewrites it.
+// Two overlapping writers would each write their own earlier snapshot and revert the other's pin.
+const lockFile = 'vendor/.skills-refresh.lock'
+async function acquire(root, { wait = 120000, stale = 600000 } = {}) {
+  const path = join(root, lockFile), until = Date.now() + wait
+  for (;;) {
+    try {
+      closeSync(openSync(path, 'wx'))
+      return () => rmSync(path, { force: true })
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      try { if (Date.now() - statSync(path).mtimeMs > stale) { rmSync(path, { force: true }); continue } } catch { continue }
+      if (Date.now() > until) throw new Error(`another refresh holds ${lockFile}; wait for it, or delete the file if no refresh is running`)
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+}
+
+export async function refresh(options) {
+  if ((options.mode ?? 'check') === 'check' || options.mode === 'upstream') return refreshUnlocked(options)
+  const release = await acquire(options.root ?? repo, options.lock)
+  try { return await refreshUnlocked(options) } finally { release() }
+}
+
+async function refreshUnlocked({ root = repo, mode = 'check', chosen = [], revision, fetchFile = remoteFile, head = latest, log = console.log }) {
   const read = file => readFileSync(join(root, file))
   const optional = file => existsSync(join(root, file)) ? read(file) : undefined
   const specs = JSON.parse(asText(read(registry)))

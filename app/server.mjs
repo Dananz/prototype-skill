@@ -289,6 +289,8 @@ function polishChoice(root) {
   return { id, key, label, ...(warning ? { warning } : {}) }
 }
 
+// A request about part of a variant: highlighted words, or a legacy Unslop with a point or region.
+const partOf = c => !!(c.target || (c.action === 'unslop' && (c.point || c.region)))
 const LASTING = new Set(['try-it', 'copy-options', 'unslop', 'option', 'copy', 'more-options', 'to-prototype', 'ask-options'])
 /** Where the inbox stands, for the page: what waits, whether an agent is listening, the batches' states. */
 export function inboxStatus() {
@@ -301,7 +303,7 @@ export function inboxStatus() {
     const b = readJson(join(inbox, where, id, 'batch.json'), null)
     return b && {
       id, at: b.at, state: b.done ? 'done' : where === 'new' ? 'sent' : b.takenBy?.pid && !alive(b.takenBy.pid) ? 'lost' : 'seen', reply: b.reply ?? null,
-      comments: b.comments.map(c => ({ n: c.n, route: c.route, action: c.action, done: !!c.done, ...(c.withdrawn ? { withdrawn: true } : {}), ...(c.action && c.target && c.action !== 'unslop' ? { scoped: true } : {}), ...(c.polishLabel ? { polishLabel: c.polishLabel } : {}), reply: c.reply ?? null })),
+      comments: b.comments.map(c => ({ n: c.n, route: c.route, action: c.action, done: !!c.done, ...(c.withdrawn ? { withdrawn: true } : {}), ...(c.action && partOf(c) ? { scoped: true } : {}), ...(c.polishLabel ? { polishLabel: c.polishLabel } : {}), reply: c.reply ?? null })),
     }
   }).filter(Boolean).sort((a, b) => a.at < b.at ? 1 : -1)
   return { polish: polishChoice(dir), intake: intakeView(), new: list('new').length, listening: listenerSids(dir).some(sid => listenerStatus(dir, sid).listening) || !!waiter && alive(waiter.pid), agent: agent?.pid ? (alive(agent.pid) ? 'alive' : 'gone') : null, batches: batches.filter((b, i) => i < 20 || b.comments.some(c => LASTING.has(c.action) && !c.done && !c.withdrawn)) }
@@ -497,7 +499,8 @@ export function receive(data, root = dir, { check = false } = {}) {
     if (!wanted.target) for (const sub of ['new', 'taken']) {
       for (const folder of readdirSyncSafe(join(inbox, sub))) {
         const previous = readJson(join(inbox, sub, folder, 'batch.json'), null)
-        if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !c.done && !c.withdrawn)) return { batch: previous, moved: false }
+        // A previous one on highlighted words (including a legacy targeted Unslop) is not this variant's request.
+        if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !partOf(c) && !c.done && !c.withdrawn)) return { batch: previous, moved: false }
       }
     }
   }

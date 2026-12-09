@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -46,6 +46,85 @@ test('section paths disambiguate siblings, own whole subtrees, and exclude fence
   assert.equal(adaptMarkdown(inline, [{ heading: ['Guide', 'Section'], ignore: true }], 'entry.md'), '# Guide\n\n```inline``` text\n')
   const thematic = '# Guide\n\n## A\n```js\nx\n```\n---\n\n## B\nKeep me\n'
   assert.equal(adaptMarkdown(thematic, [{ heading: ['Guide', 'A'], ignore: true }], 'entry.md'), '# Guide\n\n## B\nKeep me\n')
+})
+
+test('headings inside HTML comment blocks are neither matched nor cut', () => {
+  const open = '<' + '!--', close = '--' + '>'
+  const real = `# Guide\n\n${open}\n## Ignore\nhidden notes\n${close}\n\n## Keep\nstays\n\n## Ignore\nRemove me\n`
+  assert.equal(adaptMarkdown(real, [{ heading: ['Guide', 'Ignore'], ignore: true }], 'entry.md'),
+    `# Guide\n\n${open}\n## Ignore\nhidden notes\n${close}\n\n## Keep\nstays\n`)
+  const hidden = `# Guide\n\n${open} draft\n## Ignore\nold\n${close}\n\nVisible instructions\n`
+  assert.throws(() => adaptMarkdown(hidden, [{ heading: ['Guide', 'Ignore'], ignore: true }], 'entry.md'), /missing heading/)
+  const oneLine = `# Guide\n${open} one line ${close}\n## A\nx\n`
+  assert.equal(adaptMarkdown(oneLine, [{ heading: ['Guide', 'A'], ignore: true }], 'entry.md'), `# Guide\n${open} one line ${close}\n`)
+})
+
+test('an intro override replaces only the text before the first subsection', () => {
+  const doc = '# Guide\n\nTake risk if justified.\n\n## A\nkeep\n\n## B\nold\n'
+  const out = adaptMarkdown(doc, [
+    { heading: ['Guide'], intro: true, override: 'intro.md' },
+    { heading: ['Guide', 'B'], override: 'b.md' },
+  ], 'entry.md', name => name === 'intro.md' ? '# Guide\n\nOne real risk.' : '## B\nnew')
+  assert.equal(out, '# Guide\n\nOne real risk.\n\n## A\nkeep\n\n## B\nnew\n')
+  assert.throws(() => adaptMarkdown(doc, [{ heading: ['Guide'], intro: true, ignore: true }], 'entry.md'), /intro takes an override only/)
+})
+
+test('effective Unslop tokens: Phosphor only, AA text on every surface, headline faces from the catalog', () => {
+  const tokens = readFileSync(join(repo, 'vendor/unslop/references/tokens.md'), 'utf8')
+  const effective = [tokens, readFileSync(join(repo, 'vendor/unslop/guide.md'), 'utf8')].join('\n')
+  assert.doesNotMatch(effective, /lucide/i)
+  assert.match(tokens.split('## Icons')[1].split('\n## ')[0], /Phosphor/)
+  const luminance = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+  let checked = 0
+  for (const theme of ['Dark', 'Light']) {
+    const rows = tokens.split(`### ${theme}`)[1].split(/\n#{2,3} /)[0].split('\n').filter(l => /^\| [^-]/.test(l) && /#[0-9a-f]{6}/i.test(l))
+    const cells = row => row.split('|').slice(2, 5).map(c => c.trim())
+    const surfaces = rows.filter(r => /surface|background|Card|Raised/.test(r)).map(cells)
+    for (const text of rows.filter(r => /text/.test(r) && !/Hairline/.test(r)).map(r => [r.split('|')[1].trim(), cells(r)])) {
+      for (const surface of surfaces) for (const ramp of [0, 1, 2]) {
+        const ratio = contrast(text[1][ramp], surface[ramp])
+        assert.ok(ratio >= 4.5, `${theme} ${text[0]} ${text[1][ramp]} on ${surface[ramp]}: ${ratio.toFixed(2)}`)
+        checked++
+      }
+    }
+  }
+  assert.equal(checked, 3 * 3 * 4 + 3 * 3 * 3)
+  const fonts = JSON.parse(readFileSync(join(repo, 'references/fonts.json'), 'utf8'))
+  const display = new Set()
+  JSON.stringify(fonts, (key, value) => { if (value?.display?.family && value.script === 'latin') display.add(value.display.family); return value })
+  const headlines = [...tokens.matchAll(/\| ([^|]+?) for (?:the hero )?headlines? \|/g)].flatMap(m => m[1].split(/,| or /).map(s => s.trim()).filter(Boolean))
+  assert.ok(headlines.length >= 3)
+  for (const face of headlines) assert.ok(display.has(face), `${face} is not a Latin display face in references/fonts.json`)
+})
+
+test('overlapping refreshes of different skills keep both pins in step with their files', async t => {
+  const { root, put, read } = fixture(t)
+  const ids = ['alpha-notes', 'beta-notes']
+  const spec = id => ({ repository: `owner/${id}`, revision: old, directory: '.', label: id, license: 'LICENSE', entry: `vendor/${id}/guide.md`, files: [], edits: [] })
+  put('vendor/skills.json', Object.fromEntries(ids.map(id => [id, spec(id)])))
+  put('app/skill-defaults.json', {})
+  for (const id of ids) { put(`vendor/${id}/upstream/entry.md`, '# Guide\n\nold\n'); put(`vendor/${id}/LICENSE`, 'License\n') }
+  const log = () => {}
+  assert.deepEqual(await refresh({ root, mode: 'build', log }), [])
+  // alpha's fetch is slow, so without a lock beta reads, fetches and writes while alpha still holds its old snapshot.
+  const fetchFile = async (spec, rev, file) => {
+    if (spec.repository === 'owner/alpha-notes') await new Promise(resolve => setTimeout(resolve, 300))
+    return Buffer.from(file === 'LICENSE' ? 'License\n' : `# Guide\n\nnew ${spec.repository}\n`)
+  }
+  const results = await Promise.all(ids.map(id => refresh({ root, mode: 'update', chosen: [id], revision: next, fetchFile, log })))
+  assert.deepEqual(results, [[], []])
+  const pins = JSON.parse(read('vendor/skills.json'))
+  for (const id of ids) {
+    assert.equal(pins[id].revision, next, id)
+    assert.match(read(`vendor/${id}/upstream/entry.md`), new RegExp(`new owner/${id}`))
+  }
+  assert.deepEqual(await refresh({ root, log }), [])
+  put('vendor/.skills-refresh.lock', '')
+  await assert.rejects(refresh({ root, mode: 'build', log, lock: { wait: 100 } }), /another refresh holds/)
 })
 
 test('register, adapt, refresh, and activate arbitrary skills, including partial conflicts', async t => {
@@ -210,6 +289,82 @@ test('a queued polish stays in the source prototype across conversations, surviv
   assert.match(ok(cli(root, 'reviewer', 'polish', 'home/F', '--request', `${sentFromDisk.id}/1`)), /copy home\/G:.*G\.jsx/)
   assert.equal(read(`${folder}/G.jsx`), JSX)
   assert.equal(read(`${folder}/F.jsx`), JSX)
+})
+
+test('a polish retry takes the copy over; a declined or empty audit discards the untouched copy and closes', t => {
+  const { root, put, read } = fixture(t)
+  const app = '.prototypes/_project'
+  const folder = `${app}/src/protos/home`
+  put(`${app}/session.json`, { id: 'owner', stack: 'react', url: 'http://localhost:5000/' })
+  put(`${folder}/meta.ts`, 'export default ' + JSON.stringify({ title: 'Home', session: 'owner', owner: 'owner', picked: 'A', variants: { A: 'Original' } }))
+  const source = 'export default function A() { return <main>Home</main> }\n'
+  put(`${folder}/A.tsx`, source)
+  const meta = () => JSON.parse(read(`${folder}/meta.ts`).split('export default ')[1])
+  const building = () => JSON.parse(read(`${app}/session.json`)).building ?? {}
+  const sent = receive({ comments: [{ route: 'home/A', text: 'Polish', action: 'unslop' }] }, join(root, app)).batch
+  const ref = `${sent.id}/1`
+  ok(cli(root, 'reviewer', 'inbox', '--ask'))
+  // The first conversation makes the copy and leaves before answering; a second one retries the request.
+  assert.match(ok(cli(root, 'first', 'polish', 'home/A', '--request', ref)), /copy home\/B/)
+  assert.equal(meta().owner, 'first')
+  assert.match(ok(cli(root, 'second', 'polish', 'home/A', '--request', ref)), /copy home\/B/)
+  assert.equal(meta().owner, 'second')
+  assert.equal(meta().session, 'owner')
+  assert.deepEqual(Object.keys(meta().variants), ['A', 'B'])
+  ok(cli(root, 'second', 'reply', ref, 'Audit ready', '--until', 'home/B'))
+  assert.ok(building()['home/B'])
+  // The user declines: the untouched copy goes, then the request closes.
+  assert.match(ok(cli(root, 'second', 'polish', 'home/B', '--discard')), new RegExp(`discarded home/B\\. Close the request: proto reply ${ref}`))
+  assert.equal(existsSync(join(root, folder, 'B.tsx')), false)
+  assert.deepEqual(Object.keys(meta().variants), ['A'])
+  assert.equal(meta().polishRequests?.B, undefined)
+  assert.equal(building()['home/B'], undefined)
+  ok(cli(root, 'second', 'reply', ref, 'Nothing to change; kept #1 as it is', '--done'))
+  assert.equal(JSON.parse(read(`${app}/.proto/inbox/taken/${sent.id}/batch.json`)).comments[0].done, true)
+  assert.equal(read(`${folder}/A.tsx`), source)
+  // An edited copy, the source itself, or a variant that is not a polish copy is never discarded.
+  assert.match(ok(cli(root, 'second', 'polish', 'home/A')), /copy home\/B/)
+  put(`${folder}/B.tsx`, source.replace('Home', 'Polished'))
+  assert.match(cli(root, 'second', 'polish', 'home/B', '--discard').stderr, /has been edited/)
+  assert.match(cli(root, 'second', 'polish', 'home/A', '--discard').stderr, /not a polish copy/)
+  assert.ok(existsSync(join(root, folder, 'B.tsx')))
+})
+
+test('legacy targeted Unslop requests on disk neither block nor disable whole-variant polish', async t => {
+  const { root, put } = fixture(t)
+  const app = join(root, '.prototypes/_project')
+  // The page's status reads the inbox beside its own server.mjs, so load a copy that lives in the fixture app.
+  mkdirSync(app, { recursive: true })
+  for (const file of readdirSync(join(repo, 'app'))) if (/\.(?:mjs|json)$/.test(file)) copyFileSync(join(repo, 'app', file), join(app, file))
+  put('.prototypes/_project/session.json', { id: 'owner', stack: 'react', url: 'http://localhost:5000/' })
+  put('.prototypes/_project/src/protos/home/meta.ts', 'export default ' + JSON.stringify({ title: 'Home', session: 'owner', variants: { A: 'Original' } }))
+  put('.prototypes/_project/src/protos/home/A.tsx', 'export default function A() { return <main>Home</main> }\n')
+  // Written before whole-variant polish: an Unslop on highlighted words, taken and still open.
+  const legacy = 'legacy-unslop'
+  put(`.prototypes/_project/.proto/inbox/taken/${legacy}/batch.json`, {
+    id: legacy, at: '2026-12-01T00:00:00.000Z',
+    comments: [{ n: 1, route: 'home/A', text: 'Unslop this heading', action: 'unslop', target: { selector: 'h1', text: 'Home' }, images: [] }],
+  })
+  const { receive: send, inboxStatus } = await import(pathToFileURL(join(app, 'server.mjs')).href)
+  const scoped = inboxStatus().batches.find(b => b.id === legacy).comments[0]
+  assert.equal(scoped.scoped, true, 'the page does not read it as the variant\'s pending request')
+  const fresh = send({ comments: [{ route: 'home/A', text: 'Polish', action: 'unslop' }] }, app).batch
+  assert.notEqual(fresh.id, legacy)
+  assert.equal(send({ comments: [{ route: 'home/A', text: 'Polish', action: 'unslop' }] }, app).batch.id, fresh.id)
+  assert.match(ok(cli(root, 'reviewer', 'inbox', '--ask')), /legacy Unslop request on part of a variant/)
+  assert.match(cli(root, 'reviewer', 'polish', 'home/A', '--request', `${legacy}/1`).stderr, /legacy targeted/)
+  assert.match(ok(cli(root, 'reviewer', 'polish', 'home/A', '--request', `${fresh.id}/1`)), /copy home\/B/)
+})
+
+test('the weekly refresh opens a draft only after a maintainer opts in', () => {
+  const workflow = readFileSync(join(repo, '.github/workflows/external-skills.yml'), 'utf8')
+  const publish = workflow.split('- name: Publish reviewed refresh branch')[1].split('\n        shell:')[0]
+  assert.match(publish, /github\.event_name == 'schedule' && vars\.SKILL_UPDATE_PUBLISH == 'true'/)
+  assert.match(publish, /github\.event_name == 'workflow_dispatch' && inputs\.publish/)
+  assert.match(publish, /steps\.refresh\.outputs\.status == '0'/)
+  assert.match(workflow, /schedule:\n\s+- cron:/)
+  assert.match(workflow, /GH_TOKEN: \$\{\{ secrets\.SKILL_UPDATE_TOKEN \}\}/)
+  assert.match(workflow, /--draft/)
 })
 
 test('fast paths keep optional skill bodies out of discovery and ordinary edits', () => {

@@ -36,7 +36,7 @@ For apps and dashboards use graphite, or a ramp just as grey, for every surface.
 | Hairline | primary text at 8% | primary text at 8% | primary text at 8% |
 | Primary text | #ededed | #efe9de | #eef0f5 |
 | Secondary text | #a1a1a6 | #aaa398 | #a3a9b8 |
-| Muted text and icons | #85858b | #8a847a | #7a8296 |
+| Muted text and icons | #8b8b91 | #928d83 | #7f879a |
 
 ### Light
 
@@ -48,9 +48,9 @@ For apps and dashboards use graphite, or a ramp just as grey, for every surface.
 | Hairline | primary text at 8% | primary text at 8% | primary text at 8% |
 | Primary text | #171717 | #1f1b16 | #111827 |
 | Secondary text | #525252 | #5e554a | #4b5565 |
-| Muted text and icons | #737373 | #7b7266 | #6b7487 |
+| Muted text and icons | #6e6e6e | #6f675c | #626b7c |
 
-Muted text is for meta and captions only and stays near 4.5 to 1 on its surface. Body text uses primary or secondary.
+Every text color above meets WCAG AA, at least 4.5 to 1, on every surface of its own table, the raised one included. Muted text is for meta and captions only. Body text uses primary or secondary. Check the contrast of any text color you change or tint, on the exact surface it sits on, and darken muted text (lighten it on dark) until it reaches 4.5 to 1.
 
 Semantic colors, toned to sit inside any ramp: positive #4cc38a on dark and #16a34a on light, negative #e5484d on dark and #dc2626 on light.
 
@@ -76,7 +76,7 @@ Pick by the character in the direction. All of these are free, and a partner can
 | --- | --- | --- |
 | Precise, technical, calm | Geist, Inter, IBM Plex Sans | Geist Mono, IBM Plex Mono, JetBrains Mono for figures and meta |
 | Warm, friendly, human | Instrument Sans, DM Sans, Figtree | Bricolage Grotesque for the hero headline |
-| Editorial, literary, crafted | Inter or Instrument Sans for the interface | Archivo or Barlow for headlines |
+| Editorial, literary, crafted | Inter or Instrument Sans for the interface | Archivo Black or Barlow Condensed for headlines |
 | Playful, bold | Space Grotesk, Bricolage Grotesque | a mono for small labels |
 
 Use the Prototype `font()` helper and respect the project’s type constraints.
@@ -113,7 +113,7 @@ Nested radius: inner = outer − padding, never below 4. A 16px card with 8px pa
 
 ## Icons
 
-lucide, 16 or 18px, stroke 1.5, color of the muted or secondary text role, 8 to 10px gap to the label.
+Phosphor through the project's stack, 16 or 18px, regular weight, color of the muted or secondary text role, 8 to 10px gap to the label.
 
 ## Depth
 
