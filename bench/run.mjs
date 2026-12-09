@@ -4,7 +4,7 @@
 //   node bench/run.mjs [--runs 3] [--only A,B,C,D,E,F,G | caseId,...] [--concurrency 3]
 //                      [--model sonnet] [--effort medium] [--out <dir>] [--baseline <dir>]
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { AGENT_CASES, CLI_CASES } from './cases.mjs'
 import {
@@ -19,12 +19,14 @@ import {
   startLocalShareHost,
 } from './fixtures.mjs'
 import { median, parseCodexTrace, parseTrace } from './trace.mjs'
+import { SKILL_INPUT_CASES, skillInputFixture } from './skill-inputs.mjs'
 
 const argv = process.argv.slice(2)
 const argOf = (flag, fallback) => {
   const i = argv.indexOf(flag)
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback
 }
+const INPUTS = argv.includes('--skill-inputs')
 const RUNNER = argOf('--runner', 'claude')
 const RUNS = Number(argOf('--runs', '3'))
 const CONCURRENCY = Number(argOf('--concurrency', '3'))
@@ -221,6 +223,7 @@ async function runAgentCase(c, runIdx) {
   let prompt = ''
   let slugHint = c.slug || null
   let refPath = null
+  let originals = null
 
   try {
     if (c.kind === 'new-prototype') {
@@ -239,6 +242,21 @@ async function runAgentCase(c, runIdx) {
       app = fix.app
       refPath = fix.refPath
       prompt = c.prompt({ project, session: sid, refPath })
+    } else if (c.kind === 'polish-audit') {
+      const fix = await createPricingFixture(sid)
+      project = fix.project
+      app = fix.app
+      const folder = join(app, 'src/protos/pricing')
+      originals = new Map(readdirSync(folder).filter(name => name !== 'meta.ts').map(name => [name, readFileSync(join(folder, name))]))
+      if (c.id === 'P1-button') {
+        await postCommentBatch(fix.localUrl, [{ route: 'pricing/A', action: 'unslop', text: 'Run polish. Keep the interaction and wait after showing me the audit.' }])
+      } else if (c.id === 'P3-alternate') {
+        const host = join(project, '.agents/skills/spacing-review')
+        mkdirSync(host, { recursive: true })
+        writeFileSync(join(host, 'SKILL.md'), '# Spacing review\n\nAudit spacing, layout rhythm and readability. Preserve product identity. Show what you would change, and wait for confirmation.\n')
+        writeFileSync(join(project, '.prototypes/skills.json'), '{"polishSkill":"host:spacing-review"}\n')
+      }
+      prompt = c.prompt({ project, session: sid })
     } else if (c.kind === 'share-agent') {
       const fix = await createPricingFixture(sid)
       project = fix.project
@@ -293,6 +311,11 @@ async function runAgentCase(c, runIdx) {
       quality.expected_variants = c.expectedVariants
     }
 
+    if (originals) {
+      const folder = join(app, 'src/protos/pricing')
+      quality.originals_unchanged = [...originals].every(([name, bytes]) => existsSync(join(folder, name)) && bytes.equals(readFileSync(join(folder, name))))
+      quality.copied_variant = existsSync(join(folder, 'D.tsx'))
+    }
     const shots = captureRunShots({ project, app, sid, slugHint, outPrefix })
     return {
       caseId: c.id,
@@ -481,8 +504,36 @@ async function runCliBenchmarks(runIdx) {
   return results
 }
 
+async function runSkillInputs() {
+  const jobs = SKILL_INPUT_CASES.filter(id => selected({ id, flow: 'Skill input' }))
+    .flatMap(id => Array.from({ length: RUNS }, (_, i) => ({ id, run: i + 1 })))
+  const all = []
+  let index = 0
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
+    while (index < jobs.length) {
+      const { id, run } = jobs[index++]
+      const project = createBlankProject('proto-bench-input-')
+      try {
+        const { supported, loaded, parts } = skillInputFixture(SKILL, project, id)
+        const row = { id, run, supported, loaded: ['SKILL.md', ...loaded] }
+        writeFileSync(join(OUT_DIR, `${id}-r${run}.packet.txt`), parts.join('\n\n'))
+        if (supported) {
+          const prompt = `Measure this Prototype instruction packet. Read it in the prompt, use no tools, and reply only OK.\n\n${parts.join('\n\n')}`
+          const result = await runClaude({ prompt, cwd: project, appDir: join(project, '.prototypes', '_project'), timeoutMs: 90000 })
+          writeFileSync(join(OUT_DIR, 'traces', `${id}-r${run}.ndjson`), result.stdout)
+          Object.assign(row, { exitCode: result.exitCode, tokens: result.parsed.tokens_in, cached: result.parsed.tokens_cache_read, wallMs: result.parsed.total_wall_ms })
+        }
+        all.push(row)
+        console.log(JSON.stringify(row))
+      } finally { rmSync(project, { recursive: true, force: true }) }
+    }
+  }))
+  writeFileSync(join(OUT_DIR, 'skill-inputs.json'), JSON.stringify({ model: MODEL, effort: EFFORT, rows: all }, null, 2) + '\n')
+}
+
 // ---------- Main orchestration ----------
 async function main() {
+  if (INPUTS) return runSkillInputs()
   const allRuns = []
   console.log(`Prototype Benchmark | runs=${RUNS} | concurrency=${CONCURRENCY} | model=${MODEL} (${EFFORT}) | out=${OUT_DIR}`)
 

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { TOKEN } from '../.github/share-memory-env.mjs'
 import { startChrome, stopChrome } from '../scripts/chrome.mjs'
 
-export const SKILL = dirname(dirname(fileURLToPath(import.meta.url)))
+export const SKILL = process.env.PROTO_BENCH_SKILL_ROOT ? resolve(process.env.PROTO_BENCH_SKILL_ROOT) : dirname(dirname(fileURLToPath(import.meta.url)))
 export const PROTO_CLI = join(SKILL, 'scripts', 'proto.mjs')
 
 export function runProto(args, { env = {}, timeout = 120_000 } = {}) {
@@ -41,15 +41,17 @@ export function createBlankProject(prefix = 'proto-bench-') {
 }
 
 // Pre-register a persistent listener so existing-session benchmarks don't try to spawn a 115m --wait.
+const fakeWebhook = 'https://127.0.0.1/bench-noop-webhook'
+const fakeTask = sid => `bench-task-${sid}`
 export function registerFakeListener(appDir, sid) {
   const dir = join(appDir, '.proto', 'inbox', 'listeners')
   mkdirSync(dir, { recursive: true })
   writeFileSync(
     join(dir, `${sid}.json`),
     JSON.stringify({
-      id: `bench-task-${sid}`,
+      id: fakeTask(sid),
       threadId: `bench-thread-${sid}`,
-      url: 'https://127.0.0.1/bench-noop-webhook',
+      url: fakeWebhook,
       session: sid,
       lifecycle: 'active',
       hostEnabled: true,
@@ -753,10 +755,23 @@ export async function startLocalShareHost() {
 }
 
 export function destroyProject(project, sid) {
-  try {
-    if (existsSync(join(project, '.prototypes', '_project', 'session.json'))) {
-      runProto(['rm', '--all', '--project', project, '--session', sid], { timeout: 30_000 })
+  const app = join(project, '.prototypes', '_project')
+  const args = ['--project', project, '--session', sid]
+  if (existsSync(join(app, 'session.json'))) {
+    const fixture = join(app, '.proto', 'inbox', 'listeners', `${sid}.json`)
+    if (existsSync(fixture)) {
+      const listener = JSON.parse(readFileSync(fixture, 'utf8'))
+      // There is no host task for the benchmark's loopback listener. A real registration must
+      // go through the normal host shutdown path before its files can be removed.
+      if (listener.id === fakeTask(sid) && listener.url === fakeWebhook) {
+        runProto(['inbox', '--host-disabled', listener.id, ...args])
+      }
     }
-  } catch {}
-  try { rmSync(project, { recursive: true, force: true }) } catch {}
+    const removed = runProto(['rm', '--all', ...args], { timeout: 30_000 })
+    if (removed.status !== 0) {
+      console.error(`Benchmark kept ${project} after teardown failed: ${removed.stderr || removed.stdout}`)
+      return
+    }
+  }
+  rmSync(project, { recursive: true, force: true })
 }

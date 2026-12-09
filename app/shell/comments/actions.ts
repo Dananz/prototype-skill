@@ -362,14 +362,14 @@ export function createActions(store: Store, host: Host) {
      * own send. Throws with the server's reason, also when the batch arrived but a pick in it
      * couldn't be made (it waits with Claude then, saying why).
      */
-    async decide(to: { proto: string; variant: string }, action: Action, note: Note = { body: [], tags: [] }) {
-      const label = variantRef(null, to.variant), say = ACTION[action].say(label), words = noteSays(note) ? plain(note) : ''
+    async decide(to: { proto: string; variant: string }, action: Action, note: Note = { body: [], tags: [] }, polish?: { key: string; label: string }) {
+      const label = variantRef(null, to.variant), say = polish && polish.key !== 'prototype:unslop' ? `Polish ${label} with ${polish.label}` : ACTION[action].say(label), words = noteSays(note) ? plain(note) : ''
       const sent = await host.send({
         theme: host.dark() ? 'dark' : 'light',
         viewport: { w: innerWidth, h: innerHeight, phone: innerWidth < 640 },
-        comments: [{ route: `${to.proto}/${to.variant}`, text: words ? `${say}: ${words}` : say, action, ...noteImages(note), ...(words && note.tags.length ? { tags: note.tags } : {}), ...(action === 'pick' && words ? { note: words } : {}) }],
+        comments: [{ route: `${to.proto}/${to.variant}`, text: words ? `${say}: ${words}` : say, action, ...(polish ? { polishSkill: polish.key } : {}), ...noteImages(note), ...(words && note.tags.length ? { tags: note.tags } : {}), ...(action === 'pick' && words ? { note: words } : {}) }],
       })
-      const item: Item = { id: uid(), proto: to.proto, variant: to.variant, n: 0, shots: note.shots, body: words ? note.body : [], tags: words ? note.tags : [], action, at: Date.now(), sent: { batch: sent.id, i: 1 } }
+      const item: Item = { id: uid(), proto: to.proto, variant: to.variant, n: 0, shots: note.shots, body: words ? note.body : [], tags: words ? note.tags : [], action, ...(polish ? { polishLabel: sent.results[0]?.polishLabel ?? polish.label } : {}), at: Date.now(), sent: { batch: sent.id, i: 1 } }
       set(s => ({ items: s.items.some(i => i.sent?.batch === sent.id && i.sent.i === 1) ? s.items : [...s.items, item] }))
       const r = sent.results[0]
       if (!r?.failed) return

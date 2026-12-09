@@ -9,6 +9,8 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assignmentNeeded, buildUpNeeded, isCurrent } from './assignment.mjs'
 import { snapshot } from './history.mjs'
+import { selectSkill } from './skills.mjs'
+import { VARIANT_EXTENSIONS } from './numbers.mjs'
 import { writeBrief } from './brief.mjs'
 
 const dir = fileURLToPath(new URL('.', import.meta.url))
@@ -115,7 +117,7 @@ export function metaOf(text) { return JSON.parse(text.replace(/^[\s\S]*?export d
 // Through a function: a replacement string would read `$&` or `$$` in a variant's name as a pattern.
 const withMeta = (text, meta) => text.replace(/export default[\s\S]*$/, () => `export default ${JSON.stringify(meta, null, 2)}\n`)
 // A variant is its file, as the page finds it (registry.ts): <letter>.tsx, .jsx, .vue or .svelte.
-const hasVariant = (slug, id) => ['tsx', 'jsx', 'vue', 'svelte'].some(x => existsSync(join(dir, 'src', 'protos', slug, `${id}.${x}`)))
+const hasVariant = (slug, id, root = dir) => VARIANT_EXTENSIONS.some(x => existsSync(join(root, 'src', 'protos', slug, `${id}.${x}`)))
 // What stands in each slot: `<prototype>/<slot id>` is `<child>/<letter>` while that is the
 // `use` in the prototype's meta.ts. A child that is archived, or whose file is gone, plugs
 // nothing in, so the original shows.
@@ -282,7 +284,14 @@ const intakeView = () => { const d = intakeNow(); return d && Array.isArray(d.qu
 const ASKS = new Set(['agent', 'options', 'variants'])
 // Requests the page waits on until the agent answers: listed beyond the last 20 batches while not
 // done, so a long wait never reads as done (Try it, copy options, and options in place's).
-const LASTING = new Set(['try-it', 'copy-options', 'option', 'copy', 'more-options', 'to-prototype', 'ask-options'])
+function polishChoice(root) {
+  const { id, key, label, warning } = selectSkill(join(root, '..', '..'), { workflow: 'polish' })
+  return { id, key, label, ...(warning ? { warning } : {}) }
+}
+
+// A request about part of a variant: highlighted words, or a legacy Unslop with a point or region.
+const partOf = c => !!(c.target || (c.action === 'unslop' && (c.point || c.region)))
+const LASTING = new Set(['try-it', 'copy-options', 'unslop', 'option', 'copy', 'more-options', 'to-prototype', 'ask-options'])
 /** Where the inbox stands, for the page: what waits, whether an agent is listening, the batches' states. */
 export function inboxStatus() {
   // A background waiter of any conversation (one file each), or a session app's one from before.
@@ -294,10 +303,10 @@ export function inboxStatus() {
     const b = readJson(join(inbox, where, id, 'batch.json'), null)
     return b && {
       id, at: b.at, state: b.done ? 'done' : where === 'new' ? 'sent' : b.takenBy?.pid && !alive(b.takenBy.pid) ? 'lost' : 'seen', reply: b.reply ?? null,
-      comments: b.comments.map(c => ({ n: c.n, route: c.route, action: c.action, done: !!c.done, ...(c.withdrawn ? { withdrawn: true } : {}), ...(c.action && c.target ? { scoped: true } : {}), reply: c.reply ?? null })),
+      comments: b.comments.map(c => ({ n: c.n, route: c.route, action: c.action, done: !!c.done, ...(c.withdrawn ? { withdrawn: true } : {}), ...(c.action && partOf(c) ? { scoped: true } : {}), ...(c.polishLabel ? { polishLabel: c.polishLabel } : {}), reply: c.reply ?? null })),
     }
   }).filter(Boolean).sort((a, b) => a.at < b.at ? 1 : -1)
-  return { intake: intakeView(), new: list('new').length, listening: listenerSids(dir).some(sid => listenerStatus(dir, sid).listening) || !!waiter && alive(waiter.pid), agent: agent?.pid ? (alive(agent.pid) ? 'alive' : 'gone') : null, batches: batches.filter((b, i) => i < 20 || b.comments.some(c => LASTING.has(c.action) && !c.done && !c.withdrawn)) }
+  return { polish: polishChoice(dir), intake: intakeView(), new: list('new').length, listening: listenerSids(dir).some(sid => listenerStatus(dir, sid).listening) || !!waiter && alive(waiter.pid), agent: agent?.pid ? (alive(agent.pid) ? 'alive' : 'gone') : null, batches: batches.filter((b, i) => i < 20 || b.comments.some(c => LASTING.has(c.action) && !c.done && !c.withdrawn)) }
 }
 
 const box = r => r && typeof r === 'object' ? { x: Math.round(+r.x || 0), y: Math.round(+r.y || 0), w: Math.round(+r.w || 0), h: Math.round(+r.h || 0) } : undefined
@@ -380,7 +389,7 @@ const fromOf = f => ({ share: f.share, version: f.version, viewer: f.viewer, nam
 // the element of the line it changes. More variants is the one made on a prototype (route <slug>),
 // with how many.
 // Fix before sharing is asked from a share review: the owner's words and what the review found.
-const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'copy', 'try-it', 'copy-options', 'share-fix', 'share-repair', 'build-screen', 'map-note', 'add-link', 'build-design', 'option', 'more-options', 'to-prototype', 'ask-options'])
+const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'copy', 'try-it', 'copy-options', 'unslop', 'share-fix', 'share-repair', 'build-screen', 'map-note', 'add-link', 'build-design', 'option', 'more-options', 'to-prototype', 'ask-options'])
 
 /**
  * Writes one send from the page as a new batch; images come as data URLs and are stored as files.
@@ -432,13 +441,18 @@ export function receive(data, root = dir, { check = false } = {}) {
       if (c.point !== undefined || c.region !== undefined || c.target !== undefined || time) throw bad(i, ': more-variants has no element, spot, region or moment')
     } else if (c.action !== undefined) {
       const [slug, letter, more] = c.route.split('/')
-      if (!ACTIONS.has(c.action) || !letter || more !== undefined) throw bad(i, ': an action is pick, unpick, more, build, copy, try-it, copy-options, share-fix, share-repair, build-screen, map-note, add-link, build-design, option, more-options, to-prototype or ask-options, on a variant (<slug>/<letter>)')
+      if (!ACTIONS.has(c.action) || !letter || more !== undefined) throw bad(i, ': an action is pick, unpick, more, build, copy, try-it, copy-options, unslop, share-fix, share-repair, build-screen, map-note, add-link, build-design, option, more-options, to-prototype or ask-options, on a variant (<slug>/<letter>)')
       // A published-link repair must reach the agent even when its source is gone.
       if (c.action === 'pick' || c.action === 'unpick') {
         let meta
         try { meta = metaOf(readFileSync(metaFile(slug), 'utf8')) } catch { throw bad(i, `: src/protos/${slug}/meta.ts is missing or isn't plain JSON, so a pick can't be marked in it`) }
         if (!meta?.variants?.[letter] && !hasVariant(slug, letter)) throw bad(i, `: ${slug} has no variant ${letter}`)
-      } else if (c.action !== 'share-repair' && !hasVariant(slug, letter)) throw bad(i, `: ${slug} has no variant ${letter}`)
+      } else if (c.action !== 'share-repair' && !hasVariant(slug, letter, root)) throw bad(i, `: ${slug} has no variant ${letter}`)
+    }
+    let polish
+    if (c.action === 'unslop') {
+      if (c.target !== undefined || c.point !== undefined || c.region !== undefined) throw bad(i, ': polish acts on a whole variant')
+      polish = polishChoice(root)
     }
     const images = (Array.isArray(c.images) ? c.images : []).map(img => {
       const m = String(img?.dataUrl ?? img).match(/^data:image\/(png|jpeg|webp);base64,(.+)$/)
@@ -451,6 +465,7 @@ export function receive(data, root = dir, { check = false } = {}) {
     return {
       n: i + 1, route: c.route, text: c.text.trim().slice(0, 4000),
       ...(c.action ? { action: c.action } : {}),
+      ...(polish ? { polishSkill: polish.key, polishLabel: polish.label } : {}),
       ...(c.action === 'more-variants' ? { count: c.count } : {}),
       ...(c.action === 'pick' && typeof c.note === 'string' && c.note.trim() ? { note: c.note.trim().slice(0, 600) } : {}),
       point: c.point && { x: Math.round(+c.point.x || 0), y: Math.round(+c.point.y || 0) },
@@ -467,12 +482,16 @@ export function receive(data, root = dir, { check = false } = {}) {
       images,
     }
   })
+  const validatePolish = () => {
+    const mismatch = list.findIndex((c, i) => c.action === 'unslop' && comments[i].polishSkill !== undefined && comments[i].polishSkill !== c.polishSkill)
+    if (mismatch >= 0) throw Object.assign(bad(mismatch, ': the project polish skill changed; reopen the action and try again'), { status: 409 })
+  }
   // check: only whether the batch would be taken, with nothing written (Send checks before it marks
   // comments sent on the host).
-  if (check) return { batch: null, comments: list }
+  if (check) { validatePolish(); return { batch: null, comments: list } }
   // Optional generation is one request per variant/capability until answered or withdrawn.
   // Read disk (not the UI's cached status): retries, reloads and two tabs cannot enqueue it twice.
-  const optional = list.filter(c => ['try-it', 'copy-options'].includes(c.action))
+  const optional = list.filter(c => ['try-it', 'copy-options', 'unslop'].includes(c.action))
   if (optional.length) {
     if (list.length !== 1) throw bad(0, ': request one optional capability at a time')
     const wanted = optional[0]
@@ -480,10 +499,12 @@ export function receive(data, root = dir, { check = false } = {}) {
     if (!wanted.target) for (const sub of ['new', 'taken']) {
       for (const folder of readdirSyncSafe(join(inbox, sub))) {
         const previous = readJson(join(inbox, sub, folder, 'batch.json'), null)
-        if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !c.done && !c.withdrawn)) return { batch: previous, moved: false }
+        // A previous one on highlighted words (including a legacy targeted Unslop) is not this variant's request.
+        if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !partOf(c) && !c.done && !c.withdrawn)) return { batch: previous, moved: false }
       }
     }
   }
+  validatePolish()
   // A pick is made before the batch is seen, so the agent reads about one already made, and it is
   // done when it has no note; a note stays pending until the agent handles it. A failed pick says why (marked:
   // meta.ts has it, only the working variant didn't move), and so does an unpick that changed nothing.
@@ -851,7 +872,7 @@ export function prototypeServer(session) {
             }
             // A send answers with its batch, whether a pick in it moved the working variant, and how
             // each decision in it went: done, or failed and why.
-            const results = got && got.batch.comments.filter(c => c.action).map(c => ({ n: c.n, action: c.action, done: !!c.done, ...(c.failed ? { failed: c.failed } : {}), ...(c.marked ? { marked: true } : {}), ...(c.nothing ? { nothing: true } : {}) }))
+            const results = got && got.batch.comments.filter(c => c.action).map(c => ({ n: c.n, action: c.action, done: !!c.done, ...(c.failed ? { failed: c.failed } : {}), ...(c.marked ? { marked: true } : {}), ...(c.polishLabel ? { polishLabel: c.polishLabel } : {}), ...(c.nothing ? { nothing: true } : {}) }))
             const body = JSON.stringify(got ? { ...status(), sent: got.batch.id, moved: got.moved, results } : heard ? { ...status(), sent: heard.id } : took ? { ...status(), withdrawn: took } : status())
             res.setHeader('content-type', 'application/json')
             res.end(body)
@@ -867,9 +888,14 @@ export function prototypeServer(session) {
       server.httpServer?.once('close', () => listener.close())
       let pending
       const changed = () => { clearTimeout(pending); pending = setTimeout(() => server.ws.send({ type: 'custom', event: 'proto:inbox', data: inboxStatus() }), 100) }
-      // A process that dies makes no file event: look again every few seconds for who is alive.
-      let seen = ''
-      setInterval(() => { const s = inboxStatus(), k = JSON.stringify([s.listening, s.agent, s.batches.map(b => b.state)]); if (seen && k !== seen) changed(); seen = k }, 5e3).unref()
+      // A dead listener or a new project preference may arrive without an inbox file event.
+      const stateKey = s => JSON.stringify([s.listening, s.agent, s.polish, s.batches.map(b => b.state)])
+      let seen = stateKey(inboxStatus())
+      setInterval(() => {
+        const key = stateKey(inboxStatus())
+        if (key !== seen) changed()
+        seen = key
+      }, 5e3).unref()
       // A watched folder that is removed (the session deleted) raises an error event on Windows; it must not stop the server.
       try { watch(intakeDir, changed).on('error', () => {}) } catch { /* the page's status ping still catches up */ }
       try { watch(inbox, { recursive: true }, changed).on('error', () => {}) } catch { /* no recursive watch here: the page's status ping still catches up */ }

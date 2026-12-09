@@ -33,6 +33,10 @@ jobs:
         run: node --test .github/theme-merge-unit-checks.mjs
       - name: Import of session apps
         run: node --test .github/import-checks.mjs
+      - name: Effective external skills
+        run: |
+          node scripts/refresh-skills.mjs --check
+          node --test .github/skill-checks.mjs
       - name: Agent compatibility
         run: node --test .github/agent-checks.mjs
       - name: Listener lifecycle

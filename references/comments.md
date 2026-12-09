@@ -25,6 +25,7 @@ Read this file only when `proto inbox` contains an `action:` line, `from a link`
 | `more-variants` | Nothing | Add `count` new directions to the same prototype (`proto add <slug> --variants "<next>:…"`), then reply with `--until <slug>/<first>,…`. |
 | `build` | Picked & working variant | Read `references/build.md` (`proto brief`, `proto handoff`, build into app, `--as built` overlay), then reply `--done`. |
 | `try-it` | Queued | Check not withdrawn; read `references/hints.md`, add useful `useHints` to this variant only, verify, reply `--done`. |
+| `unslop` | Queued | Follow [the polish workflow](polish.md) for the saved skill and source variant. |
 | `intake` | Answers saved | Read printed answers + dropped files (copy to `src/assets/`), reply `--done` with brief, then plan & build. |
 | `copy-options` | Queued | Check not withdrawn; read `references/copy.md`, add `useCopy` to requested lines (or highlighted element only), verify fit, reply `--done`. |
 | `share-fix` | Queued from share review | Fix the cited findings in the prototype, verify with `proto share file <route>`, reply `--done`. Do not publish online unless asked. |

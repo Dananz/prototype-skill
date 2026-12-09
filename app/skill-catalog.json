@@ -1,0 +1,10 @@
+{
+  "frontend-design": {
+    "entry": "references/frontend-design.md",
+    "label": "frontend-design"
+  },
+  "unslop": {
+    "entry": "vendor/unslop/guide.md",
+    "label": "Unslop"
+  }
+}
