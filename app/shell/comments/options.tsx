@@ -93,7 +93,7 @@ export type OptStore = ReturnType<typeof createOptionsStore>
 
 type Phase = 'idle' | 'sent' | 'applied'
 // A new property or set of alternatives on an old spot is a new review.
-const alternativesOf = (spot: Spot) => JSON.stringify(spot.facets.map(f => f.options.map(o => o.value)))
+const alternativesOf = (spot: Spot) => JSON.stringify(spot.facets.map(f => f.options.map(o => o.value).sort()))
 
 const batchState = (store: Store, id: string) => store.get().inbox?.batches.find(b => b.id === id)?.state
 
@@ -930,17 +930,20 @@ export function OptionsLayer() {
   useEffect(() => {
     if (!st || !on || mode !== 'idle') return
     const doc = st.ownerDocument
+    let touched = false
     const resumePreview = () => {
       const key = optStore.get().open
       if (!narrow || !key || key === ASK || !spotsOf(st).some(sp => sp.key === key && optAct.reviewed(sp))) return false
+      touched = false
       optAct.close()
       return true
     }
-    // The phone's sheet stays available for comparison. Returning to the design by tap or
-    // starting a native scroll dismisses it without cancelling the design's own input.
-    let touched = false
+    // The preview may scroll inside the design or on a wrapper around the mount.
     const touch = (e: PointerEvent) => { touched = e.pointerType === 'touch' && st.contains(e.target as Node) }
-    const scroll = () => { if (touched && resumePreview()) touched = false }
+    const scroll = (e: Event) => {
+      const target = e.target as Node | null
+      if (touched && (target === doc || st.contains(target) || target?.contains(st))) resumePreview()
+    }
     const click = (e: MouseEvent) => {
       if (e.button !== 0 || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
       // The end of selecting words (a drag, a double-click) is no click on the element.
@@ -959,7 +962,7 @@ export function OptionsLayer() {
     st.addEventListener('click', click)
     if (narrow) {
       doc.addEventListener('pointerdown', touch, true)
-      st.addEventListener('scroll', scroll, true)
+      doc.addEventListener('scroll', scroll, true)
     }
     // It says so: a pointer over the elements a click opens.
     if (!doc.getElementById('proto-options-click')) {
@@ -971,7 +974,7 @@ export function OptionsLayer() {
     return () => {
       st.removeEventListener('click', click)
       doc.removeEventListener('pointerdown', touch, true)
-      st.removeEventListener('scroll', scroll, true)
+      doc.removeEventListener('scroll', scroll, true)
     }
   }, [st, on, mode, narrow, optAct, optStore, roundAct])
 

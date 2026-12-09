@@ -4207,11 +4207,15 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     for (const edge of overlay.querySelectorAll<HTMLElement>('[data-edge]')) edge.style.visibility = open ? 'hidden' : ''
     raisePill()
   }
-  let markerRec = comments.options.store.get().rec
+  const markerState = () => {
+    const { rec, round, veiled, stage, roundOk } = comments.options.store.get()
+    return [rec, round, veiled, stage, roundOk] as const
+  }
+  let lastMarkers = markerState()
   comments.options.store.subscribe(() => {
-    const rec = comments.options.store.get().rec
-    if (rec === markerRec) return
-    markerRec = rec
+    const next = markerState()
+    if (next.every((value, i) => value === lastMarkers[i])) return
+    lastMarkers = next
     if (st.open === 'tweaks' || tweaksOpen) queueMicrotask(paintTweaks)
   })
   let tweakRenderQueued = false

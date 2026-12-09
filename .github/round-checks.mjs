@@ -221,6 +221,24 @@ export default function One() {
     await until(keys, `${dots} === 7`, 'focus mode with the round at rest left no dots')
     await keys.key('f')
     await until(keys, `!!document.querySelector('[data-round-rest]') && ${dots} === 0`, 'out of focus mode the round did not come back')
+    // The eye follows the round while Tweaks is already open and only the round's mode changes.
+    await keys.run(`[...document.querySelectorAll('[data-act="open:tweaks"]')].find(el => el.offsetParent)?.click()`)
+    const heroEye = `document.querySelector('[data-tweaks-pop]:not([hidden]) [data-tweak-marker="hero-tone"]')?.getAttribute('aria-label')`
+    await until(keys, `${heroEye} === 'Show dot on design'`, 'the eye did not reflect the round hiding the dots')
+    await keys.run(`document.__prototypeComments.options.round.seeAll()`)
+    await until(keys, `${heroEye} === 'Hide dot on design'`, 'the eye did not update in see-all')
+    await keys.run(`document.__prototypeComments.options.round.leave()`)
+    await until(keys, `${heroEye} === 'Show dot on design'`, 'the eye stayed open after leaving see-all')
+    await keys.key('Escape')
+
+    // The agent can settle the active step without removing its mounted tweak.
+    await keys.run(`document.__prototypeComments.options.round.go('tweak:hero-tone')`)
+    await until(keys, `${q} === 'Which hero color?'`, 'the hero step did not open')
+    writeFileSync(join(dir, 'A.tsx'), DEMO.replace("id: 'hero-tone',", "id: 'hero-tone', settled: true,"))
+    await until(keys, `!!document.querySelector('[data-round-rest]') && !document.__prototypeComments.options.round.steps().some(step => step.f.key === 'tweak:hero-tone')`, 'settling the current step left the round stuck')
+    writeFileSync(join(dir, 'A.tsx'), DEMO)
+    await until(keys, `document.__prototypeComments.options.round.steps().some(step => step.f.key === 'tweak:hero-tone')`, 'the unsettled hero option did not return')
+
     // With the row at rest (the dots waiting), the right-click menu still opens an element's panel beside it.
     const menu = await keys.run(`(async () => {
       const until = async f => { for (const end = Date.now() + 6000; Date.now() < end; await new Promise(r => setTimeout(r, 50))) if (f()) return true; return false }
@@ -281,7 +299,9 @@ export default function One() {
     await click(com, '[data-island] [data-shoot="comment"]')
     await until(com, `document.querySelector('[data-island] [data-shoot="comment"]')?.getAttribute('aria-pressed') === 'true'`, 'the island select tool did not turn on')
     const h = await dbox(com, 'h1')
-    await com.hover(h.x + 10, h.cy); await com.press(h.x + 10, h.cy)
+    await com.hover(h.cx, h.cy)
+    await until(com, `!!document.querySelector('[data-comments] .border-proto-primary-ring')`, 'the heading was not outlined for the element comment')
+    await com.press(h.cx, h.cy)
     await until(com, `!!document.querySelector('[data-composer] [data-composer-ask]')`, 'the composer on an element has no choice of how to answer')
     assert(await com.run(`document.querySelector('[data-composer-ask]')?.dataset.ask === 'agent' && /decides/.test(document.querySelector('[data-composer-ask]')?.getAttribute('aria-label') ?? '')`), 'the composer does not default to the agent deciding, saying so')
     // Left to the agent (the default): plain feedback goes with no choice, and proto inbox prints none.
@@ -294,7 +314,7 @@ export default function One() {
     await until(com, `document.querySelector('[data-island] [data-shoot="comment"]')?.getAttribute('aria-pressed') !== 'true' || !document.querySelector('[data-composer]')`, 'the composer did not close after sending')
     if (await com.run(`document.querySelector('[data-island] [data-shoot="comment"]')?.getAttribute('aria-pressed') !== 'true'`)) await click(com, '[data-island] [data-shoot="comment"]')
     await until(com, `document.querySelector('[data-island] [data-shoot="comment"]')?.getAttribute('aria-pressed') === 'true'`, 'the island select tool did not turn on again')
-    await com.hover(h.x + 10, h.cy); await com.press(h.x + 10, h.cy)
+    await com.hover(h.cx, h.cy); await com.press(h.cx, h.cy)
     await until(com, `!!document.querySelector('[data-composer] [data-composer-ask]')`, 'the second composer on the element has no choice of how to answer')
     await click(com, '[data-composer-ask]')
     await until(com, `!!document.querySelector('[data-composer-ask-menu] [data-ask="variants"]')`, 'the choice of how to answer did not open its menu')

@@ -131,10 +131,10 @@ export default function Variant() {
     await page.key('Escape')
     await until(page, `!document.querySelector('[data-options-pop]') && ${design('icon')} === 'Bolt'`, 'Esc did not close the panel, or lost the choice')
 
-    if (process.env.QUIET_OPTIONS_SHOTS) { await wait(650); await page.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'desktop-reviewed.png')) }
 
     const rowDot = '[data-option-dot="tweak:row-icon"]'
     await until(page, `!document.querySelector('${rowDot}') && !document.querySelector('[data-options-chip]')`, 'a reviewed marker or choice was left on screen')
+    assert(await page.run(`['[data-options-send]', '[data-option-original]'].every(sel => document.querySelector('[data-options-tray] ' + sel)?.getClientRects().length)`), 'the compact tray hid the send or original action')
     await page.press(el.cx, el.cy)
     assert(await page.run(`!document.querySelector('[data-options-pop]')`), 'a click on the reviewed element reopened the options')
     const showMarker = async id => {
@@ -147,7 +147,6 @@ export default function Variant() {
         const el = document.querySelector('${eye}'), r = el?.getBoundingClientRect()
         return r && el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
       })()`, `the ${id} eye is not reachable`)
-      if (process.env.QUIET_OPTIONS_SHOTS && id === 'row-icon') await page.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'desktop-eye-hidden.png'))
       await click(page, eye)
       await until(page, `document.querySelector('${eye}')?.getAttribute('aria-label') === 'Hide dot on design'`, `the ${id} eye did not update`)
       await page.key('Escape')
@@ -428,7 +427,6 @@ export default function Variant() {
     const kb = await box(phone, '[data-options-sheet] [data-options-keep]')
     await phone.touch('touchStart', [[kb.cx, kb.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `!document.querySelector('[data-options-sheet]') && ${design('icon')} === 'Ring'`, 'Keep did not close the sheet with the choice kept')
-    if (process.env.QUIET_OPTIONS_SHOTS) { await wait(650); await phone.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-reviewed.png')) }
     await until(phone, `!document.querySelector('[data-option-dot="tweak:row-icon"]') && !document.querySelector('[data-options-chip]')`, 'Keep left the reviewed dot or choice on the phone')
     const heading = await box(phone, '[data-option-dot="copy:heading tweak:heading-size"]')
     await phone.touch('touchStart', [[heading.cx, heading.cy]]); await phone.touch('touchEnd', [])
@@ -471,6 +469,7 @@ export default function Scrollable() {
         {Array.from({ length: 16 }, (_, i) => <div key={i} className="grid h-32 min-w-12 place-items-center rounded-md bg-emerald-700 text-white">{labels ? i + 1 : null}</div>)}
       </div>
     </div>
+    <div className="h-[1100px]" data-page-scroll />
   </main>
 }`
   writeFileSync(chartPath, chartDesign)
@@ -515,10 +514,8 @@ export default function Scrollable() {
       const marker = document.querySelector(selector), label = document.getElementById(marker.getAttribute('aria-describedby'))
       return marker.getBoundingClientRect().left >= label.getBoundingClientRect().right
     })`), 'the Hebrew eyes must sit to the right of their tweak names')
-    if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-eye-hidden.png'))
     await touch(eye)
     await until(chart, `${eyesSay('הסתרת נקודה מהעיצוב')} && !!document.querySelector('${dot}')`, 'the eyes or the shared marker did not update')
-    if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-eye-shown.png'))
     await touch(dock)
     await until(chart, `!document.querySelector('${drawer}')`, 'Tweaks did not close')
     await until(chart, `(() => {
@@ -531,27 +528,41 @@ export default function Scrollable() {
       const popup = document.querySelector('${sheet}'), host = document.querySelector('[data-copy-sheet]')
       return popup && Math.abs(popup.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1
     })()`, 'the restored sheet did not settle')
-    if (process.env.QUIET_OPTIONS_SHOTS) {
-      await until(chart, `!document.querySelector('[data-option-cover]') && document.querySelectorAll('${sheet} [data-option-picture]').length === 2`, 'the chart option tiles did not finish drawing')
-      await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-chart-open.png'))
-    }
+    await until(chart, `!document.querySelector('[data-option-cover]') && document.querySelectorAll('${sheet} [data-option-picture]').length === 2`, 'the chart option tiles did not finish drawing')
     const scrollBefore = await chart.run(`${scroller}.scrollLeft`)
     const exposed = await dbox(chart, '[data-chart]')
     await chart.touch('touchStart', [[exposed.x + 195, exposed.y + 18]])
     for (const offset of [170, 145, 120, 95, 70]) {
       await chart.touch('touchMove', [[exposed.x + offset, exposed.y + 18]])
       await wait(35)
-      if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, `phone-swipe-${offset}.png`))
     }
     await chart.touch('touchEnd', [])
     await until(chart, `!document.querySelector('${sheet}') && ${scroller}.scrollLeft > ${scrollBefore} + 40`, 'resuming the chart swipe did not scroll and dismiss options')
-    if (process.env.QUIET_OPTIONS_SHOTS) await chart.screenshot(join(process.env.QUIET_OPTIONS_SHOTS, 'phone-chart-scrolled.png'))
+    await touch(dot)
+    await until(chart, `(() => {
+      const popup = document.querySelector('${sheet}'), host = document.querySelector('[data-copy-sheet]')
+      return popup && Math.abs(popup.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1
+    })()`, 'the sheet did not reopen for the page scroll')
+    const scrollSurface = await dbox(chart, '[data-page-scroll]')
+    const fingerX = scrollSurface.x + 50, fingerY = scrollSurface.y + 55
+    await chart.touch('touchStart', [[fingerX, fingerY]])
+    for (const offset of [22, 44, 66, 88, 110]) {
+      await chart.touch('touchMove', [[fingerX, fingerY - offset]])
+      await wait(35)
+    }
+    await chart.touch('touchEnd', [])
+    await until(chart, `window.__protoDesign().parentElement.scrollTop > 30 && !document.querySelector('${sheet}')`, 'a swipe on the scrollable page did not scroll and dismiss options')
+    await chart.run(`window.__protoDesign().parentElement.scrollTop = 0`)
     await touch(dock)
     await until(chart, drawerSettled, 'the phone drawer did not reopen')
     await touch(eye)
     await until(chart, `${eyesSay('הצגת נקודה על העיצוב')} && !document.querySelector('${dot}')`, 'the eyes could not hide the shared marker again')
     await touch(dock)
-    writeFileSync(chartPath, chartDesign.replace('settled: true', 'settled: false').replace("'Compact', 'Spacious'", "'Compact', 'Spacious', 'Wide'"))
+    const reordered = chartDesign.replace('settled: true', 'settled: false').replace("'Compact', 'Spacious'", "'Spacious', 'Compact'")
+    writeFileSync(chartPath, reordered)
+    await until(chart, `document.__prototypeComments.options.spots()[0]?.facets[0].options[0].value === 'Spacious'`, 'the reordered options did not load')
+    assert(await chart.run(`!document.querySelector('${dot}')`), 'reordering existing alternatives unhid the marker')
+    writeFileSync(chartPath, reordered.replace("'Spacious', 'Compact'", "'Spacious', 'Compact', 'Wide'"))
     await until(chart, `!!document.querySelector('${dot}')`, 'new options on the chart did not bring its marker back')
   } finally { chart.close() }
   console.log('OK: options in place')

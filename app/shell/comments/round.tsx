@@ -531,9 +531,9 @@ export function RoundLayer() {
   const phone = useNarrow()
   const st = s.stage
   const i = roundAct.info()
-  const spotKeys = st && on ? spotsOf(st).map(x => x.key).join('\n') : ''
-  // Offered once the design's elements are known (and again when they change).
-  useEffect(() => { if (on) roundAct.offer() }, [on, spotKeys, st, roundAct])
+  const stepKeys = st && on ? stepsOf(st).map(({ sp, f }) => `${sp.key}:${f.key}`).join('\n') : ''
+  // A hot edit can settle a tweak while leaving its element and control in place.
+  useEffect(() => { if (on) roundAct.offer() }, [on, stepKeys, st, roundAct])
   const visible = on && i.offered && !i.hidden && (i.mode === 'step' || i.mode === 'summary' || i.mode === 'browse')
   const mode = visible ? i.mode : null
   const step = mode === 'step' ? roundAct.steps().find(x => x.f.key === s.cur) ?? null : null
