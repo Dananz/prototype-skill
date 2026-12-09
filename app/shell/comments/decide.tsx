@@ -19,12 +19,13 @@ import { isSendKey, sendKeyLabel } from './enter-sends'
 
 /** The variant on screen, and whether it is the prototype's pick. */
 export type Subject = { proto: string; variant: string; label: string; name: string; picked: boolean; hints?: boolean; copy?: boolean }
-type Ask = 'pick' | 'more' | 'build' | 'try-it' | 'copy-options'
+type Ask = 'pick' | 'more' | 'build' | 'try-it' | 'copy-options' | 'unslop'
 
 const NOTE: Record<Ask, { title: (v: string) => string; hint: string; done: (v: string) => string }> = {
   pick: { title: v => t('Pick {v}', { v }), hint: t('Optional: why this one, or what to change in it'), done: v => t('Picked {v}', { v }) },
   'try-it': { title: v => t('Needs explanation: {v}', { v }), hint: t('What is hard to figure out? Optional.'), done: v => t('Asked for an explanation of {v}', { v }) },
   'copy-options': { title: v => t('Generate copy options for {v}', { v }), hint: t('Optional: which lines or what tone? Starts with the headline and primary text.'), done: v => t('Asked for copy options for {v}', { v }) },
+  unslop: { title: v => t('Unslop {v}', { v }), hint: t('Optional: what to keep. Write “just do it” to skip the check-in. This version stays as it is.'), done: v => t('Asked to unslop {v} into a new variant', { v }) },
   more: { title: v => t('More like {v}', { v }), hint: t('Optional: what to keep, what to push further'), done: v => t('Asked for more like {v}', { v }) },
   build: { title: v => t('Build {v}', { v }), hint: t('Optional: anything to know before building it'), done: v => t('Asked to build {v}', { v }) },
 }
@@ -172,12 +173,18 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
         {(ready || waiting) && <span className="text-xs text-zinc-500">{ready ? t('Ready') : t('Requested')}</span>}
       </button>
     })}
+    <button role={sheet ? undefined : 'menuitem'} data-request-extra="unslop" disabled={busy || !!pending('unslop')}
+      onClick={() => { field.clear(); setError(''); setAsk('unslop') }}
+      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
+      <Icon name="eraser" className="size-4" /><span className="flex-1">{t('Unslop into a new variant')}</span>
+      {pending('unslop') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
+    </button>
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
       onClick={() => void openBrief()}
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
       <Icon name="text" className="size-4" /><span className="flex-1">{t('Decision brief')}</span>
     </button>
-    {(['try-it', 'copy-options'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
+    {(['try-it', 'copy-options', 'unslop'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
   </div>
 
   // The choices: a menu down the side of a wide page, three quiet buttons across a phone's sheet.
@@ -221,6 +228,11 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
             <span className="text-sky-700 dark:text-sky-400"><Icon name={tourReady ? 'key' : 'help'} className="size-5" /></span>
             <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{t('Guided tour of the screen')}</span><span className="block text-[12px] text-zinc-500">{t('{agent} adds a step-by-step explanation to this version', { agent })}</span></span>
             {(tourReady || tourWaiting) && <span className="shrink-0 text-xs text-zinc-500">{tourReady ? t('Ready') : t('Requested')}</span>}
+          </button>
+          <button data-tile="unslop" data-request-extra="unslop" onClick={() => { field.clear(); setError(''); setAsk('unslop') }} disabled={busy || !!pending('unslop')} className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
+            <span className="text-sky-700 dark:text-sky-400"><Icon name="eraser" className="size-5" /></span>
+            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{t('Unslop into a new variant')}</span><span className="block text-[12px] text-zinc-500">{t('{agent} runs unslop on a copy; this version stays as it is', { agent })}</span></span>
+            {pending('unslop') && <span className="shrink-0 text-xs text-zinc-500">{t('Requested')}</span>}
           </button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-1 border-t border-black/[.06] pt-2 dark:border-white/10">

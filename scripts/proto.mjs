@@ -2068,6 +2068,7 @@ const ACTIONS = {
   'more-variants': 'new variants in this prototype (the route is the prototype; count says how many): continue its letters with proto add <slug> --variants "…", each a new direction, different from the existing variants and from each other',
   build: 'build this variant into the codebase',
   'try-it': 'add useHints for this variant only: useful demo values, steps and scenarios; preserve the working design; reply --done after checking it',
+  unslop: 'run unslop on a new variant copied from this one, never on this one: read references/comments.md (the unslop row), then follow vendor/unslop/SKILL.md in the skill folder exactly',
   'copy-options': 'add useCopy for this variant only: headline and primary text by default, or the requested lines; keep current words first, add 2 to 4 alternatives; reply --done after checking fit. On an element with quoted words (highlighted in the page): options for those words only, as one useCopy line on that element (data-copy)',
   copy: 'make this the line\'s text in the variant: put it first in that line\'s useCopy options',
   option: 'chosen on the design from a useTweaks control marked on this element (data-tweak): make the chosen value this element\'s value in the variant, as written, then take that control out (its useTweaks entry, its state and the element\'s data-tweak); an undo asks to put back the value it had before. One proto reply <batch> "…" --done for the batch',
