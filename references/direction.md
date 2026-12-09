@@ -15,7 +15,7 @@ surface, palette, type and risk are still your own line's.
 
 1. Read `craft.md` (next to this file), the brief JSON, and `data.ts` (if present—shared pure domain data, read-only) in **one** command.
 2. Write `src/protos/<slug>/<letter>.tsx` complete and clean in one pass (valid JSX, importing `./data` if provided, `font()` from `../../fonts`, Phosphor icons, Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, working interactions). Where an image will land later, draw a clean placeholder shape using `image()`.
-3. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run craft.md questions 1, 5, and 7, fix any issue, and run `proto done <slug>/<letter>`. Where matching a reference, loop on `proto compare`.
+3. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run craft.md questions 1, 5, and 7, fix any issue, and run `proto done <slug>/<letter>`. It refuses while your files still show slop and lists each sign with its fix: fix them, or keep one on purpose with a `slop-ok: <why>` comment on its line or the line above. Where matching a reference, loop on `proto compare`.
 
 ## Images
 

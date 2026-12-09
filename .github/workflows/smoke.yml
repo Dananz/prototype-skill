@@ -53,6 +53,8 @@ jobs:
         run: node --test .github/self-update-checks.mjs
       - name: Chrome profile cleanup
         run: node --test .github/chrome-sweep-checks.mjs
+      - name: Slop check
+        run: node --test .github/slop-checks.mjs
       - name: CLI starts
         run: node scripts/proto.mjs stack --project .
 

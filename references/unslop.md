@@ -4,6 +4,8 @@ Read in Turn 4, with the first contact sheet, and when a comment asks to "unslop
 
 ## How to run it
 
+`proto done` already refuses the signs it can read from code (`scripts/slop.mjs`: `transition-all`, looping pulse/ping/bounce, hover scale, animated layout properties, gradient text, hue gradients, colored glows, tracked uppercase labels, odd-px spacing, and `!`, emoji, hype words, greetings and fake data in shown text) and lists each with file:line and its fix; keep one on purpose only with a `slop-ok: <why>` comment on its line or the line above. Everything else on this list is for your eyes on the sheet.
+
 1. With the sheet open, go through every group below for each direction and note each sign you find with where it lives (`B: stat row`, `D: nav labels`), one line each. Grep the variant files for the code-level signs: `transition-all`, `animate-pulse`, `animate-ping`, `hover:scale`, `-[13px]`-style arbitrary values, `tracking-widest`/`uppercase`, `font-extrabold`/`font-black`, `bg-clip-text`, `!` in visible strings.
 2. Fold the findings into the critic's top 3 fixes per direction (craft.md section 10). A sign that recurs in every direction is a shared habit: fix it in all of them in the same pass.
 3. Before the Round 2 sheet, run the template check: swap the product's name for a competitor's. If a direction still fits, push its signature, copy and visual harder, not its chrome.

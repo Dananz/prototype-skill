@@ -87,6 +87,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
   ```sh
   proto done <slug> && proto shoot <slug> --sheet && cat "<skill-dir>/references/unslop.md"
   ```
+  `proto done` refuses while a variant's files still show slop (`transition-all`, looping pulses, hover scale, gradient text, colored glows, tracked uppercase labels, off-scale spacing, `!`, emoji, hype words), listing file:line and the fix. Fix each, or keep one on purpose with a `slop-ok: <why>` comment on its line or the line above, and rerun.
   (Add `--theme dark` for dark mode; `--state <id>` works with `--sheet` when `brief.states` defines `states`; for one variant use `proto shoot <slug>/<letter>/<state>` or `--click "<css>"`.)
 
 ### Turn 4 & 5: Visual QA — Critic + 2 Defect Rounds + Recommend
