@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
 
 const skill = fileURLToPath(new URL('..', import.meta.url))
 const read = path => readFileSync(join(skill, path), 'utf8')
@@ -72,7 +73,9 @@ test('the unslop workflow copies into the same prototype and keeps Prototype rul
   assert.match(doc, /proto done <slug>\/<new>/)
   // A copied global stylesheet still restyles the source when both are mounted.
   assert.match(doc, /CSS module, or every selector in it\s+is prefixed with a class on the copy's root/)
-  assert.match(doc, /proto shoot <slug> --sheet/)
+  assert.match(doc, /stays loaded after\s+the user moves to another variant/)
+  assert.match(doc, /hash the same as before the run/)
+  assert.doesNotMatch(doc, /--sheet/)
   // Where unslop's guidance conflicts with Prototype's.
   assert.match(doc, /`proto fonts`/)
   assert.match(doc, /never redrawn or recolored/)
@@ -116,4 +119,41 @@ test('unslop requests: one open request per variant, whole variants only', async
     writeFileSync(file, JSON.stringify(done))
     assert.notEqual(ask().batch.id, first.id)
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+// The CLI in a temporary project with its own HOME, as .github/project-checks.mjs runs it.
+async function projectFixture(fn) {
+  const project = mkdtempSync(join(tmpdir(), 'proto unslop checks '))
+  const env = { ...process.env, PROTO_NO_UPDATE: '1', PROTO_NO_GC: '1', HOME: project, USERPROFILE: project }
+  for (const k of ['PROTO_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_SESSION_ID', 'PROTO_AGENT', 'PROTO_AGENT_PID', 'CLAUDE_PID']) delete env[k]
+  const call = args => spawnSync(process.execPath, [join(skill, 'scripts/proto.mjs'), ...args, '--project', project], { env, encoding: 'utf8', timeout: 20_000 })
+  try { return await fn({ app: join(project, '.prototypes', '_project'), call }) } finally { rmSync(project, { recursive: true, force: true }) }
+}
+
+test('an unslop request taken in another conversation lands beside its variant and closes', async () => {
+  const inboxOf = app => sub => { try { return readdirSync(join(app, '.proto/inbox', sub)) } catch { return [] } }
+  await projectFixture(async ({ app, call }) => {
+    const ok = r => assert.equal(r.status, 0, r.stderr + r.stdout)
+    ok(call(['up', '--session', 'one', '--no-serve']))
+    ok(call(['up', '--session', 'two', '--no-serve']))
+    ok(call(['add', 'home', '--title', 'Home page', '--variants', 'A:Calm', '--session', 'one']))
+    // The page's own server, the app copy the request is sent to.
+    const { receive } = await import(pathToFileURL(join(app, 'server.mjs')))
+    const { batch } = receive({ comments: [{ route: 'home/A', text: 'Unslop #1 into a new variant', action: 'unslop' }] }, app)
+
+    // Conversation two picks it up and follows references/unslop.md.
+    const asked = call(['inbox', '--ask', '--session', 'two'])
+    ok(asked)
+    assert.match(asked.stdout, /action: unslop \(run unslop on a new variant copied from this one, never on this one: read references\/unslop\.md/)
+    ok(call(['add', 'home', '--join', '--variants', 'B:Calm unslopped', '--session', 'two']))
+    assert.ok(existsSync(join(app, 'src/protos/home/B.tsx')))
+    assert.equal(existsSync(join(app, 'src/protos/home-2')), false)
+    writeFileSync(join(app, 'src/protos/home/B.tsx'), 'export default function B() { return null }\n')
+    ok(call(['reply', `${batch.id}/1`, 'Unslopping a copy as #2', '--until', 'home/B', '--session', 'two']))
+    ok(call(['done', 'home/B', '--session', 'two']))
+    const where = inboxOf(app)
+    const file = ['new', 'taken', 'done'].flatMap(sub => where(sub).filter(id => id === batch.id).map(id => join(app, '.proto/inbox', sub, id, 'batch.json')))[0]
+    assert.ok(file, 'the batch is still on disk')
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).comments[0].done, true)
+  })
 })

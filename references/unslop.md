@@ -22,8 +22,9 @@ flow (page comments and edits, or a new round of variants), and unslop is not re
    - Copy the source variant's file into the new letter, and copy under a new name every file it imports that a
      pass will change (shared parts, a dialog, a stylesheet). The source, and every file it shares with other
      variants, stays byte-identical.
-   - **Styles stay scoped to the copy.** Variants are mounted in one document (the contact sheet, the gallery),
-     so a renamed copy of a global stylesheet still restyles the source if its selectors are global. Prefer
+   - **Styles stay scoped to the copy.** The page is one app: a stylesheet a variant imports stays loaded after
+     the user moves to another variant, so a renamed copy of a global stylesheet still restyles the source once
+     the copy has been opened (seen with two variants and a global `.card` rule). Prefer
      Tailwind classes on the copy's own elements. A copied stylesheet becomes a CSS module, or every selector in it
      is prefixed with a class on the copy's root (like `.unslop-<slug>-<letter> .card`). Never import the source's
      stylesheet from the copy and change it there.
@@ -46,9 +47,13 @@ flow (page comments and edits, or a new round of variants), and unslop is not re
      emoji or Unicode glyphs as icons.
    - **Floor:** Tailwind classes, touch targets of 36 px or more, a visible focus ring, `prefers-reduced-motion`,
      and shell files untouched.
-5. **Check the source.** After unslop's checklist, `proto shoot <slug> --sheet` (every variant mounted together)
-   and compare the source's tile with a `proto shoot <slug>/<source>` taken before the run. Any difference is a
-   leak from the copy: fix the copy, never the source.
+5. **Check the source.** After unslop's checklist:
+   - The source's file and every file it imports hash the same as before the run (`sha256sum`, or
+     `Get-FileHash` on Windows).
+   - Every stylesheet the copy imports is a CSS module, or each of its selectors starts with the copy's root
+     class. `proto shoot` cannot show a leak: each route it shoots is a fresh page, so the copy's styles are never
+     loaded beside the source there.
+   Fix the copy, never the source.
 6. **Finish.** `proto done <slug>/<new>` (it closes the page request), then report in chat as unslop's step 7 says.
 
 unslop is by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), CC BY 4.0. Keep the credit in any copy.
