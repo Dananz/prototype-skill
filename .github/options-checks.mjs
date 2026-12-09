@@ -522,13 +522,24 @@ export default function Scrollable() {
       const button = document.querySelector('${dot}'), r = button?.getBoundingClientRect()
       return r && button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
     })()`, 'the restored marker was not reachable by touch')
-    await touch(dot)
-    await until(chart, `document.querySelector('${current}')?.dataset.optionTile === '1'`, 'the restored options did not show the retained choice')
+    // At the wide option's end, drawing the narrower option clamps the chart's scroll position.
+    const chartLimit = await chart.run(`(() => {
+      const el = ${scroller}
+      el.scrollLeft = el.scrollWidth
+      return el.scrollLeft
+    })()`)
+    assert(chartLimit > 40, `the wide chart did not reach its scroll limit (${chartLimit}px)`)
+    const chartEnd = await dbox(chart, '[data-chart]')
+    await chart.touch('touchStart', [[chartEnd.x + chartEnd.w / 2, chartEnd.y + 18]])
+    await chart.touch('touchEnd', [])
+    await until(chart, `document.querySelector('${current}')?.dataset.optionTile === '1'`, 'tapping the scrolled chart did not open its retained choice')
     await until(chart, `(() => {
       const popup = document.querySelector('${sheet}'), host = document.querySelector('[data-copy-sheet]')
       return popup && Math.abs(popup.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1
     })()`, 'the restored sheet did not settle')
-    await until(chart, `!document.querySelector('[data-option-cover]') && document.querySelectorAll('${sheet} [data-option-picture]').length === 2`, 'the chart option tiles did not finish drawing')
+    await until(chart, `!document.querySelector('[data-option-cover]') && document.querySelectorAll('${sheet} [data-option-picture]').length === 2`, 'drawing the narrower option closed the sheet')
+    assert(await chart.run(`${scroller}.scrollLeft < ${chartLimit}`), 'drawing the narrow option did not clamp the chart scroll')
+    await chart.run(`${scroller}.scrollLeft = 120`)
     const scrollBefore = await chart.run(`${scroller}.scrollLeft`)
     const exposed = await dbox(chart, '[data-chart]')
     await chart.touch('touchStart', [[exposed.x + 195, exposed.y + 18]])

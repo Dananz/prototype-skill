@@ -930,21 +930,26 @@ export function OptionsLayer() {
   useEffect(() => {
     if (!st || !on || mode !== 'idle') return
     const doc = st.ownerDocument
-    let touched = false
+    let touchedSheet: string | null = null
     const resumePreview = () => {
       const key = optStore.get().open
       if (!narrow || !key || key === ASK || !spotsOf(st).some(sp => sp.key === key && optAct.reviewed(sp))) return false
-      touched = false
+      touchedSheet = null
       optAct.close()
       return true
     }
-    // The preview may scroll inside the design or on a wrapper around the mount.
-    const touch = (e: PointerEvent) => { touched = e.pointerType === 'touch' && st.contains(e.target as Node) }
+    // Only a gesture that started with this sheet open can dismiss it. Drawing option tiles
+    // can also resize the preview and move its scroll position as the sheet opens.
+    const touch = (e: PointerEvent) => {
+      touchedSheet = e.pointerType === 'touch' && st.contains(e.target as Node) ? optStore.get().open : null
+    }
     const scroll = (e: Event) => {
       const target = e.target as Node | null
-      if (touched && (target === doc || st.contains(target) || target?.contains(st))) resumePreview()
+      if (touchedSheet && touchedSheet === optStore.get().open &&
+          (target === doc || st.contains(target) || target?.contains(st))) resumePreview()
     }
     const click = (e: MouseEvent) => {
+      touchedSheet = null
       if (e.button !== 0 || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
       // The end of selecting words (a drag, a double-click) is no click on the element.
       if (doc.getSelection?.()?.isCollapsed === false || resumePreview()) return
