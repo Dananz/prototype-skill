@@ -32,7 +32,6 @@ Every `useTweaks` control is also a live option on the canvas. Put `data-tweak="
 | **Share / update / fork (only when user asks)** | Jump straight to **Share, Update, Fork** below | None for `share`, `share file`, `share update`, `fork` (`references/share.md` only for `share-repair`, viewer comments, or host setup) |
 | **New prototype (from scratch)** | **New Prototype Flow** below | `references/craft.md` (and `references/direction.md` for subagents; `references/intake.md` if brief is vague) |
 | **Redesign existing screen (Current first)** | Check `proto kit` first, then match `A:Current` (<2% error) | `references/current-match.md` |
-| **Unslop / polish / clean up a design** | **Comments & Edits** below | `references/unslop.md` (audit that design, fix only what it finds) |
 | **Specific features (only when needed)** | — | `references/rtl.md` (Hebrew/Arabic/Persian/Urdu), `references/images.md` (photo-led images), `references/tweaks.md` (`useTweaks`), `references/copy.md` (`useCopy`), `references/hints.md` (`useHints`), `references/motion.md` (`useMotion`), `references/designs.md` (`proto design`), `references/variants.md` (slots/`--from`/subagent table), `references/workflow.md` (picks/history/lifecycle), `references/build.md` (ship winner/snapshots), `references/shell-ui.md` (shell UI questions) |
 
 ---
@@ -85,15 +84,14 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 - Rules for every variant: `font('Family:wght@…')` from `../../fonts` (never restyle the shell via `@theme`), Phosphor icons (`@phosphor-icons/react`), Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, touch targets >=36 px (44 px primary), `h-full` or `min-h-full` (`<Fit>` for fixed-size screens), `data-opened-by` on popups/menus/drawers, and `data-diff` + `"New:"` in `about` for any added capability on a rearrangement.
 - Immediately run **one chained command**:
   ```sh
-  proto done <slug> && proto shoot <slug> --sheet && cat "<skill-dir>/references/unslop.md"
+  proto done <slug> && proto shoot <slug> --sheet
   ```
-  `proto done` refuses while a variant's files still show slop (`transition-all`, looping pulses, hover scale, gradient text, colored glows, tracked uppercase labels, off-scale spacing, `!`, emoji, hype words), listing file:line and the fix. Fix each, or keep one on purpose with a `slop-ok: <why>` comment on its line or the line above, and rerun.
   (Add `--theme dark` for dark mode; `--state <id>` works with `--sheet` when `brief.states` defines `states`; for one variant use `proto shoot <slug>/<letter>/<state>` or `--click "<css>"`.)
 
 ### Turn 4 & 5: Visual QA — Critic + 2 Defect Rounds + Recommend
 
 Never skip visual QA, contact sheets, critic, or perf checks:
-1. **Turn 4 (Critic + Round 1):** Inspect `<slug>-sheet.png` (open a single shot only for small details). Run the **Critic pass** (`references/craft.md` section 10: distinctive + right-for-subject scores, top 3 concrete fixes per direction, section-3 defaults, and the `references/unslop.md` audit). Apply Round 1 fixes across all affected variants in **one** edit pass, then run `proto shoot <slug> --sheet`.
+1. **Turn 4 (Critic + Round 1):** Inspect `<slug>-sheet.png` (open a single shot only for small details). Run the **Critic pass** (`references/craft.md` section 10: distinctive + right-for-subject scores, top 3 concrete fixes per direction, section-3 defaults). Apply Round 1 fixes across all affected variants in **one** edit pass, then run `proto shoot <slug> --sheet`.
 2. **Turn 5 (Round 2 + Finish):** Inspect the updated `<slug>-sheet.png`, apply Round 2 polish fixes (alignment, hierarchy, mobile 360 px fit, clipping, contrast), then run **one chained finish command**:
    ```sh
    proto shoot <slug> --sheet && proto done <slug> && proto recommend <slug> <number> --why "<<=140 chars>" 1 "<take <=70 chars>" 2 "<take>" …

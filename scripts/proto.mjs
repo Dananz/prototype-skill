@@ -14,8 +14,7 @@
 //             linked screens with one look); proto design <id>: its flows, screens, picks and <Go to> links;
 //             --flow "<name>" --screens a,b (move) | --rename "<flow>:<name>" | --drop <slug>
 //   proto done <slug>/<letter>[ …] | <slug>   that variant is built: the page drops its Building mark, and a comment
-//                                   answered with --until on it is done once nothing it waits on is building;
-//                                   refused while its files show slop (scripts/slop.mjs) not kept with `slop-ok: <why>`
+//                                   answered with --until on it is done once nothing it waits on is building
 //   proto shoot [route…] [--theme dark] [--focus] [--copy] [--options] [--click <css>]  screenshots, e.g. hero hero/A hero/A/open
 //             [--ref <png>]   instead, the variant's screen beside that screenshot of the real one
 //             [--as built]    with --ref: the png is the variant built in the codebase (<route>-vs-built.png)
@@ -130,7 +129,6 @@ import { ensureWarmChrome, stopWarmChrome } from './chrome.mjs'
 import { skillUpdate } from './self-update.mjs'
 import { legacySessions, locked as lockApp, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
-import { slopIn, slopReport } from './slop.mjs'
 import { importSession, untold } from './import.mjs'
 
 const SKILL = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -873,47 +871,11 @@ async function done() {
   const dir = sessionDir()
   need(dir)
   if (!args.length) die('which variant? proto done <slug>/<letter> (or <slug> for all of its variants)')
-  const slop = slopCheck(dir, args, readSession(dir)?.building)
-  // The instruction comes last: agents read this command's output through `tail -1`.
-  if (slop) die(`slop left (references/unslop.md):\n${slop}\nnot done: fix each sign above, or keep one on purpose with a \`slop-ok: <why>\` comment on its line or the line above, then run proto done again`)
   const ended = endBuilding(dir, args)
   // One line: agents read this command's output through `tail -1`.
   const { closed, pending, shared } = locked(dir, () => closeWaiting(dir))
   await reportShared(dir, shared, 'done')
   console.log(`${ended.length ? `built: ${ended.join(', ')}` : `nothing was building there (${args.join(', ')})`}${closed.length ? ` · closed ${closed.join(', ')}` : ''}${pending.length ? ` · assignment pending for ${pending.join(', ')} (run proto inbox)` : ''}`)
-}
-
-// The tells of a generated screen still in what this build wrote, as report lines, or ''. A
-// `<slug>/<letter>` is checked as named; a bare `<slug>` checks only its variants still marked
-// Building, so a follow-up isn't refused over designs approved earlier. Each variant's file and
-// the files it imports from its own prototype's folder are read (another prototype's files are
-// that one's); a variant still on its placeholder is skipped. Current (`isCurrent`) copies a real
-// product, whose look wins (craft.md), so its files are not checked, and a sign it already has
-// (the same sign on the same value) is the product's own wherever a new direction keeps it.
-function slopCheck(dir, refs, building = {}) {
-  const protos = join(dir, 'src', 'protos')
-  const byFile = new Map()
-  for (const ref of refs) {
-    const [slug, one] = ref.split('/')
-    const pdir = join(protos, slug || '')
-    if (!slug || !existsSync(join(pdir, 'meta.ts'))) continue
-    let meta = null
-    try { meta = readMeta(dir, slug) } catch { /* not plain JSON */ }
-    const letters = readdirSync(pdir).map(f => f.match(/^([A-Z]+)\.(?:tsx|jsx|vue)$/)).filter(Boolean).map(m => [m[1], join(pdir, m[0])])
-    const current = new Set(letters.filter(([l]) => isCurrent(meta?.variants?.[l])).map(([l]) => l))
-    const inside = f => !relative(pdir, f).startsWith('..')
-    const filesOf = list => list.flatMap(([, f]) => /^(\/\/|<!--) Placeholder while /.test(readFileSync(f, 'utf8')) ? [] : variantFiles(protos, f).map(x => x.file))
-    const theirs = new Set(filesOf(letters.filter(([l]) => current.has(l))))
-    const kept = new Set([...theirs].flatMap(f => slopIn(f, readFileSync(f, 'utf8')).map(h => `${h.sign}|${h.found}`)))
-    const built = l => one ? idOf(one) === l : `${slug}/${l}` in building
-    const own = filesOf(letters.filter(([l]) => !current.has(l) && built(l)))
-    for (const f of own) {
-      if (!inside(f) || theirs.has(f) || byFile.has(f)) continue
-      const hits = slopIn(f, readFileSync(f, 'utf8')).filter(h => !kept.has(`${h.sign}|${h.found}`))
-      if (hits.length) byFile.set(relative(dir, f).split(sep).join('/'), hits)
-    }
-  }
-  return slopReport(byFile)
 }
 
 // The Building marks among `building` that belong to each <slug>/<letter> (or every variant of a <slug>).
