@@ -196,6 +196,13 @@ export default function Variant() {
     await until(mobileFrame, `${design('long')} === 'false'`, 'the mouse press did not reach the phone preview footer')
     assert(await mobileFrame.run(`document.activeElement === ${footer}`), 'the mouse press did not move focus into the preview')
     await until(mobileFrame, drawerFits, 'moving focus from Tweaks into the phone preview dismissed the drawer')
+    // A swipe starting in the shell header is outside the preview, but is still a scroll gesture.
+    const headerY = await mobileFrame.run(`document.querySelector('[data-bar]').getBoundingClientRect().bottom - 8`)
+    await mobileFrame.touch('touchStart', [[195, headerY]])
+    await mobileFrame.touch('touchMove', [[195, headerY - 15]])
+    await mobileFrame.touch('touchMove', [[195, headerY - 30]])
+    await mobileFrame.touch('touchEnd', [])
+    assert(await mobileFrame.run(`document.querySelector('[data-pill-bar] [data-act=tweaks]').getAttribute('aria-expanded') === 'true'`), 'swiping outside the preview dismissed Tweaks')
     if (shots) await mobileFrame.screenshot(join(shots, 'tweaks-phone-preview-footer.png'))
     await click(mobileFrame, '[data-tweaks-close]')
     await until(mobileFrame, `!${drawer} && ${previewHeight} === ${height}`, 'closing the drawer did not restore the full preview')
