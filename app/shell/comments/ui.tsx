@@ -28,7 +28,6 @@ const PATHS: Record<string, string> = {
   plus: 'M12 6v12M6 12h12', up: 'M12 19V5M6 11l6-6 6 6', child: 'M18 4v8a4 4 0 0 1-4 4H6M10 12l-4 4 4 4', branch: 'M6 3v8a4 4 0 0 0 4 4h8M14 11l4 4-4 4',
   more: 'M9 9h11v11H9zM5 15V4h11', code: 'M9 7l-5 5 5 5M15 7l5 5-5 5',
   warn: 'M12 4l9.5 16h-19zM12 10v4.5M12 17.2v.1',
-  eraser: 'M8 20h12M5.5 14.5l9-9 5 5-9 9H9zM10 10l5 5',
   frame: 'M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3',
 }
 /** Phosphor's own files (see shell/ui.ts), for the ⋯ and the pick's check circle. */

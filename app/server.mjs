@@ -467,6 +467,9 @@ export function receive(data, root = dir, { check = false } = {}) {
       images,
     }
   })
+  // Unslop runs on a whole variant, so a request about highlighted words is not one (checked before Send marks anything).
+  const partial = list.findIndex(c => c.action === 'unslop' && c.target)
+  if (partial >= 0) throw bad(partial, ': unslop runs on a whole variant, not on part of it')
   // check: only whether the batch would be taken, with nothing written (Send checks before it marks
   // comments sent on the host).
   if (check) return { batch: null, comments: list }

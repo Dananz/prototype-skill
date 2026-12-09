@@ -32,6 +32,7 @@ Every `useTweaks` control is also a live option on the canvas. Put `data-tweak="
 | **Share / update / fork (only when user asks)** | Jump straight to **Share, Update, Fork** below | None for `share`, `share file`, `share update`, `fork` (`references/share.md` only for `share-repair`, viewer comments, or host setup) |
 | **New prototype (from scratch)** | **New Prototype Flow** below | `references/craft.md` (and `references/direction.md` for subagents; `references/intake.md` if brief is vague) |
 | **Redesign existing screen (Current first)** | Check `proto kit` first, then match `A:Current` (<2% error) | `references/current-match.md` |
+| **Unslop (only when the user names it, or `action: unslop`)** | Run it on a copy, never the variant itself. A general "polish" or "clean up" request is not one: it follows the normal flow | `references/unslop.md` |
 | **Specific features (only when needed)** | — | `references/rtl.md` (Hebrew/Arabic/Persian/Urdu), `references/images.md` (photo-led images), `references/tweaks.md` (`useTweaks`), `references/copy.md` (`useCopy`), `references/hints.md` (`useHints`), `references/motion.md` (`useMotion`), `references/designs.md` (`proto design`), `references/variants.md` (slots/`--from`/subagent table), `references/workflow.md` (picks/history/lifecycle), `references/build.md` (ship winner/snapshots), `references/shell-ui.md` (shell UI questions) |
 
 ---

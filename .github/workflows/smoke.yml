@@ -49,6 +49,8 @@ jobs:
         run: node --test .github/decision-unit-checks.mjs
       - name: File-based variant picks
         run: node --test .github/pick-file-variants-checks.mjs
+      - name: Unslop request, vendor and activation
+        run: node --test .github/unslop-checks.mjs
       - name: Self-update
         run: node --test .github/self-update-checks.mjs
       - name: Chrome profile cleanup
