@@ -102,6 +102,7 @@ test('proto done refuses a variant with slop and keeps it building', () => fixtu
   assert.match(r.stderr, /slop left/)
   assert.match(r.stderr, /src\/protos\/menu\/B\.tsx:2 {2}transition-all/)
   assert.match(r.stderr, /src\/protos\/menu\/data\.ts:1 {2}exclamation mark/)
+  assert.match(r.stderr.trim().split('\n').pop(), /^not done: fix each sign above.*slop-ok: <why>/)
   assert.deepEqual(building(dir).sort(), ['menu/A', 'menu/B'])
 }))
 
@@ -115,10 +116,32 @@ test('proto done passes once fixed or kept on purpose', () => fixture(({ dir, wr
 
 test('Current is not checked, and a sign it already has is the product\'s own', () => fixture(({ write, done }) => {
   write('A.tsx', 'export default () => <nav><p className="uppercase tracking-widest">Orders</p><div className="px-[9px] animate-pulse" /></nav>\n')
-  write('B.tsx', 'export default () => <nav><p className="uppercase tracking-widest">Orders</p><div className="px-[9px]" /></nav>\n')
+  write('B.tsx', 'export default () => <nav><p className="uppercase tracking-widest">Returns</p><div className="px-[9px]" /></nav>\n')
   assert.equal(done('menu').status, 0)
   write('B.tsx', 'export default () => <nav><div className="mt-[13px]" /></nav>\n')
-  assert.match(done('menu').stderr, /off-scale spacing: mt-\[13px\]/)
+  assert.match(done('menu/B').stderr, /off-scale spacing: mt-\[13px\]/)
+}))
+
+test('a bare slug checks only the variants still building; a named one is checked', () => fixture(({ dir, write, done }) => {
+  writeFileSync(join(dir, 'session.json'), JSON.stringify({ id: 'p-0000test', localUrl: 'http://example.test/app', building: { 'menu/C': 1 } }))
+  write('meta.ts', `export default ${JSON.stringify({ title: 'Menu', variants: { A: 'As built', B: 'Ledger', C: 'Board' } })}\n`)
+  write('A.tsx', 'export default () => <main className="animate-pulse" />\n')
+  write('B.tsx', 'export default () => <main className="transition-all" />\n')
+  write('C.tsx', 'export default () => <main className="transition-colors" />\n')
+  const r = done('menu')
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(done('menu/B').stderr, /B\.tsx:1 {2}transition-all/)
+}))
+
+test('files imported from another prototype are that one\'s, not checked here', () => fixture(({ dir, write, done }) => {
+  const other = join(dir, 'src', 'protos', 'home')
+  mkdirSync(other, { recursive: true })
+  writeFileSync(join(other, 'meta.ts'), `export default ${JSON.stringify({ title: 'Home', variants: { A: 'Old' } })}\n`)
+  writeFileSync(join(other, 'A.tsx'), 'export const Hero = () => <h1 className="animate-pulse">Hi</h1>\nexport default Hero\n')
+  write('A.tsx', 'export default () => <main />\n')
+  write('B.tsx', "import { Hero } from '../home/A'\nexport default () => <main><Hero /></main>\n")
+  const r = done('menu')
+  assert.equal(r.status, 0, r.stderr)
 }))
 
 test('a variant still on its placeholder is not checked', () => fixture(({ write, done }) => {

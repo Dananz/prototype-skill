@@ -873,8 +873,9 @@ async function done() {
   const dir = sessionDir()
   need(dir)
   if (!args.length) die('which variant? proto done <slug>/<letter> (or <slug> for all of its variants)')
-  const slop = slopCheck(dir, args)
-  if (slop) die(`slop left (references/unslop.md); fix each, or keep one on purpose with a \`slop-ok: <why>\` comment on its line or the line above, then run proto done again:\n${slop}`)
+  const slop = slopCheck(dir, args, readSession(dir)?.building)
+  // The instruction comes last: agents read this command's output through `tail -1`.
+  if (slop) die(`slop left (references/unslop.md):\n${slop}\nnot done: fix each sign above, or keep one on purpose with a \`slop-ok: <why>\` comment on its line or the line above, then run proto done again`)
   const ended = endBuilding(dir, args)
   // One line: agents read this command's output through `tail -1`.
   const { closed, pending, shared } = locked(dir, () => closeWaiting(dir))
@@ -882,12 +883,14 @@ async function done() {
   console.log(`${ended.length ? `built: ${ended.join(', ')}` : `nothing was building there (${args.join(', ')})`}${closed.length ? ` · closed ${closed.join(', ')}` : ''}${pending.length ? ` · assignment pending for ${pending.join(', ')} (run proto inbox)` : ''}`)
 }
 
-// The tells of a generated screen still in the variants of each <slug>/<letter> (or every variant
-// of a <slug>) and the files they import, as report lines, or ''. A variant still on its
-// placeholder is skipped. `Current` copies a real product, whose look wins (craft.md), so its files
-// are not checked, and a sign it already has (the same sign on the same value) is the product's
-// own wherever a new direction keeps it.
-function slopCheck(dir, refs) {
+// The tells of a generated screen still in what this build wrote, as report lines, or ''. A
+// `<slug>/<letter>` is checked as named; a bare `<slug>` checks only its variants still marked
+// Building, so a follow-up isn't refused over designs approved earlier. Each variant's file and
+// the files it imports from its own prototype's folder are read (another prototype's files are
+// that one's); a variant still on its placeholder is skipped. Current (`isCurrent`) copies a real
+// product, whose look wins (craft.md), so its files are not checked, and a sign it already has
+// (the same sign on the same value) is the product's own wherever a new direction keeps it.
+function slopCheck(dir, refs, building = {}) {
   const protos = join(dir, 'src', 'protos')
   const byFile = new Map()
   for (const ref of refs) {
@@ -897,13 +900,15 @@ function slopCheck(dir, refs) {
     let meta = null
     try { meta = readMeta(dir, slug) } catch { /* not plain JSON */ }
     const letters = readdirSync(pdir).map(f => f.match(/^([A-Z]+)\.(?:tsx|jsx|vue)$/)).filter(Boolean).map(m => [m[1], join(pdir, m[0])])
-    const current = new Set(letters.filter(([l]) => /^current\b/i.test(String(meta?.variants?.[l] ?? ''))).map(([l]) => l))
+    const current = new Set(letters.filter(([l]) => isCurrent(meta?.variants?.[l])).map(([l]) => l))
+    const inside = f => !relative(pdir, f).startsWith('..')
     const filesOf = list => list.flatMap(([, f]) => /^(\/\/|<!--) Placeholder while /.test(readFileSync(f, 'utf8')) ? [] : variantFiles(protos, f).map(x => x.file))
     const theirs = new Set(filesOf(letters.filter(([l]) => current.has(l))))
     const kept = new Set([...theirs].flatMap(f => slopIn(f, readFileSync(f, 'utf8')).map(h => `${h.sign}|${h.found}`)))
-    const own = filesOf(letters.filter(([l]) => !current.has(l) && (!one || idOf(one) === l)))
+    const built = l => one ? idOf(one) === l : `${slug}/${l}` in building
+    const own = filesOf(letters.filter(([l]) => !current.has(l) && built(l)))
     for (const f of own) {
-      if (theirs.has(f) || byFile.has(f)) continue
+      if (!inside(f) || theirs.has(f) || byFile.has(f)) continue
       const hits = slopIn(f, readFileSync(f, 'utf8')).filter(h => !kept.has(`${h.sign}|${h.found}`))
       if (hits.length) byFile.set(relative(dir, f).split(sep).join('/'), hits)
     }

@@ -107,7 +107,10 @@ export function slopIn(name, text) {
     }
 
     // Type
-    if (/(?<![\w-])uppercase\b/.test(code) && /(?<![\w-])tracking-(?:wider|widest|\[0?\.(?:[1-9]\d*)\d*em\])/.test(code)) add('tracked uppercase label', 'sentence case at normal tracking', code.match(/tracking-\S+/)[0])
+    {
+      const tracked = /(?<![\w-])uppercase\b/.test(code) && code.match(/(?<![\w-])tracking-(?:wider|widest|\[0?\.[1-9]\d*em\])/)
+      if (tracked) add('tracked uppercase label', 'sentence case at normal tracking', tracked[0])
+    }
     if (/text-transform\s*:\s*uppercase|textTransform\s*:\s*['"]uppercase/.test(code) && /letter-?spacing\s*:\s*['"]?0?\.(?:[1-9])\d*em/i.test(code)) add('tracked uppercase label', 'sentence case at normal tracking', 'uppercase + letter-spacing')
 
     // Spacing: off the 4px scale (2px nudges stay)
