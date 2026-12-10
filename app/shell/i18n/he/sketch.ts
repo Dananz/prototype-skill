@@ -3,6 +3,12 @@
 // {v}, {c}) as they are.
 export default {
   'Sketch a new layout': 'סקיצה של פריסה חדשה',
+  'Continue sketch': 'להמשיך את הסקיצה',
+  'Your sketch': 'הסקיצה שלך',
+  'Edit': 'עריכה',
+  'Show original': 'הצג את המקור',
+  'Show the variant as it is; the sketch is kept for next time': 'הצג את הגרסה כמו שהיא; הסקיצה נשמרת לפעם הבאה',
+  'Stop editing; the sketch stays on the variant until you send it, edit it or show the original': 'סיום עריכה; הסקיצה נשארת על הגרסה עד שתשלח, תערוך או תציג את המקור',
   'Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant': 'הזז, שנה גודל, שכפל, הסתר וצבע מחדש את חלקי הגרסה הזו ביד, ואז {agent} יבנה ממנה גרסה חדשה',
   'Build a new variant from my sketch of {v}': 'לבנות גרסה חדשה מהסקיצה שלי של {v}',
   'Sketch sent. A new variant is on its way.': 'הסקיצה נשלחה. גרסה חדשה בדרך.',
@@ -23,7 +29,6 @@ export default {
   'Change this color': 'שנה את הצבע הזה',
   'Show the last hidden part again': 'הצג שוב את החלק האחרון שהוסתר',
   'Reset': 'איפוס',
-  'Leave Sketch; the sketch is kept for next time': 'יציאה מסקיצה; הסקיצה נשמרת לפעם הבאה',
   'A sketch of this variant is already waiting. Delete it in Comments to send another.': 'סקיצה של הגרסה הזו כבר ממתינה. מחק אותה בתגובות כדי לשלוח אחרת.',
   'Build from sketch': 'לבנות מהסקיצה',
   'Optional: anything the agent should know about this layout': 'לא חובה: משהו שכדאי לדעת על הפריסה הזו',

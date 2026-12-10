@@ -101,9 +101,9 @@ export function createComments(host: Host, sessionId: string) {
       return i ? plain(i) : ''
     },
     setPlace(p: Parameters<typeof act.setPlace>[0]) {
-      // Going to another variant leaves sketch mode; its draft stays.
+      // Going to another variant leaves sketch mode (or a kept sketch); its draft stays.
       const s = sketch.get()
-      if (s.on && !(p && p.proto === s.proto && p.variant === s.variant)) sketch.stop()
+      if ((s.on || s.kept) && !(p && p.proto === s.proto && p.variant === s.variant)) sketch.stop()
       act.setPlace(p)
     },
     setInbox(inbox: Inbox | undefined) { store.set({ inbox }) },

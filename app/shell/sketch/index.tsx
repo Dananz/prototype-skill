@@ -41,6 +41,8 @@ const selOf = (list: One[]): Sel => {
 }
 export type SketchState = {
   on: boolean
+  /** Left with Done: the sketch stays drawn on the variant (not editable) until Edit or Show original. */
+  kept: boolean
   proto: string; variant: string
   h: History
   sel: Sel
@@ -55,7 +57,7 @@ export type SketchState = {
 }
 
 export function createSketch(host: Host, comments: Store, sessionId: string, stopOthers: () => void) {
-  let state: SketchState = { on: false, proto: '', variant: '', h: history(), sel: null, lost: 0, sending: false, error: '', asking: false, sent: false }
+  let state: SketchState = { on: false, kept: false, proto: '', variant: '', h: history(), sel: null, lost: 0, sending: false, error: '', asking: false, sent: false }
   const listeners = new Set<() => void>()
   const stage = createStage()
   const set = (patch: Partial<SketchState>) => { state = { ...state, ...patch }; listeners.forEach(l => l()) }
@@ -71,7 +73,7 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     } catch { /* storage blocked: the sketch lasts while the page does */ }
   }
   let picking: { base: History; lifted: History['now']; id: string } | null = null
-  const draw = () => { const m = mount(); if (m && state.on) stage.show(m, state.h.now) }
+  const draw = () => { const m = mount(); if (m && (state.on || state.kept)) stage.show(m, state.h.now) }
   /** One edit, as one step of undo. */
   const apply = (h: History, sel?: Sel) => {
     // A saved group left with one part (the others hidden or gone) is no group.
@@ -89,8 +91,8 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     /** Opens sketch mode on a variant (the one on screen), with its draft if there is one. */
     start(proto: string, variant: string) {
       stopOthers()
-      if (state.on) api.stop()
-      set({ on: true, proto, variant, sel: null, error: '', asking: false, sent: false, lost: 0, h: history() })
+      if (state.on || state.kept) api.stop()
+      set({ on: true, kept: false, proto, variant, sel: null, error: '', asking: false, sent: false, lost: 0, h: history() })
       let draft: ReturnType<typeof readDraft> = null
       try { draft = readDraft(localStorage.getItem(draftKey(sessionId, `${proto}/${variant}`))) } catch { /* none */ }
       draw()
@@ -112,11 +114,23 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       }
       attempt()
     },
-    /** Leaves sketch mode; the draft stays for next time. */
+    /** Leaves sketch mode and shows the variant as it is; the draft stays for next time. */
     stop() {
-      if (!state.on) return
+      if (!state.on && !state.kept) return
       stage.clear(mount())
-      set({ on: false, sel: null, asking: false, error: '' })
+      set({ on: false, kept: false, sel: null, asking: false, error: '' })
+    },
+    /** Done: leaves editing, and the sketch stays drawn on the variant (the draft is kept as it is). */
+    done() {
+      if (!state.on) return
+      if (!changed(state.h.now)) { api.stop(); return }
+      set({ on: false, kept: true, sel: null, asking: false, error: '' })
+      draw()
+    },
+    /** Whether a variant has a sketch kept from before (Decide says Continue sketch). */
+    hasDraft(proto: string, variant: string): boolean {
+      if (state.proto === proto && state.variant === variant && (state.on || state.kept)) return !!state.h.now.items.length
+      try { return !!readDraft(localStorage.getItem(draftKey(sessionId, `${proto}/${variant}`))) } catch { return false }
     },
     /** Leaves sketch mode and forgets the draft: the variant shows as it is. */
     cancel() {
@@ -130,7 +144,7 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       // Inside a group, Esc goes back out to the whole group first.
       if (state.sel && 'el' in state.sel && state.sel.inside) { set({ sel: { item: state.sel.inside } }); return true }
       if (state.sel) { set({ sel: null }); return true }
-      api.stop()
+      api.done()
       return true
     },
     select(sel: Sel) { set({ sel, error: '' }) },
@@ -405,6 +419,13 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     return () => removeEventListener('keydown', key, true)
   }, [s.on, api])
 
+  if (s.kept) return (
+    <div data-sketch-kept role="status" className="pointer-events-auto absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-black/10 bg-white p-1 text-zinc-900 shadow-lg shadow-black/10 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
+      <span className="flex items-center gap-1.5 px-2 text-[13px] font-semibold"><Icon name="sketch" className="size-4" />{t('Your sketch')}</span>
+      <button data-sketch-edit className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.start(s.proto, s.variant)}>{t('Edit')}</button>
+      <button data-sketch-original className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.stop()} title={t('Show the variant as it is; the sketch is kept for next time')}>{t('Show original')}</button>
+    </div>
+  )
   if (!s.on) return null
   const m = api.mount()
   if (!m) return null
@@ -771,7 +792,7 @@ function Bar({ api, s }: { api: SketchApi; s: SketchState }) {
         {hidden.length > 0 && <button className="h-8 shrink-0 rounded-lg px-2 text-xs text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.unhide(hidden.at(-1)!.id)} title={t('Show the last hidden part again')}>{tn(hidden.length, '{n} hidden', '{n} hidden')}</button>}
         <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.reset()} disabled={!s.h.now.items.length}>{t('Reset')}</button>
         <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.cancel()}>{t('Cancel')}</button>
-        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.stop()} title={t('Leave Sketch; the sketch is kept for next time')}>{t('Done')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.done()} title={t('Stop editing; the sketch stays on the variant until you send it, edit it or show the original')}>{t('Done')}</button>
         <button data-sketch-build className={`ms-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-40 ${PRIMARY}`} onClick={() => api.ask(!s.asking)} disabled={!any || pending || s.sending}
           title={pending ? t('A sketch of this variant is already waiting. Delete it in Comments to send another.') : undefined}>
           <Icon name="send" className="size-3.5" />{pending ? t('Requested') : t('Build from sketch')}

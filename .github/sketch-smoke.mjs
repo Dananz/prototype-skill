@@ -258,6 +258,17 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.equal(typeof (await run(`return document.__prototypeComments.sketch.get().sel?.item`)), 'string', 'Ctrl+click picks one alone')
     await page.key('g', ['Control', 'Shift'])
     assert.deepEqual(await sets(), [null, null], 'Ctrl+Shift+G ungroups')
+    // Done keeps the sketch drawn on the variant (not editable), with Edit and Show original.
+    const kept = () => run(`const m = document.__prototypeComments.mount(); return [document.__prototypeComments.sketch.get().on, !!document.querySelector('[data-sketch-kept]'), m.querySelectorAll('[data-sketch-item]').length, !!document.querySelector('[data-sketch-bar]')]`)
+    await run(`[...document.querySelectorAll('[data-sketch-bar] button')].find(b => b.textContent === 'Done').click()`)
+    assert.deepEqual(await kept(), [false, true, 2, false], 'Done leaves the sketch on the variant')
+    await shot('17-done-kept')
+    await run(`document.querySelector('[data-sketch-original]').click()`)
+    assert.deepEqual(await kept(), [false, false, 0, false], 'Show original takes it off')
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.__prototypeComments.sketch.get().h.now.items.length === 2)`)
+    await run(`[...document.querySelectorAll('[data-sketch-bar] button')].find(b => b.textContent === 'Done').click()`)
+    await run(`document.querySelector('[data-sketch-edit]').click(); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    assert.equal((await sketch()).length, 2, 'Edit opens it again as it was')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.

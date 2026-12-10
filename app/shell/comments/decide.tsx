@@ -201,7 +201,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       }}
       title={t('Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant', { agent })}
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
-      <Icon name="sketch" className="size-4" /><span className="flex-1">{t('Sketch a new layout')}</span>
+      <Icon name="sketch" className="size-4" /><span className="flex-1">{sketch.hasDraft(subject.proto, subject.variant) ? t('Continue sketch') : t('Sketch a new layout')}</span>
       {pending('sketch') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>}
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}

@@ -95,7 +95,10 @@ into a clean, aligned, pixel-exact variant.
      zooms at the pointer, and the wheel scrolls it.
 4. Every change is kept as a draft in the browser's `localStorage`, per session and variant
    (`proto-sketch:<session>:<route>`), so a reload or a closed tab does not lose it. **Done**
-   leaves and keeps the draft; **Reset** clears it as one undoable step; **Cancel** discards
+   stops editing and leaves the sketch drawn on the variant, with a small "Your sketch" bar:
+   **Edit** opens it again, **Show original** takes it off the page (the draft stays, and the
+   variant's Decide menu then says "Continue sketch"). Commenting, the copy picker or another
+   variant take it off the page the same way. Nothing is sent until **Build from sketch**; **Reset** clears it as one undoable step; **Cancel** discards
    it and leaves. The variant is untouched
    either way. When the variant changed in between, parts whose element no longer matches (by tag
    and text) are dropped and the toolbar says how many.
