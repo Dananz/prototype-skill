@@ -7,6 +7,8 @@ export default {
   'Build a new variant from my sketch of {v}': 'לבנות גרסה חדשה מהסקיצה שלי של {v}',
   'Sketch sent. A new variant is on its way.': 'הסקיצה נשלחה. גרסה חדשה בדרך.',
   'Sketch': 'סקיצה',
+  'Put back in this group': 'החזר לקבוצה הזו',
+  'Every color it shows. A canvas is recolored by tint; a WebGL canvas cannot be.': 'כל צבע שמוצג בו. קנבס נצבע בגוון; קנבס WebGL לא ניתן לצביעה.',
   'A sketch holds up to 200 parts.': 'סקיצה מכילה עד 200 חלקים.',
   'Redo': 'בצע שוב',
   'Select the part around it': 'בחר את החלק שמסביב',

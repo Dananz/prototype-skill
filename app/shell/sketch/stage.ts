@@ -13,7 +13,7 @@
 // over them, and `capture` draws them with the variant. Nothing in the design's own DOM changes
 // apart from one attribute on each hidden element.
 import { describe, find, zoomOf } from '../comments/dom'
-import type { Box, El, Item, Sketch } from './model'
+import type { Box, El, Item, Recolor, Sketch } from './model'
 
 const HIDDEN = 'data-sketch-hidden'
 const LAYER = 'data-sketch-layer'
@@ -42,10 +42,54 @@ export function toPage(mount: HTMLElement, b: Box): Box {
   return { x: fx + b.x * k, y: fy + b.y * k, w: b.w * k, h: b.h * k }
 }
 
-/** An element of the design, as an item's element: what it is and where it is written, and its box. */
+type R = { left: number; top: number; right: number; bottom: number; width: number; height: number }
+const REPLACED = new Set(['img', 'svg', 'canvas', 'video', 'input', 'textarea', 'select', 'button', 'iframe', 'hr', 'picture', 'object', 'embed'])
+// A color that shows: not transparent, and not fully see-through (rgba(…, 0) or color(… / 0)).
+const seen = (c: string) => !!c && c !== 'transparent' && !/,\s*0\)$/.test(c) && !/\/\s*0\)$/.test(c)
+/** Whether an element paints its own box: a fill, border, shadow or outline, or it is a control or an image. */
+function drawsBox(e: Element): boolean {
+  if (REPLACED.has(e.tagName.toLowerCase())) return true
+  const cs = e.ownerDocument.defaultView!.getComputedStyle(e)
+  if (seen(cs.backgroundColor) || cs.backgroundImage !== 'none' || cs.boxShadow !== 'none') return true
+  if (['Top', 'Right', 'Bottom', 'Left'].some(s => parseFloat(cs[`border${s}Width` as 'borderTopWidth']) > 0 && seen(cs[`border${s}Color` as 'borderTopColor']))) return true
+  return parseFloat(cs.outlineWidth) > 0 && cs.outlineStyle !== 'none' && seen(cs.outlineColor)
+}
+const union = (a: R | null, b: R | null): R | null => !a ? b : !b ? a : (() => {
+  const left = Math.min(a.left, b.left), top = Math.min(a.top, b.top), right = Math.max(a.right, b.right), bottom = Math.max(a.bottom, b.bottom)
+  return { left, top, right, bottom, width: right - left, height: bottom - top }
+})()
+/**
+ * The box of what an element visibly draws, in its document's px: its own box when it paints one,
+ * else the union of what its children and its text draw. A row that only lays out two panels is as
+ * wide as the two panels, not as the page.
+ */
+export function inkRect(e: Element): R | null {
+  const own = e.getBoundingClientRect()
+  if (!own.width && !own.height) return null
+  if (drawsBox(e)) return own
+  let ink: R | null = null
+  for (const n of e.childNodes) {
+    if (n.nodeType === 3 && n.textContent!.trim()) {
+      const range = e.ownerDocument.createRange(); range.selectNodeContents(n)
+      const r = range.getBoundingClientRect()
+      if (r.width && r.height) ink = union(ink, r)
+    } else if (n.nodeType === 1) ink = union(ink, inkRect(n as Element))
+  }
+  // Clipped contents show only inside the box.
+  if (ink && e.ownerDocument.defaultView!.getComputedStyle(e).overflow !== 'visible') {
+    const left = Math.max(ink.left, own.left), top = Math.max(ink.top, own.top), right = Math.min(ink.right, own.right), bottom = Math.min(ink.bottom, own.bottom)
+    ink = right > left && bottom > top ? { left, top, right, bottom, width: right - left, height: bottom - top } : null
+  }
+  return ink
+}
+
+/** An element of the design, as an item's element: what it is and where it is written, and the box of what it draws. */
 export function elOf(mount: HTMLElement, el: HTMLElement): El {
   const t = describe(mount, el)
-  return { selector: t.selector, ...(t.src ? { src: t.src } : {}), ...(t.component ? { component: t.component } : {}), tag: t.tag, text: t.text, rect: t.rect, ...(t.shoot ? { shoot: t.shoot } : {}), ...(t.within ? { within: t.within } : {}) }
+  // The described box is the element's own; the item's box is what it draws, in the same px.
+  const b = el.getBoundingClientRect(), ink = inkRect(el), k = b.width ? t.rect.w / b.width : 1
+  const rect = ink && b.width ? { x: Math.round(t.rect.x + (ink.left - b.left) * k), y: Math.round(t.rect.y + (ink.top - b.top) * k), w: Math.max(1, Math.round(ink.width * k)), h: Math.max(1, Math.round(ink.height * k)) } : t.rect
+  return { selector: t.selector, ...(t.src ? { src: t.src } : {}), ...(t.component ? { component: t.component } : {}), tag: t.tag, text: t.text, rect, ...(t.shoot ? { shoot: t.shoot } : {}), ...(t.within ? { within: t.within } : {}) }
 }
 export const findEl = (mount: HTMLElement, el: El) => find(mount, el)
 
@@ -106,43 +150,160 @@ function picture(el: HTMLElement): HTMLElement {
   return copy
 }
 
-/** The colors an element is drawn in, for the color well: each distinct one, most used first. */
+const RGB = /rgba?\([^)]*\)/g
+/** Every color written in a computed value (a gradient or a shadow can hold several), as hex. */
+const hexesIn = (v: string) => (v.match(RGB) ?? []).map(toHex).filter(Boolean) as string[]
+const rgbOf = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
+const hexOf = (c: number[]) => `#${c.map(n => Math.round(Math.max(0, Math.min(255, n))).toString(16).padStart(2, '0')).join('')}`
+
+/**
+ * A native control's own color (a slider, checkbox, radio, progress or meter): its accent color.
+ * 'auto' is the browser's own, which the page cannot read; Chrome's is about #0075ff, and #99c8ff
+ * in a dark color scheme. The swatch only has to stand for it: recoloring sets accent-color.
+ */
+function accentOf(e: Element, cs: CSSStyleDeclaration): string | null {
+  const tag = e.tagName.toLowerCase(), type = tag === 'input' ? (e as HTMLInputElement).type : ''
+  if (!['range', 'checkbox', 'radio'].includes(type) && tag !== 'progress' && tag !== 'meter') return null
+  return toHex(cs.accentColor) ?? (cs.colorScheme.includes('dark') ? '#99c8ff' : '#0075ff')
+}
+
+// Parts an element draws outside its own box model: ::before and ::after, and the parts of a
+// slider or a progress bar that a stylesheet styles (its thumb and track).
+const PART = /::(-webkit-slider-thumb|-webkit-slider-runnable-track|-moz-range-thumb|-moz-range-track|-moz-range-progress|-webkit-progress-bar|-webkit-progress-value|-moz-progress-bar|-webkit-meter-optimum-value|-webkit-meter-bar)$/
+const PART_PROPS = ['background-color', 'background-image', 'color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'box-shadow', 'outline-color', 'fill', 'stroke']
+/** The colored declarations of an element's parts: [pseudo-element, [property, value][]]. */
+function partsOf(e: Element): [string, [string, string][]][] {
+  const out: [string, [string, string][]][] = []
+  const win = e.ownerDocument.defaultView!
+  for (const ps of ['::before', '::after']) {
+    const cs = win.getComputedStyle(e, ps)
+    if (cs.content === 'none' || cs.content === 'normal') continue
+    const props = PART_PROPS.map(p => [p, cs.getPropertyValue(p)] as [string, string]).filter(([, v]) => hexesIn(v).length)
+    if (props.length) out.push([ps, props])
+  }
+  if (!['input', 'progress', 'meter'].includes(e.tagName.toLowerCase())) return out
+  const rules: CSSStyleRule[] = []
+  const collect = (list: CSSRuleList) => { for (const r of list) { if ('selectorText' in r) rules.push(r as CSSStyleRule); else if ('cssRules' in r) collect((r as CSSGroupingRule).cssRules) } }
+  for (const sheet of e.ownerDocument.styleSheets) { try { collect(sheet.cssRules) } catch { /* another origin's sheet */ } }
+  for (const r of rules) for (const sel of r.selectorText.split(',')) {
+    const m = sel.trim().match(PART)
+    if (!m) continue
+    const base = sel.trim().slice(0, -m[0].length)
+    try { if (base && !e.matches(base)) continue } catch { continue }
+    const props = PART_PROPS.map(p => [p, r.style.getPropertyValue(p)] as [string, string]).filter(([, v]) => hexesIn(v).length)
+    if (props.length) out.push([m[0], props])
+  }
+  return out
+}
+
+/** A canvas's main colors (what it draws, in a few buckets), for recoloring by tint. */
+function canvasColors(c: HTMLCanvasElement): string[] {
+  try {
+    const d = c.getContext('2d')?.getImageData(0, 0, c.width, c.height).data
+    if (!d) return []
+    const buckets = new Map<number, number[]>(), step = Math.max(4, Math.floor(d.length / 4 / 4000)) * 4
+    let n = 0
+    for (let i = 0; i < d.length; i += step) {
+      if (d[i + 3] < 128) continue
+      n++
+      const k = (d[i] >> 5) << 6 | (d[i + 1] >> 5) << 3 | d[i + 2] >> 5, b = buckets.get(k) ?? [0, 0, 0, 0]
+      b[0] += d[i]; b[1] += d[i + 1]; b[2] += d[i + 2]; b[3]++
+      buckets.set(k, b)
+    }
+    return [...buckets.values()].filter(b => b[3] >= n * 0.03).sort((a, b) => b[3] - a[3]).slice(0, 6).map(b => hexOf([b[0] / b[3], b[1] / b[3], b[2] / b[3]]))
+  } catch { return [] } // a tainted or WebGL canvas
+}
+
+/**
+ * Moves a canvas's pixels near each \`from\` color toward its \`to\`, more the nearer they are, so a
+ * gradient drawn in it changes as a whole.
+ */
+function tint(cv: HTMLCanvasElement, colors: Recolor[]) {
+  try {
+    const ctx = cv.getContext('2d')
+    if (!ctx || !cv.width || !cv.height) return
+    const img = ctx.getImageData(0, 0, cv.width, cv.height), d = img.data
+    const pairs = colors.map(c => [rgbOf(c.from), rgbOf(c.to)])
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue
+      const o = [d[i], d[i + 1], d[i + 2]], n = [...o]
+      for (const [f, t] of pairs) {
+        const w = Math.max(0, 1 - Math.hypot(o[0] - f[0], o[1] - f[1], o[2] - f[2]) / 110)
+        if (w) for (let j = 0; j < 3; j++) n[j] += w * (t[j] - f[j])
+      }
+      for (let j = 0; j < 3; j++) d[i + j] = Math.max(0, Math.min(255, n[j]))
+    }
+    ctx.putImageData(img, 0, 0)
+  } catch { /* a tainted canvas keeps its pixels */ }
+}
+
+/**
+ * The colors an element is drawn in, for the color well: each distinct one it shows, most used
+ * first. Gradients, shadows, ::before/::after, a slider's or checkbox's own color and what a canvas
+ * draws all count; a color an element has but never shows (the text color of a box with no text,
+ * the border color of a border with no width) does not.
+ */
 export function colorsOf(mount: HTMLElement, el: El): string[] {
   const node = findEl(mount, el)
   if (!node) return []
   const win = node.ownerDocument.defaultView!, count = new Map<string, number>()
+  const put = (hex: string | null, n = 1) => { if (hex) count.set(hex, (count.get(hex) ?? 0) + n) }
   const add = (e: Element) => {
     const cs = win.getComputedStyle(e)
     // Text color counts only where there is text: every element has one, most never show it.
     const text = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim())
+    const svg = e.namespaceURI === 'http://www.w3.org/2000/svg', tag = e.tagName.toLowerCase()
     for (const p of COLOR_PROPS) {
       if (p === 'color' && !text) continue
       // Fill and stroke draw only SVG shapes: a container's (or a line's fill) is never seen.
-      const svg = e.namespaceURI === 'http://www.w3.org/2000/svg', tag = e.tagName.toLowerCase()
       if ((p === 'fill' || p === 'stroke') && (!svg || tag === 'svg' || tag === 'g')) continue
       if (p === 'fill' && (tag === 'line' || tag === 'polyline')) continue
       if (p.startsWith('border') && parseFloat(cs.getPropertyValue(p.replace('color', 'width'))) === 0) continue
       if (p === 'outline-color' && cs.outlineStyle === 'none') continue
-      const hex = toHex(cs.getPropertyValue(p).trim())
-      if (hex) count.set(hex, (count.get(hex) ?? 0) + 1)
+      put(toHex(cs.getPropertyValue(p).trim()))
     }
+    for (const p of ['background-image', 'box-shadow', ...(text ? ['text-shadow'] : [])]) for (const h of hexesIn(cs.getPropertyValue(p))) put(h)
+    if (text && cs.textDecorationLine !== 'none') put(toHex(cs.textDecorationColor))
+    put(accentOf(e, cs), 2)
+    for (const [, props] of partsOf(e)) for (const [, v] of props) for (const h of hexesIn(v)) put(h)
+    if (tag === 'canvas') for (const h of canvasColors(e as HTMLCanvasElement)) put(h)
     for (const c of e.children) add(c)
   }
   add(node)
-  return [...count].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 8)
+  return [...count].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 24)
 }
 
-function paint(pic: HTMLElement, colors: { from: string; to: string }[]) {
+/**
+ * Recolors a picture: every color in every inline (computed) style, gradients and shadows
+ * included; the accent of native controls; ::before/::after and slider parts, by a rule scoped to
+ * the picture; and canvases, by tint. \`orig\` is the element the picture was made from.
+ */
+function paint(clone: HTMLElement, orig: Element, colors: Recolor[], scope: string) {
   if (!colors.length) return
-  const walk = (e: HTMLElement | SVGElement) => {
-    for (const p of COLOR_PROPS) {
-      const hex = toHex(e.style.getPropertyValue(p).trim())
-      const c = hex && colors.find(x => x.from === hex)
-      if (c) e.style.setProperty(p, c.to)
+  const map = new Map(colors.map(c => [c.from, c.to]))
+  const swap = (v: string) => v.replace(RGB, m => { const h = toHex(m); return h && map.has(h) ? map.get(h)! : m })
+  const win = orig.ownerDocument.defaultView!
+  let n = 0, css = ''
+  const walk = (o: Element, c: Element) => {
+    const st = (c as HTMLElement).style
+    for (let i = 0; i < st.length; i++) {
+      const p = st[i], v = st.getPropertyValue(p), next = swap(v)
+      if (next !== v) st.setProperty(p, next)
     }
-    for (const c of e.children) walk(c as HTMLElement)
+    const acc = accentOf(o, win.getComputedStyle(o))
+    if (acc && map.has(acc)) st.setProperty('accent-color', map.get(acc)!)
+    const parts = partsOf(o).map(([ps, props]) => [ps, props.map(([p, v]) => [p, swap(v)]).filter(([, v], i) => v !== props[i][1])] as const).filter(([, props]) => props.length)
+    if (parts.length) {
+      const id = `${scope}-${n++}`
+      c.setAttribute('data-sketch-part', id)
+      for (const [ps, props] of parts) css += `[data-sketch-part="${id}"]${ps}{${props.map(([p, v]) => `${p}:${v} !important`).join(';')}}`
+    }
+    if (o.tagName.toLowerCase() === 'canvas') tint(c as HTMLCanvasElement, colors)
+    for (let i = 0; i < o.children.length; i++) if (c.children[i]) walk(o.children[i], c.children[i])
   }
-  walk(pic)
+  walk(orig, clone)
+  // After the copy's own children, so the paths into it (twin) stay as they are.
+  if (css) { const s = clone.ownerDocument.createElement('style'); s.textContent = css; clone.appendChild(s) }
 }
 
 /**
@@ -151,7 +312,7 @@ function paint(pic: HTMLElement, colors: { from: string; to: string }[]) {
  * box, order and colors change as the user edits.
  */
 export function createStage() {
-  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[] }>()
+  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[] }>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
   let at: HTMLElement | null = null
@@ -180,14 +341,19 @@ export function createStage() {
           // A picture is taken of the element as it shows, not hidden.
           const was = node.hasAttribute(HIDDEN)
           if (was) node.removeAttribute(HIDDEN)
-          const pic = picture(node)
+          const clone = picture(node)
           if (was) node.setAttribute(HIDDEN, '')
-          paint(pic, it.colors ?? [])
+          paint(clone, node, it.colors ?? [], it.id)
+          // The picture is the box of what the element draws; the element sits in it at its offset.
+          const pic = mount.ownerDocument.createElement('div')
+          pic.appendChild(clone)
           c?.pic.remove()
-          c = { node, pic, colors, kind: it.kind, blank: [] }
+          c = { node, pic, clone, colors, kind: it.kind, blank: [] }
           cache.set(it.id, c)
         }
         const b = it.to!, r = it.el.rect
+        const full = node.getBoundingClientRect(), ink = inkRect(node) ?? full, k = ink.width ? r.w / ink.width : 1
+        Object.assign(c.clone.style, { position: 'absolute', margin: '0', left: `${(full.left - ink.left) * k}px`, top: `${(full.top - ink.top) * k}px`, width: `${full.width * k}px`, height: `${full.height * k}px`, boxSizing: 'border-box' })
         Object.assign(c.pic.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${r.w}px`, height: `${r.h}px`, boxSizing: 'border-box', transformOrigin: '0 0', transform: `scale(${b.w / r.w}, ${b.h / r.h})` })
         c.pic.dataset.sketchItem = it.id
         layer.appendChild(c.pic)
@@ -201,7 +367,7 @@ export function createStage() {
         if (c.kind !== 'move') continue
         for (const n of nowHidden) {
           if (n === c.node || !c.node.contains(n)) continue
-          const b = twin(c.node, c.pic, n)
+          const b = twin(c.node, c.clone, n)
           if (b) { b.style.visibility = 'hidden'; c.blank.push(b) }
         }
       }
@@ -253,17 +419,18 @@ function twin(from: Element, pic: Element, node: Element): HTMLElement | null {
  * The part of a moved group under a page point: the smallest element inside the group's element
  * whose box, as the group's picture draws it, holds the point.
  */
-export function partAt(mount: HTMLElement, group: Item, x: number, y: number): HTMLElement | null {
+export function partAt(mount: HTMLElement, group: Item, x: number, y: number, skip: Set<Element> = new Set()): HTMLElement | null {
   const node = findEl(mount, group.el)
   if (!node || !group.to) return null
-  const b = toPage(mount, group.to), r = node.getBoundingClientRect()
+  const b = toPage(mount, group.to), r = inkRect(node) ?? node.getBoundingClientRect()
   // The point as a point on the group's own element, where it is in the design.
   const px = r.left + (x - b.x) / b.w * r.width, py = r.top + (y - b.y) / b.h * r.height
   let best: HTMLElement | null = null
   for (const e of node.querySelectorAll('*')) {
     const h = designAt(mount, e)
-    if (!h || h === node || !node.contains(h)) continue
-    const q = h.getBoundingClientRect()
+    // Parts already taken out (or hidden) are holes in the group's picture; the group itself is not.
+    if (!h || h === node || !node.contains(h) || [...skip].some(s => s !== node && s.contains(h))) continue
+    const q = inkRect(h) ?? h.getBoundingClientRect()
     if (q.width && q.height && px >= q.left && px <= q.right && py >= q.top && py <= q.bottom) best = h
   }
   return best
@@ -279,11 +446,36 @@ export function designAt(mount: HTMLElement, el: Element | null): HTMLElement | 
   return h
 }
 
+/** Whether an element paints at a point of its document: its own box, its text, or a child's (not one in `skip`). */
+function paintsAt(e: Element, px: number, py: number, skip: Set<Element>): boolean {
+  if (skip.has(e)) return false
+  const r = e.getBoundingClientRect(), on = px >= r.left && px <= r.right && py >= r.top && py <= r.bottom
+  if (on && drawsBox(e)) return true
+  for (const n of e.childNodes) {
+    if (n.nodeType === 3 && n.textContent!.trim()) {
+      const range = e.ownerDocument.createRange(); range.selectNodeContents(n)
+      for (const q of range.getClientRects()) if (px >= q.left && px <= q.right && py >= q.top && py <= q.bottom) return true
+    } else if (n.nodeType === 1 && paintsAt(n as Element, px, py, skip)) return true
+  }
+  return false
+}
+
+/**
+ * The picture under a page point: the topmost one that draws something there. A big picture with
+ * empty space does not hide the ones under it; a part taken out of a group leaves a hole in it.
+ */
 export const itemAtPoint = (items: Item[], mount: HTMLElement, x: number, y: number): Item | null => {
   const shown = items.filter(i => i.kind !== 'hide').sort((a, b) => b.z - a.z)
+  const taken = new Set(items.filter(i => i.kind !== 'copy').map(i => findEl(mount, i.el)).filter(Boolean) as Element[])
   for (const it of shown) {
     const b = toPage(mount, it.to!)
-    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return it
+    if (!(x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) continue
+    const node = findEl(mount, it.el)
+    if (!node) return it
+    const ink = inkRect(node) ?? node.getBoundingClientRect()
+    const px = ink.left + (x - b.x) / b.w * ink.width, py = ink.top + (y - b.y) / b.h * ink.height
+    const skip = it.kind === 'copy' ? new Set<Element>() : new Set([...taken].filter(n => n !== node))
+    if (paintsAt(node, px, py, skip)) return it
   }
   return null
 }

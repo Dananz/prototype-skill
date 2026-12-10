@@ -27,6 +27,10 @@ export default function Panel() {
       </section>
       <section style={{ background: '#151922', borderRadius: 12, padding: 20 }}><Meter /></section>
     </div>
+    <div style={{ marginTop: 360, display: 'flex', gap: 24, alignItems: 'center' }}>
+      <input className="fad" type="range" defaultValue={60} style={{ accentColor: '#e8b04a' }} />
+      <div className="grad" style={{ width: 120, height: 14, borderRadius: 7, background: 'linear-gradient(90deg, #3fbf7f, #e05a4a)' }} />
+    </div>
   </div>
 }
 `
@@ -51,7 +55,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     if (!f) return { x: r.left, y: r.top, w: r.width, h: r.height }
     const o = f.getBoundingClientRect(), k = o.width / f.offsetWidth
     return { x: o.left + r.left * k, y: o.top + r.top * k, w: r.width * k, h: r.height * k }`)
-  const sketch = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ id: i.id, kind: i.kind, text: i.el.text, to: i.to, colors: i.colors }))`)
+  const sketch = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ id: i.id, kind: i.kind, text: i.el.text, to: i.to, colors: i.colors, in: i.in }))`)
   try {
     // Opened from the variant's menu.
     // Each step is also kept as a picture in the evidence folder (the PR's screenshots and recording).
@@ -111,6 +115,78 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.ok(items[1].to.x > items[0].to.x + items[0].to.w, 'the part is outside its group now')
     assert.equal(await run(`const m = document.__prototypeComments.mount(); return m.querySelector('[data-sketch-item="s1"]').querySelectorAll('[style*="visibility: hidden"]').length > 0`), true, 'the group picture leaves its spot empty')
     await shot('10-part-out')
+    // Dropped back on its group, the part is in it again, where it was dropped, and moves with it.
+    await page.drag([g.x + dx + 300, g.y + dy], [g.x + dx + 24, g.y + dy])
+    items = await sketch()
+    assert.equal(items[1].in, items[0].id, JSON.stringify(items))
+    const before = items
+    await page.drag([g.x + 6, g.y + 6], [g.x + 6, g.y - 94])
+    items = await sketch()
+    assert.equal(items[0].to.y - before[0].to.y, items[1].to.y - before[1].to.y, 'the part moved with its group')
+    assert.ok(items[0].to.y < before[0].to.y, JSON.stringify([before, items]))
+    await shot('11-regrouped')
+    await run(`document.__prototypeComments.sketch.cancel()`)
+
+    // A row that only lays out the two panels is as wide as them, not as the page.
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    const osc2 = await boxOf('.osc'), meterBox = await boxOf('.meter')
+    await page.press(osc2.x + 6, osc2.y + 6)
+    const selW = () => run(`const r = document.querySelector('[data-sketch-sel]')?.getBoundingClientRect(); return r ? Math.round(r.width) : 0`)
+    for (let i = 0; i < 4 && await selW() < osc2.w * 1.3; i++) await run(`document.querySelector('[aria-label="Select the part around it"]').click()`)
+    const rowW = await selW(), rowFull = await run(`const r = document.__prototypeComments.mount().querySelector('.osc').parentElement.getBoundingClientRect(), f = document.querySelector('[data-view] iframe'); return r.width * f.getBoundingClientRect().width / f.offsetWidth`)
+    assert.ok(rowW > osc2.w * 1.3 && rowW < meterBox.x + meterBox.w + 40 - osc2.x + 6, `the row's box is what it draws: ${rowW} of ${rowFull}`)
+    assert.ok(rowW < rowFull * 0.6, `not the row's whole width: ${rowW} of ${rowFull}`)
+    // The middle of an edge changes one side only.
+    const e = await run(`const r = document.querySelector('[data-sketch-handle=e]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }`)
+    await page.drag([e.x, e.y], [e.x - 60, e.y])
+    items = await sketch()
+    assert.ok(items[0].to.w < items[0].to.h * 10 && Math.abs(items[0].to.w - (rowW - 60) / (rowW / (await run(`return document.__prototypeComments.sketch.get().h.now.items[0].el.rect.w`)))) < 4, JSON.stringify(items[0]))
+    assert.equal(items[0].to.h, await run(`return document.__prototypeComments.sketch.get().h.now.items[0].el.rect.h`), 'the height stays')
+    await shot('12-edge')
+    await run(`document.__prototypeComments.sketch.cancel()`)
+
+    // A picture's empty space does not hide the one under it: the click goes to what is drawn there.
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    const ms = await boxOf('.meter')
+    await page.drag([ms.x + ms.w / 2, ms.y + 10], [ms.x + ms.w / 2 + 500, ms.y + 210])
+    const under = await run(`const r = document.__prototypeComments.mount().querySelector('[data-sketch-item="s1"]').getBoundingClientRect(), f = document.querySelector('[data-view] iframe'), o = f.getBoundingClientRect(), k = o.width / f.offsetWidth; return { x: o.left + r.left * k, y: o.top + r.top * k, w: r.width * k, h: r.height * k }`)
+    const kn = await boxOf('.knob:nth-child(2)'), label = await boxOf('.knob:nth-child(2) span')
+    // The knob's box is wider than its label: left of the label, under the dial, it draws nothing.
+    const blank = { x: kn.x + 2, y: label.y - 2 }
+    await page.drag([kn.x + kn.w / 2, kn.y + 10], [under.x + under.w / 2 - (blank.x - kn.x) + (kn.w / 2), under.y + under.h / 2 - (blank.y - kn.y) + 10])
+    items = await sketch()
+    assert.equal(items.length, 2)
+    const kp = await run(`const r = document.__prototypeComments.mount().querySelector('[data-sketch-item="s2"]').getBoundingClientRect(), f = document.querySelector('[data-view] iframe'), o = f.getBoundingClientRect(), k = o.width / f.offsetWidth; return { x: o.left + r.left * k, y: o.top + r.top * k }`)
+    const at = { x: kp.x + 2, y: kp.y + (blank.y - kn.y) }
+    assert.ok(at.x > under.x && at.x < under.x + under.w && at.y > under.y && at.y < under.y + under.h, "the knob's empty corner is over the meter")
+    // Nothing selected, so no handles are in the way.
+    await run(`document.__prototypeComments.sketch.select(null)`)
+    await page.press(at.x, at.y)
+    assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: 's1' }, 'the meter under the empty corner is selected')
+    await page.press(kp.x + kn.w / 2, kp.y + 10)
+    assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: 's2' }, 'the dial itself is the knob')
+    await run(`document.__prototypeComments.sketch.cancel()`)
+
+    // Every color an element shows can change: gradient stops, a slider's own color, a canvas's pixels.
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    const swatches = () => run(`return [...document.querySelectorAll('[data-sketch-color]')].map(b => b.dataset.sketchColor)`)
+    const recolor = (from, to) => run(`const k = document.__prototypeComments.sketch; k.recolorLive(${JSON.stringify(from)}, ${JSON.stringify(to)}); k.recolorEnd()`)
+    const gr = await boxOf('.grad')
+    await page.press(gr.x + gr.w / 2, gr.y + gr.h / 2)
+    assert.ok((await swatches()).includes('#3fbf7f') && (await swatches()).includes('#e05a4a'), 'both gradient stops: ' + await swatches())
+    await recolor('#3fbf7f', '#4060ff')
+    assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /64, 96, 255/)
+    const fd = await boxOf('.fad')
+    await page.press(fd.x + 4, fd.y + fd.h / 2)
+    assert.ok((await swatches()).includes('#e8b04a'), "the slider's own color: " + await swatches())
+    await recolor('#e8b04a', '#ff00aa')
+    assert.equal(await run(`return [...document.__prototypeComments.mount().querySelectorAll('[data-sketch-item] input[type=range]')].map(e => e.style.accentColor).join()`), 'rgb(255, 0, 170)')
+    const mt = await boxOf('.meter')
+    await page.press(mt.x + mt.w / 2, mt.y + mt.h - 10)
+    assert.ok((await swatches()).includes('#3fbf7f'), "what the canvas draws: " + await swatches())
+    await recolor('#3fbf7f', '#4060ff')
+    assert.equal(await run(`const c = [...document.__prototypeComments.mount().querySelectorAll('[data-sketch-item] canvas')].at(-1); return [...c.getContext('2d').getImageData(9, 100, 1, 1).data].slice(0, 3).join()`), '64,96,255')
+    await shot('13-colors')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
     // Again, and send: one request with the sketch and both pictures.

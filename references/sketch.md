@@ -30,6 +30,8 @@ a new design.
    - A group and a part of it can both be items: the user moved the group, then took a part out of
      it. Every `to` is on the stage, not relative to the group. The part leaves the group (its spot
      in the group is empty in `after.png`); the rest of the group moves as the group's item says.
+     A part with `in` was put back in that group at its new spot: build it inside the group, in
+     the order and place its `to` shows.
    - A recolor maps to the nearest existing token or role. Add a new token only when none is
      close. Text and controls still meet WCAG AA.
    - Untouched items stay as they are, apart from moving out of the way of the new arrangement.

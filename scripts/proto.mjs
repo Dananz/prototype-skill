@@ -3252,7 +3252,8 @@ function sketchLines(sketch) {
     const sign = v => `${v >= 0 ? '+' : ''}${v}`
     const moved = dx || dy ? `moved ${sign(dx)},${sign(dy)}` : 'not moved'
     const sized = it.to.w !== r.w || it.to.h !== r.h ? `, resized ${r.w}x${r.h} -> ${it.to.w}x${it.to.h} (${Math.round(it.to.w / r.w * 100)}%)` : ''
-    lines.push(`${it.id} ${name(it.el)} ${moved}${sized}: ${at(r)} -> ${at(it.to)}${colorsOf(it)}`)
+    const group = it.in ? `, part of ${it.in}'s group (moves with it)` : ''
+    lines.push(`${it.id} ${name(it.el)} ${moved}${sized}: ${at(r)} -> ${at(it.to)}${group}${colorsOf(it)}`)
   }
   return lines
 }

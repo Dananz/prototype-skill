@@ -47,21 +47,31 @@ into a clean, aligned, pixel-exact variant.
    the optional Unslop row (`app/shell/comments/decide.tsx`).
 2. The canvas enters sketch mode: a toolbar appears over the canvas and hovering outlines the
    element under the pointer, the same element the comment layer would pick. **Parent** (in the
-   toolbar) climbs from a knob to the group around it.
+   toolbar) climbs from a knob to the group around it. An element's box is what it draws: its own
+   box when it paints one (a fill, border, shadow or outline, or a control or image), otherwise the
+   box around what its children and text draw. A row that only lays out two panels is as wide as
+   the two panels, not the page. A click goes to the picture that draws at that spot: the empty
+   corner of one picture does not hide the picture under it.
 3. Edit the selected element:
    - **Move:** drag it, or use the arrow keys (1 px, Shift for 10 px).
-   - **Resize:** corner handles. The element is scaled, so a knob stays round and its drawing stays
-     sharp; the aspect ratio is kept unless Shift is held.
+   - **Resize:** corner handles scale the element, so a knob stays round and its drawing stays
+     sharp; the aspect ratio is kept unless Shift is held. The handle in the middle of an edge
+     changes that side only (width or height).
    - **Duplicate:** Ctrl+D or the toolbar. The copy lands 16 px down and right of the original.
    - **Hide:** Delete or the toolbar. The toolbar counts hidden parts and shows the last one again.
    - **Order:** `[` and `]`, or the toolbar, send backward or bring forward.
-   - **Recolor:** the toolbar shows up to eight colors the selected element visibly uses (text
+   - **Recolor:** the toolbar shows every color the selected element visibly uses (up to 24, in a
+     row that scrolls): gradient stops and shadows, a slider's or checkbox's own color, the thumb
+     and track of a styled slider, ::before and ::after, and the main colors a 2D canvas draws (text
      color only where there is text, fill and stroke only on SVG shapes); clicking one opens the
      system color picker.
    - **Parts of a moved group:** a moved group is one thing; a click selects and drags all of it.
      A double-click (or Ctrl+click) goes in and selects the part under the pointer, which can then
      be dragged out, resized, hidden or recolored on its own; its spot in the group is left empty.
      The group shows a dashed outline while you are in it, and Esc or Parent goes back out to it.
+     Dragged back onto its group (the group lights up: "Put back in this group"), a part is in the
+     group again where it was dropped: it moves and scales with the group, and a click on it
+     selects the group. Dropped anywhere else, it is on its own.
      A name chip on the selection says what it is (the component, and its text).
    - Undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y); one drag is one step.
    - The canvas still moves as it does outside Sketch: the middle button drags it, Ctrl + wheel
@@ -98,8 +108,12 @@ edge. Instead each edited element is **lifted**:
   inert. It is placed at the item's box, and resized with `transform: scale()` from its top left.
 - A duplicate is another picture of the same element. Pictures are pictures, not working
   controls; the handoff says a copy is "another" instance of its original.
-- Recolor rewrites the chosen color wherever it appears in the picture's inline styles. The
-  handoff records the user's intent (from and to colors), not which property showed it.
+- Recolor rewrites the chosen color wherever it appears in the picture's inline styles, gradients
+  and shadows included. A native control's color is its `accent-color`. Pseudo-element parts
+  (::before, ::after, slider thumbs and tracks) are recolored by a rule scoped to the picture. A
+  2D canvas is tinted: pixels near the chosen color move toward the new one, more the nearer they
+  are. A WebGL or cross-origin canvas keeps its pixels. The handoff records the user's intent
+  (from and to colors), not which property showed it.
 - Order is the picture's `z-index` in the layer.
 
 Pictures are cached per item and redrawn only when the element or its colors change.
@@ -122,7 +136,8 @@ paused (the variant as it is), after with it shown.
 (`app/server.mjs`, `ACTIONS`). It is a whole-variant action (no target, point or region), deduped
 like the other optional actions while one is pending, and listed in status. The server keeps only
 known fields (`sketchOf`): up to 200 items, ids `s1`, `s2`..., boxes with positive sizes, hex
-colors, and a copy that names an item of the same sketch. The comment carries:
+colors, a copy that names an item of the same sketch, and a part (`in`) that names a moved item
+of the same sketch as its group. The comment carries:
 
 ```json
 {

@@ -180,3 +180,29 @@ test('a part taken out of a moved group starts where the group shows it', () => 
   assert.deepEqual(M.lift(M.empty(), fader)[0].items[0].to, fader.rect)
   assert.deepEqual(M.payload(s, { w: 1000, h: 800 }).items.map(i => i.id), [g, p])
 })
+
+test('a part dropped back on its group moves and scales with it, and the request says so', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  const fader = { selector: ':scope > div > section:nth-child(3) > input:nth-child(4)', tag: 'input', text: '', rect: { x: 350, y: 120, w: 20, h: 60 } }
+  let s = M.empty(), g, p
+  ;[s, g] = M.lift(s, panel)
+  ;[s, p] = M.lift(s, fader, s.items[0])
+  s = M.place(s, p, { x: 250, y: 130, w: 20, h: 60 })
+  s = M.attach(s, p, g)
+  assert.equal(s.items.find(i => i.id === p).in, g)
+  assert.ok(s.items.find(i => i.id === p).z > s.items.find(i => i.id === g).z, 'drawn over its group')
+  // The group moves by 100,50 and doubles: the part keeps its place in it.
+  s = M.place(s, g, { x: 300, y: 150, w: 400, h: 200 })
+  assert.deepEqual(s.items.find(i => i.id === p).to, { x: 400, y: 210, w: 40, h: 120 })
+  const sent = M.payload(s, { w: 1000, h: 800 })
+  assert.equal(sent.items.find(i => i.id === p).in, g)
+  const kept = sketchOf({ stage: { w: 1000, h: 800 }, items: sent.items })
+  assert.equal(kept.items.find(i => i.id === p).in, g)
+  // Dropped elsewhere, it is on its own again; a group that is gone frees its parts.
+  assert.equal(M.attach(s, p).items.find(i => i.id === p).in, undefined)
+  assert.equal(M.remove(s, g).items.find(i => i.id === p)?.in, undefined)
+  // The server refuses a part of a group that is not a moved item of the same sketch.
+  const one = sent.items.find(i => i.id === p)
+  assert.equal(sketchOf({ stage: { w: 1000, h: 800 }, items: [one] }), false)
+  assert.equal(sketchOf({ stage: { w: 1000, h: 800 }, items: [{ ...one, in: one.id }] }).items[0].in, undefined, 'a part is not in itself')
+})

@@ -22,6 +22,8 @@ export type Item = {
   of?: string
   /** Order among the pictures: higher is drawn over lower. */
   z: number
+  /** A part taken out of a moved group and put back in it: it moves and scales with that group. */
+  in?: string
   colors?: Recolor[]
 }
 export type Sketch = { items: Item[]; next: number }
@@ -56,8 +58,30 @@ export function lift(s: Sketch, el: El, group?: Item | null): [Sketch, string] {
   return [{ items: [...s.items, { id, kind: 'move', el, to: at, z: top(s) + 1 }], next: s.next + 1 }, id]
 }
 
-/** Puts an item at a box (moved, resized or both). */
-export const place = (s: Sketch, id: string, to: Box): Sketch => ({ ...s, items: s.items.map(i => i.id === id && i.kind !== 'hide' ? { ...i, to: round(to) } : i) })
+/** Puts an item at a box (moved, resized or both). Parts put back in it move and scale with it. */
+export function place(s: Sketch, id: string, to: Box): Sketch {
+  const was = s.items.find(i => i.id === id)?.to
+  const sx = was ? to.w / (was.w || 1) : 1, sy = was ? to.h / (was.h || 1) : 1
+  return {
+    ...s, items: s.items.map(i => {
+      if (i.id === id && i.kind !== 'hide') return { ...i, to: round(to) }
+      if (was && i.in === id && i.to) return { ...i, to: round({ x: to.x + (i.to.x - was.x) * sx, y: to.y + (i.to.y - was.y) * sy, w: i.to.w * sx, h: i.to.h * sy }) }
+      return i
+    }),
+  }
+}
+
+/** Puts a part back in a moved group (drawn over it), or takes it out again (`group` undefined). */
+export function attach(s: Sketch, id: string, group?: string): Sketch {
+  const g = group ? s.items.find(i => i.id === group && i.kind === 'move') : undefined
+  return {
+    ...s, items: s.items.map(i => {
+      if (i.id !== id || i.kind !== 'move' || i.in === g?.id) return i
+      const { in: _, ...rest } = i
+      return g ? { ...rest, in: g.id, z: Math.max(i.z, g.z + 1) } : rest
+    }),
+  }
+}
 
 /** Another copy of an item, offset so both show. */
 export function duplicate(s: Sketch, id: string, offset = 16): [Sketch, string | null] {
@@ -76,7 +100,8 @@ export function remove(s: Sketch, id: string): Sketch {
   const it = s.items.find(i => i.id === id)
   if (!it) return s
   if (it.kind === 'copy') return { ...s, items: s.items.filter(i => i !== it) }
-  return { ...s, items: s.items.map(i => i === it ? { id: i.id, kind: 'hide' as const, el: i.el, z: i.z } : i) }
+  // Parts put back in it are on their own again.
+  return { ...s, items: s.items.map(i => i === it ? { id: i.id, kind: 'hide' as const, el: i.el, z: i.z } : i.in === id ? (({ in: _, ...rest }) => rest)(i) : i) }
 }
 
 /** Hides an element that was not lifted yet. */
@@ -134,13 +159,14 @@ export const redo = (h: History): History => h.future.length ? { past: [...h.pas
 
 /** What is sent: the stage it was drawn on and the items that change something, in order. */
 export function payload(s: Sketch, stage: { w: number; h: number }) {
-  const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id))
+  const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id || c.in === i.id))
   return {
     stage: { w: Math.max(1, Math.round(stage.w)), h: Math.max(1, Math.round(stage.h)) },
     items: items.map(i => ({
       id: i.id, kind: i.kind, el: i.el,
       ...(i.to ? { to: round(i.to) } : {}),
       ...(i.of ? { of: i.of } : {}),
+      ...(i.in && items.some(g => g.id === i.in) ? { in: i.in } : {}),
       z: i.z,
       ...(i.colors?.length ? { colors: i.colors } : {}),
     })),
@@ -167,5 +193,6 @@ export function readDraft(raw: string | null): Sketch | null {
 export function restore(s: Sketch, found: (el: El) => { tag: string; text: string } | null): { sketch: Sketch; lost: number } {
   const ok = new Set(s.items.filter(i => { const f = found(i.el); return !!f && f.tag === i.el.tag && f.text === i.el.text }).map(i => i.id))
   const items = s.items.filter(i => ok.has(i.id) && (i.kind !== 'copy' || ok.has(i.of!)))
+    .map(i => i.in && !ok.has(i.in) ? (({ in: _, ...rest }) => rest)(i) : i)
   return { sketch: { ...s, items }, lost: s.items.length - items.length }
 }
