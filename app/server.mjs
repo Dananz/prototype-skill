@@ -291,7 +291,7 @@ function polishChoice(root) {
 
 // A request about part of a variant: highlighted words, or a legacy Unslop with a point or region.
 const partOf = c => !!(c.target || (c.action === 'unslop' && (c.point || c.region)))
-const LASTING = new Set(['try-it', 'copy-options', 'unslop', 'option', 'copy', 'more-options', 'to-prototype', 'ask-options'])
+const LASTING = new Set(['try-it', 'copy-options', 'unslop', 'sketch', 'option', 'copy', 'more-options', 'to-prototype', 'ask-options'])
 /** Where the inbox stands, for the page: what waits, whether an agent is listening, the batches' states. */
 export function inboxStatus() {
   // A background waiter of any conversation (one file each), or a session app's one from before.
@@ -389,7 +389,43 @@ const fromOf = f => ({ share: f.share, version: f.version, viewer: f.viewer, nam
 // the element of the line it changes. More variants is the one made on a prototype (route <slug>),
 // with how many.
 // Fix before sharing is asked from a share review: the owner's words and what the review found.
-const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'copy', 'try-it', 'copy-options', 'unslop', 'share-fix', 'share-repair', 'build-screen', 'map-note', 'add-link', 'build-design', 'option', 'more-options', 'to-prototype', 'ask-options'])
+const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'copy', 'try-it', 'copy-options', 'unslop', 'sketch', 'share-fix', 'share-repair', 'build-screen', 'map-note', 'add-link', 'build-design', 'option', 'more-options', 'to-prototype', 'ask-options'])
+
+// A layout the user sketched in the page's Sketch mode, from the variant's own elements (app/shell/sketch/):
+// the stage it was drawn at, and each item: an element moved or resized (move), another copy of one
+// (copy, of the item it copies), or one hidden (hide). Boxes are CSS px from the variant root's top
+// left. Recolors map a color the element had to the one the user chose. False when it isn't that.
+const HEX = /^#[0-9a-f]{6}$/
+const SKETCH_ID = /^s\d{1,4}$/
+export const sketchOf = s => {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return false
+  const px = x => Number.isInteger(x) && x > 0 && x <= 10000
+  if (!s.stage || !px(s.stage.w) || !px(s.stage.h)) return false
+  if (!Array.isArray(s.items) || !s.items.length || s.items.length > 200) return false
+  const sized = b => { const r = box(b); return r && r.w >= 1 && r.h >= 1 && Math.abs(r.x) <= 20000 && Math.abs(r.y) <= 20000 && r.w <= 20000 && r.h <= 20000 ? r : null }
+  const ids = new Set(), items = []
+  for (const it of s.items) {
+    if (!it || typeof it !== 'object' || !SKETCH_ID.test(it.id) || ids.has(it.id) || !['move', 'copy', 'hide'].includes(it.kind)) return false
+    ids.add(it.id)
+    const el = element(it.el)
+    if (!el?.selector || !el.rect) return false
+    const to = it.kind === 'hide' ? null : sized(it.to)
+    if (it.kind !== 'hide' && !to) return false
+    if (it.kind === 'copy' && (typeof it.of !== 'string' || !SKETCH_ID.test(it.of))) return false
+    const colors = Array.isArray(it.colors) ? it.colors : []
+    if (colors.length > 12 || colors.some(c => !c || !HEX.test(c.from) || !HEX.test(c.to))) return false
+    items.push({
+      id: it.id, kind: it.kind, el,
+      ...(to ? { to } : {}),
+      ...(it.kind === 'copy' ? { of: it.of } : {}),
+      ...(Number.isInteger(it.z) && it.z >= 0 && it.z <= 1000 ? { z: it.z } : {}),
+      ...(colors.length ? { colors: colors.map(c => ({ from: c.from, to: c.to })) } : {}),
+    })
+  }
+  // A copy names an item of this sketch (the element it copies is in its own el too).
+  if (items.some(it => it.kind === 'copy' && !ids.has(it.of))) return false
+  return { stage: { w: s.stage.w, h: s.stage.h }, items }
+}
 
 /**
  * Writes one send from the page as a new batch; images come as data URLs and are stored as files.
@@ -441,7 +477,7 @@ export function receive(data, root = dir, { check = false } = {}) {
       if (c.point !== undefined || c.region !== undefined || c.target !== undefined || time) throw bad(i, ': more-variants has no element, spot, region or moment')
     } else if (c.action !== undefined) {
       const [slug, letter, more] = c.route.split('/')
-      if (!ACTIONS.has(c.action) || !letter || more !== undefined) throw bad(i, ': an action is pick, unpick, more, build, copy, try-it, copy-options, unslop, share-fix, share-repair, build-screen, map-note, add-link, build-design, option, more-options, to-prototype or ask-options, on a variant (<slug>/<letter>)')
+      if (!ACTIONS.has(c.action) || !letter || more !== undefined) throw bad(i, ': an action is pick, unpick, more, build, copy, try-it, copy-options, unslop, sketch, share-fix, share-repair, build-screen, map-note, add-link, build-design, option, more-options, to-prototype or ask-options, on a variant (<slug>/<letter>)')
       // A published-link repair must reach the agent even when its source is gone.
       if (c.action === 'pick' || c.action === 'unpick') {
         let meta
@@ -454,6 +490,12 @@ export function receive(data, root = dir, { check = false } = {}) {
       if (c.target !== undefined || c.point !== undefined || c.region !== undefined) throw bad(i, ': polish acts on a whole variant')
       polish = polishChoice(root)
     }
+    let sketch
+    if (c.action === 'sketch') {
+      if (c.target !== undefined || c.point !== undefined || c.region !== undefined) throw bad(i, ': a sketch is of a whole variant')
+      sketch = sketchOf(c.sketch)
+      if (!sketch) throw bad(i, ': sketch is { stage: { w, h }, items: [{ id, kind: move, copy or hide, el, to, of, z, colors }] }, up to 200 items')
+    } else if (c.sketch !== undefined) throw bad(i, ': only a sketch action carries a sketch')
     const images = (Array.isArray(c.images) ? c.images : []).map(img => {
       const m = String(img?.dataUrl ?? img).match(/^data:image\/(png|jpeg|webp);base64,(.+)$/)
       if (!m) return null
@@ -466,6 +508,7 @@ export function receive(data, root = dir, { check = false } = {}) {
       n: i + 1, route: c.route, text: c.text.trim().slice(0, 4000),
       ...(c.action ? { action: c.action } : {}),
       ...(polish ? { polishSkill: polish.key, polishLabel: polish.label } : {}),
+      ...(sketch ? { sketch } : {}),
       ...(c.action === 'more-variants' ? { count: c.count } : {}),
       ...(c.action === 'pick' && typeof c.note === 'string' && c.note.trim() ? { note: c.note.trim().slice(0, 600) } : {}),
       point: c.point && { x: Math.round(+c.point.x || 0), y: Math.round(+c.point.y || 0) },
@@ -491,7 +534,7 @@ export function receive(data, root = dir, { check = false } = {}) {
   if (check) { validatePolish(); return { batch: null, comments: list } }
   // Optional generation is one request per variant/capability until answered or withdrawn.
   // Read disk (not the UI's cached status): retries, reloads and two tabs cannot enqueue it twice.
-  const optional = list.filter(c => ['try-it', 'copy-options', 'unslop'].includes(c.action))
+  const optional = list.filter(c => ['try-it', 'copy-options', 'unslop', 'sketch'].includes(c.action))
   if (optional.length) {
     if (list.length !== 1) throw bad(0, ': request one optional capability at a time')
     const wanted = optional[0]

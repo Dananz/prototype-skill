@@ -1,0 +1,419 @@
+// Sketch mode: the user rearranges a variant's own elements by hand (moves, resizes, copies, hides,
+// reorders and recolors them), then asks the agent to build a new variant from the arrangement.
+// The variant itself never changes: the sketch is drawn over it (stage.ts), kept as a draft in this
+// browser while the user works, and sent as a `sketch` action with pictures of the variant before
+// and after (references/sketch.md says what the agent does with it).
+//
+// It is opened from a variant's menu (comments/decide.tsx), on a wide page only. While it is on,
+// commenting and the copy picker are off, and the design hears no pointer or key (comments.busy()).
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from 'react'
+import { t, tn } from '../i18n'
+import type { Host } from '../comments/ctx'
+import { climb } from '../comments/dom'
+import { Icon, PRIMARY } from '../comments/ui'
+import type { Store } from '../comments/store'
+import { variantRef } from '../variants'
+import { commit, changed, draftKey, duplicate, empty, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, restore, undo, unhide, type Box, type El, type History, type Item } from './model'
+import { capture, colorsOf, createStage, designAt, elOf, findEl, itemAtPoint, scaleOf, toPage } from './stage'
+
+
+/** What is selected: one of the sketch's items, or an element of the design not lifted yet. */
+type Sel = { item: string } | { el: El } | null
+export type SketchState = {
+  on: boolean
+  proto: string; variant: string
+  h: History
+  sel: Sel
+  /** Items of the draft that no longer match their element (the variant changed since). */
+  lost: number
+  sending: boolean
+  error: string
+  /** The note box under the bar, before Build sends. */
+  asking: boolean
+  /** Just sent: the bar says so for a moment. */
+  sent: boolean
+}
+
+export function createSketch(host: Host, comments: Store, sessionId: string, stopOthers: () => void) {
+  let state: SketchState = { on: false, proto: '', variant: '', h: history(), sel: null, lost: 0, sending: false, error: '', asking: false, sent: false }
+  const listeners = new Set<() => void>()
+  const stage = createStage()
+  const set = (patch: Partial<SketchState>) => { state = { ...state, ...patch }; listeners.forEach(l => l()) }
+  const route = () => `${state.proto}/${state.variant}`
+  const mount = () => {
+    const m = host.mount()
+    return m && m.dataset.route === route() ? m : m?.querySelector<HTMLElement>(`[data-mount][data-route="${route()}"]`) ?? (m && !m.dataset.route ? m : null)
+  }
+  const save = () => {
+    try {
+      const key = draftKey(sessionId, route())
+      if (state.h.now.items.length) localStorage.setItem(key, JSON.stringify(state.h.now)); else localStorage.removeItem(key)
+    } catch { /* storage blocked: the sketch lasts while the page does */ }
+  }
+  const draw = () => { const m = mount(); if (m && state.on) stage.show(m, state.h.now) }
+  /** One edit, as one step of undo. */
+  const apply = (h: History, sel?: Sel) => { set({ h, ...(sel !== undefined ? { sel } : {}), error: '' }); save(); draw() }
+
+  const api = {
+    get: () => state,
+    subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l) } },
+    stage,
+    mount,
+    draw,
+    /** Opens sketch mode on a variant (the one on screen), with its draft if there is one. */
+    start(proto: string, variant: string) {
+      stopOthers()
+      if (state.on) api.stop()
+      set({ on: true, proto, variant, sel: null, error: '', asking: false, sent: false, lost: 0, h: history() })
+      let draft = null
+      try { draft = readDraft(localStorage.getItem(draftKey(sessionId, `${proto}/${variant}`))) } catch { /* none */ }
+      const m = mount()
+      if (draft && m) {
+        const { sketch, lost } = restore(draft, el => { const n = findEl(m, el); return n ? elOf(m, n) : null })
+        set({ h: history(sketch), lost })
+        if (lost) save()
+      }
+      draw()
+    },
+    /** Leaves sketch mode; the draft stays for next time. */
+    stop() {
+      if (!state.on) return
+      stage.clear(mount())
+      set({ on: false, sel: null, asking: false, error: '' })
+    },
+    /** Leaves sketch mode and forgets the draft: the variant shows as it is. */
+    cancel() {
+      set({ h: history() })
+      save()
+      api.stop()
+    },
+    escape(): boolean {
+      if (!state.on) return false
+      if (state.asking) { set({ asking: false }); return true }
+      if (state.sel) { set({ sel: null }); return true }
+      api.stop()
+      return true
+    },
+    select(sel: Sel) { set({ sel, error: '' }) },
+    /** The item for the selection, lifting a selected element first (one undo step with what follows). */
+    liftSel(h: History = state.h): [History, string | null] {
+      const s = state.sel
+      if (!s) return [h, null]
+      if ('item' in s) return [h, s.item]
+      const [next, id] = lift(h.now, s.el)
+      return [{ ...h, now: next }, id]
+    },
+    move(id: string, to: Box, base: History) {
+      const h = commit(base, place(state.h.now, id, to))
+      apply(h, { item: id })
+    },
+    /** While dragging: drawn at once, one undo step when the drag ends (`move`). */
+    live(id: string, to: Box) { api.liveNow(place(state.h.now, id, to)) },
+    /** Drawn at once, with no undo step of its own (the drag's end makes the step). */
+    liveNow(now: History['now']) { state = { ...state, h: { ...state.h, now } }; listeners.forEach(l => l()); draw() },
+    nudge(dx: number, dy: number) {
+      const [h, id] = api.liftSel()
+      const it = id ? h.now.items.find(i => i.id === id) : undefined
+      if (!it?.to) return
+      apply(commit(state.h, place(h.now, id!, { ...it.to, x: it.to.x + dx, y: it.to.y + dy })), { item: id! })
+    },
+    duplicate() {
+      const [h, id] = api.liftSel()
+      if (!id) return
+      const [next, nid] = duplicate(h.now, id)
+      if (nid) apply(commit(state.h, next), { item: nid })
+    },
+    hide() {
+      const s = state.sel
+      if (!s) return
+      apply(commit(state.h, 'item' in s ? remove(state.h.now, s.item) : hide(state.h.now, s.el)[0]), null)
+    },
+    unhide(id: string) { apply(commit(state.h, unhide(state.h.now, id))) },
+    order(dir: 1 | -1) {
+      const [h, id] = api.liftSel()
+      if (id) apply(commit(state.h, order(h.now, id, dir)), { item: id })
+    },
+    recolor(from: string, to: string) {
+      const [h, id] = api.liftSel()
+      if (id) apply(commit(state.h, recolor(h.now, id, from, to)), { item: id })
+    },
+    parent() {
+      const s = state.sel, m = mount()
+      if (!s || !('el' in s) || !m) return
+      const node = findEl(m, s.el), up = node && climb(m, node)
+      if (up) set({ sel: { el: elOf(m, up) } })
+    },
+    undo() { apply(undo(state.h), null) },
+    redo() { apply(redo(state.h), null) },
+    reset() { apply(commit(state.h, empty()), null) },
+    ask(on: boolean) { set({ asking: on, error: '' }) },
+    /** Sends the sketch: pictures of the variant before and after, and its items. */
+    async send(note: string) {
+      const m = mount()
+      if (!m || state.sending || !changed(state.h.now)) return
+      set({ sending: true, error: '' })
+      try {
+        const dark = host.dark()
+        stage.pause(true, m)
+        const before = await capture(m, dark).finally(() => stage.pause(false, m))
+        const after = await capture(m, dark)
+        // The stage is the variant root's own size, in its CSS px (the boxes' frame).
+        const root = m.firstElementChild as HTMLElement | null
+        const stageBox = { w: root?.offsetWidth ?? 1, h: root?.offsetHeight ?? 1 }
+        const words = note.trim(), v = variantRef(null, state.variant)
+        await host.send({
+          theme: dark ? 'dark' : 'light',
+          viewport: { w: innerWidth, h: innerHeight, phone: innerWidth < 640 },
+          comments: [{
+            route: route(), action: 'sketch',
+            text: words ? `Build a new variant from my sketch of ${v}: ${words}` : `Build a new variant from my sketch of ${v}`,
+            sketch: payload(state.h.now, stageBox),
+            images: [before && { dataUrl: before, name: 'before.png' }, after && { dataUrl: after, name: 'after.png' }].filter(Boolean) as { dataUrl: string; name: string }[],
+          }],
+        })
+        set({ h: history(), sending: false, asking: false, sent: true })
+        save()
+        stage.clear(m)
+        window.setTimeout(() => { if (state.sent) set({ on: false, sent: false, sel: null }) }, 1800)
+      } catch (e) {
+        set({ sending: false, error: e instanceof Error ? e.message : t('Could not send') })
+      }
+    },
+    /** Whether a sketch of this variant waits with the agent (one at a time, like the other requests). */
+    pending: () => !!comments.get().inbox?.batches.some(b => b.comments.some(c => c.route === route() && c.action === 'sketch' && !c.done && !c.withdrawn)),
+  }
+  return api
+}
+export type SketchApi = ReturnType<typeof createSketch>
+
+const useSketch = (api: SketchApi) => useSyncExternalStore(api.subscribe, api.get)
+
+/** A frame: the overlay's boxes follow the design as it scrolls or the page resizes. */
+function useFrame(on: boolean) {
+  const [, tick] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => {
+    if (!on) return
+    let id = 0
+    const loop = () => { tick(); id = requestAnimationFrame(loop) }
+    id = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(id)
+  }, [on])
+}
+
+const HANDLES = ['nw', 'ne', 'sw', 'se'] as const
+type Handle = typeof HANDLES[number]
+
+/**
+ * Over the stage while sketching: the outline on what the pointer is on, the selection with its
+ * corner handles, and the bar. It takes every pointer over the stage, so the design hears none.
+ */
+export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
+  const s = useSketch(api)
+  useFrame(s.on)
+  const over = useRef<HTMLDivElement>(null)
+  const [hover, setHover] = useState<Box | null>(null)
+  const drag = useRef<{ id: string | null; el: El | null; start: { x: number; y: number }; from: Box | null; base: History; handle: Handle | null; moved: boolean; k: number } | null>(null)
+
+  // Keys while sketching, before the shell and the design get them.
+  useEffect(() => {
+    if (!s.on) return
+    const key = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable=true]')
+      if (typing) return
+      const mod = e.metaKey || e.ctrlKey
+      const step = e.shiftKey ? 10 : 1
+      const go = (f: () => void) => { e.preventDefault(); e.stopPropagation(); f() }
+      if (e.key === 'Escape') return go(() => api.escape())
+      if (mod && e.key.toLowerCase() === 'z') return go(() => e.shiftKey ? api.redo() : api.undo())
+      if (mod && e.key.toLowerCase() === 'y') return go(() => api.redo())
+      if (mod && e.key.toLowerCase() === 'd') return go(() => api.duplicate())
+      if (!api.get().sel) return
+      if (e.key === 'ArrowLeft') return go(() => api.nudge(-step, 0))
+      if (e.key === 'ArrowRight') return go(() => api.nudge(step, 0))
+      if (e.key === 'ArrowUp') return go(() => api.nudge(0, -step))
+      if (e.key === 'ArrowDown') return go(() => api.nudge(0, step))
+      if (e.key === 'Delete' || e.key === 'Backspace') return go(() => api.hide())
+      if (e.key === ']') return go(() => api.order(1))
+      if (e.key === '[') return go(() => api.order(-1))
+    }
+    addEventListener('keydown', key, true)
+    return () => removeEventListener('keydown', key, true)
+  }, [s.on, api])
+
+  if (!s.on) return null
+  const m = api.mount()
+  if (!m) return null
+  const L = host.layer.getBoundingClientRect()
+  const local = (b: Box): Box => ({ x: b.x - L.left, y: b.y - L.top, w: b.w, h: b.h })
+  const pageBoxOfEl = (el: HTMLElement): Box => {
+    const r = el.getBoundingClientRect(), frame = el.ownerDocument !== document ? el.ownerDocument.defaultView?.frameElement as HTMLElement | null : null
+    if (!frame) return { x: r.left, y: r.top, w: r.width, h: r.height }
+    const o = frame.getBoundingClientRect(), f = o.width / (frame.offsetWidth || 1)
+    return { x: o.left + r.left * f, y: o.top + r.top * f, w: r.width * f, h: r.height * f }
+  }
+  // What is under a page point: a picture of the sketch first, then the design.
+  const under = (x: number, y: number): { item: Item } | { node: HTMLElement } | null => {
+    const it = itemAtPoint(s.h.now.items, m, x, y)
+    if (it) return { item: it }
+    const v = host.view?.()
+    let el: Element | null = null
+    if (v?.at) el = v.at(x, y)?.el ?? null
+    else {
+      const o = over.current
+      if (o) o.style.pointerEvents = 'none'
+      el = document.elementFromPoint(x, y)
+      if (o) o.style.pointerEvents = ''
+    }
+    const node = designAt(m, el)
+    return node ? { node } : null
+  }
+  const selItem = s.sel && 'item' in s.sel ? s.h.now.items.find(i => i.id === (s.sel as { item: string }).item) ?? null : null
+  const selBox: Box | null = selItem?.to ? local(toPage(m, selItem.to))
+    : s.sel && 'el' in s.sel ? (() => { const n = findEl(m, s.sel.el); return n ? local(pageBoxOfEl(n)) : null })()
+    : null
+
+  const down = (e: RPointerEvent, handle: Handle | null = null) => {
+    if (e.button !== 0) return
+    e.preventDefault(); e.stopPropagation()
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    const k = scaleOf(m).k
+    if (handle && selItem) {
+      drag.current = { id: selItem.id, el: null, start: { x: e.clientX, y: e.clientY }, from: { ...selItem.to! }, base: s.h, handle, moved: false, k }
+      return
+    }
+    if (handle && s.sel && 'el' in s.sel) {
+      drag.current = { id: null, el: s.sel.el, start: { x: e.clientX, y: e.clientY }, from: null, base: s.h, handle, moved: false, k }
+      return
+    }
+    const hit = under(e.clientX, e.clientY)
+    if (!hit) { api.select(null); drag.current = null; return }
+    if ('item' in hit) {
+      api.select({ item: hit.item.id })
+      drag.current = { id: hit.item.id, el: null, start: { x: e.clientX, y: e.clientY }, from: { ...hit.item.to! }, base: s.h, handle: null, moved: false, k }
+    } else {
+      const el = elOf(m, hit.node)
+      const had = s.h.now.items.find(i => i.kind !== 'copy' && i.el.selector === el.selector)
+      api.select(had && had.kind !== 'hide' ? { item: had.id } : { el })
+      drag.current = { id: had && had.kind !== 'hide' ? had.id : null, el: had && had.kind !== 'hide' ? null : el, start: { x: e.clientX, y: e.clientY }, from: had?.to ? { ...had.to } : null, base: s.h, handle: null, moved: false, k }
+    }
+  }
+  const move = (e: RPointerEvent) => {
+    const d = drag.current
+    if (!d) {
+      const hit = under(e.clientX, e.clientY)
+      setHover(hit ? local('item' in hit ? toPage(m, hit.item.to!) : pageBoxOfEl(hit.node)) : null)
+      return
+    }
+    const dx = (e.clientX - d.start.x) / d.k, dy = (e.clientY - d.start.y) / d.k
+    if (!d.moved && Math.hypot(e.clientX - d.start.x, e.clientY - d.start.y) < 3) return
+    if (!d.moved) {
+      d.moved = true
+      // The first move lifts a design element off the design: the drag is one undo step with it.
+      if (!d.id && d.el) {
+        const [now, id] = lift(api.get().h.now, d.el)
+        api.liveNow(now)
+        api.select({ item: id })
+        d.id = id; d.from = { ...now.items.find(i => i.id === id)!.to! }
+      }
+    }
+    if (!d.id || !d.from) return
+    const f = d.from
+    if (!d.handle) { api.live(d.id, { ...f, x: f.x + dx, y: f.y + dy }); return }
+    // A corner: the opposite corner stays; the element keeps its shape unless Shift is held.
+    const west = d.handle.includes('w'), north = d.handle.includes('n')
+    let w = Math.max(4, f.w + (west ? -dx : dx)), h = Math.max(4, f.h + (north ? -dy : dy))
+    if (!e.shiftKey) { const k = Math.max(w / f.w, h / f.h); w = f.w * k; h = f.h * k }
+    api.live(d.id, { x: west ? f.x + f.w - w : f.x, y: north ? f.y + f.h - h : f.y, w, h })
+  }
+  const up = () => {
+    const d = drag.current
+    drag.current = null
+    if (!d?.moved || !d.id) return
+    const it = api.get().h.now.items.find(i => i.id === d.id)
+    if (it?.to) api.move(d.id, it.to, d.base)
+  }
+
+  return (
+    <div data-sketch className="pointer-events-auto absolute inset-0 z-30 cursor-default select-none" ref={over}
+      onPointerDown={e => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onPointerLeave={() => { if (!drag.current) setHover(null) }}
+      onContextMenu={e => e.preventDefault()}>
+      {hover && !drag.current && <div className="pointer-events-none absolute rounded-[3px] ring-1 ring-sky-500/70" style={{ left: hover.x, top: hover.y, width: hover.w, height: hover.h }} />}
+      {selBox && <div data-sketch-sel className="pointer-events-none absolute ring-2 ring-sky-500" style={{ left: selBox.x, top: selBox.y, width: selBox.w, height: selBox.h }}>
+        {HANDLES.map(hd => <span key={hd} data-sketch-handle={hd} onPointerDown={e => down(e, hd)}
+          className={`pointer-events-auto absolute size-2.5 rounded-[2px] border border-sky-500 bg-white ${hd.includes('n') ? '-top-[5px]' : '-bottom-[5px]'} ${hd.includes('w') ? '-left-[5px]' : '-right-[5px]'} ${hd === 'nw' || hd === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}`} />)}
+      </div>}
+      <Bar api={api} s={s} />
+    </div>
+  )
+}
+
+const BTN = 'grid size-8 shrink-0 place-items-center rounded-lg text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 disabled:opacity-35 disabled:hover:bg-transparent dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white'
+const SEP = <span className="mx-0.5 h-5 w-px shrink-0 bg-black/10 dark:bg-white/10" />
+
+function Bar({ api, s }: { api: SketchApi; s: SketchState }) {
+  const note = useRef<HTMLTextAreaElement>(null)
+  const pick = useRef<HTMLInputElement>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  useLayoutEffect(() => { if (s.asking) note.current?.focus() }, [s.asking])
+  const m = api.mount()
+  const sel = s.sel
+  const item = sel && 'item' in sel ? s.h.now.items.find(i => i.id === sel.item) : null
+  const el = item?.el ?? (sel && 'el' in sel ? sel.el : null)
+  const colors = el && m ? colorsOf(m, el) : []
+  const shownColor = (c: string) => item?.colors?.find(x => x.from === c)?.to ?? c
+  const hidden = s.h.now.items.filter(i => i.kind === 'hide')
+  const any = changed(s.h.now)
+  const pending = api.pending()
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
+
+  if (s.sent) return (
+    <div role="status" onPointerDown={stop} className="absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-black/10 bg-white px-3 py-2 text-[13px] font-medium shadow-lg dark:border-white/10 dark:bg-zinc-900">
+      <Icon name="check" className="size-4 text-emerald-600" />{t('Sketch sent. A new variant is on its way.')}
+    </div>
+  )
+  return (
+    <div data-sketch-bar onPointerDown={stop} onPointerMove={stop} className="absolute left-1/2 top-3 w-max max-w-[calc(100%-24px)] -translate-x-1/2 rounded-xl border border-black/10 bg-white text-zinc-900 shadow-lg shadow-black/10 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
+      <div className="flex items-center gap-0.5 p-1">
+        <span className="flex items-center gap-1.5 px-2 text-[13px] font-semibold"><Icon name="sketch" className="size-4" />{t('Sketch')}</span>
+        {SEP}
+        <button className={BTN} onClick={() => api.undo()} disabled={!s.h.past.length} aria-label={t('Undo')} title={t('Undo')}><Icon name="undo" /></button>
+        <button className={BTN} onClick={() => api.redo()} disabled={!s.h.future.length} aria-label={t('Redo')} title={t('Redo')}><span className="-scale-x-100"><Icon name="undo" /></span></button>
+        {SEP}
+        <button className={BTN} onClick={() => api.parent()} disabled={!sel || !('el' in sel)} aria-label={t('Select the part around it')} title={t('Select the part around it')}><Icon name="grow" /></button>
+        <button className={BTN} data-sketch-act="duplicate" onClick={() => api.duplicate()} disabled={!sel} aria-label={t('Duplicate')} title={t('Duplicate (Ctrl+D)')}><Icon name="copy" /></button>
+        <button className={BTN} data-sketch-act="hide" onClick={() => api.hide()} disabled={!sel} aria-label={t('Hide')} title={t('Hide (Delete)')}><Icon name="x" /></button>
+        <button className={BTN} onClick={() => api.order(-1)} disabled={!sel} aria-label={t('Send backward')} title={t('Send backward ([)')}><Icon name="shrink" /></button>
+        <button className={BTN} onClick={() => api.order(1)} disabled={!sel} aria-label={t('Bring forward')} title={t('Bring forward (])')}><Icon name="layers" /></button>
+        {colors.length > 0 && <>{SEP}<span className="flex items-center gap-1 px-1">
+          {colors.map(c => <button key={c} data-sketch-color={c} onClick={() => { setEditing(c); const p = pick.current; if (p) { p.value = shownColor(c); p.click() } }}
+            aria-label={t('Change color {c}', { c })} title={t('Change this color')}
+            className="size-5 shrink-0 rounded-full ring-1 ring-inset ring-black/15 dark:ring-white/20" style={{ background: shownColor(c) }} />)}
+          <input ref={pick} type="color" className="sr-only" tabIndex={-1} aria-hidden="true"
+            onChange={e => { if (editing) api.recolor(editing, e.target.value.toLowerCase()) }} />
+        </span></>}
+        {SEP}
+        {hidden.length > 0 && <button className="h-8 shrink-0 rounded-lg px-2 text-xs text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.unhide(hidden.at(-1)!.id)} title={t('Show the last hidden part again')}>{tn(hidden.length, '{n} hidden', '{n} hidden')}</button>}
+        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.reset()} disabled={!s.h.now.items.length}>{t('Reset')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.cancel()}>{t('Cancel')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.stop()} title={t('Leave Sketch; the sketch is kept for next time')}>{t('Done')}</button>
+        <button data-sketch-build className={`ms-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-40 ${PRIMARY}`} onClick={() => api.ask(!s.asking)} disabled={!any || pending || s.sending}
+          title={pending ? t('A sketch of this variant is already waiting. Delete it in Comments to send another.') : undefined}>
+          <Icon name="send" className="size-3.5" />{pending ? t('Requested') : t('Build from sketch')}
+        </button>
+      </div>
+      {s.lost > 0 && <p className="border-t border-black/[.06] px-3 py-1.5 text-xs text-amber-700 dark:border-white/10 dark:text-amber-300">{tn(s.lost, 'The variant changed: {n} part of your sketch no longer matched and was dropped.', 'The variant changed: {n} parts of your sketch no longer matched and were dropped.')}</p>}
+      {s.asking && <div className="border-t border-black/[.06] p-2 dark:border-white/10">
+        <textarea ref={note} rows={2} placeholder={t('Optional: anything the agent should know about this layout')}
+          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void api.send(note.current?.value ?? '') } if (e.key === 'Escape') { e.stopPropagation(); api.ask(false) } }}
+          className="block w-full resize-none rounded-lg bg-zinc-900/[.04] px-2.5 py-2 text-[13px] outline-none ring-1 ring-inset ring-transparent focus:ring-proto-primary-ring dark:bg-white/[.06]" />
+        <div className="mt-1.5 flex items-center justify-end gap-1.5">
+          <span className="me-auto text-xs text-zinc-500">{t('A new variant is made; this one stays as it is.')}</span>
+          <button className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10" onClick={() => api.ask(false)}>{t('Back')}</button>
+          <button data-sketch-send className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 ${PRIMARY}`} disabled={s.sending} onClick={() => void api.send(note.current?.value ?? '')}>{s.sending ? t('Sending…') : t('Send')}</button>
+        </div>
+      </div>}
+      {s.error && <p role="alert" className="border-t border-black/[.06] px-3 py-1.5 text-xs text-rose-700 dark:border-white/10 dark:text-rose-300">{s.error}</p>}
+    </div>
+  )
+}

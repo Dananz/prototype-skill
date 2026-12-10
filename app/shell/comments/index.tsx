@@ -11,6 +11,7 @@ import { OptionsLayer, OptionsSheet, createOptionsActions, createOptionsStore } 
 import { RoundLayer, createRoundActions } from './round'
 import { Decide, DecidePop, type DecidePopProps, type Subject, type Tiles } from './decide'
 import { Layer } from './layer'
+import { createSketch, SketchLayer } from '../sketch'
 import { ContextPop, type ContextPopProps } from './menu'
 import { climb, describe } from './dom'
 import { Selection } from './selection'
@@ -36,9 +37,11 @@ export function createComments(host: Host, sessionId: string) {
   const optAct = createOptionsActions(optStore, host, store)
   // A round of decisions (round.tsx) walks the same options one by one.
   const roundAct = createRoundActions(optStore, optAct, () => store.get().mode.kind === 'idle' && !copyStore.get().on)
-  const ctx: Ctx = { store, host, act, copyStore, copyAct, optStore, optAct, roundAct }
+  // Sketch mode (sketch/) acts on the design too: it turns commenting and the copy picker off, and they turn it off.
+  const sketch = createSketch(host, store, sessionId, () => { act.stop(); copyAct.off() })
+  const ctx: Ctx = { store, host, act, copyStore, copyAct, optStore, optAct, roundAct, sketch }
   const wrap = (el: JSX.Element) => <CommentsCtx.Provider value={ctx}>{el}</CommentsCtx.Provider>
-  createRoot(host.layer).render(wrap(<><Layer /><Selection /><CopyMarks /><OptionsLayer /><RoundLayer /><ImagePeek /><LiveNudgeDrawer /></>))
+  createRoot(host.layer).render(wrap(<><Layer /><Selection /><CopyMarks /><OptionsLayer /><RoundLayer /><ImagePeek /><LiveNudgeDrawer /><SketchLayer api={sketch} host={host} /></>))
   const api = {
     store,
     /** Reuse this instance from a live prototype rather than creating another comment store. */
@@ -63,6 +66,8 @@ export function createComments(host: Host, sessionId: string) {
     act,
     /** The copy picker (copy.tsx): its state and actions, for the T buttons, Esc and the stage. */
     copy: { store: copyStore, ...copyAct },
+    /** Sketch mode (sketch/): on, off and Esc, for the shell. */
+    sketch,
     /** Options in place (options.tsx): their state and actions, for the stage, Esc and the right-click menu. */
     options: { store: optStore, ...optAct, round: roundAct },
     /** Its bar under the stage, and the sheet a phone lists a line's options in (over the stage and the bar). */
@@ -95,7 +100,12 @@ export function createComments(host: Host, sessionId: string) {
       const i = store.get().items.find(x => x.id === id)
       return i ? plain(i) : ''
     },
-    setPlace: act.setPlace,
+    setPlace(p: Parameters<typeof act.setPlace>[0]) {
+      // Going to another variant leaves sketch mode; its draft stays.
+      const s = sketch.get()
+      if (s.on && !(p && p.proto === s.proto && p.variant === s.variant)) sketch.stop()
+      act.setPlace(p)
+    },
     setInbox(inbox: Inbox | undefined) { store.set({ inbox }) },
     /** The "From links" tray, as the server's `proto:shares` sends it (links.tsx). */
     setLinks(tray: LinkTray) { if (tray && Array.isArray(tray.comments)) store.set({ links: tray }) },
@@ -119,10 +129,12 @@ export function createComments(host: Host, sessionId: string) {
     /** Picking what to comment on (or tag), or writing a comment on the design: the design is only looked at. */
     busy() {
       const m = store.get().mode
+      if (sketch.get().on) return true
       return m.kind === 'pick' || m.kind === 'tag' || m.kind === 'compose' || (m.kind === 'time' && !!m.tagging)
     },
     /** Esc, from the shell's own key handling: true when it put something away. */
     escape(): boolean {
+      if (sketch.escape()) return true
       const s = store.get()
       if (s.sheet) { act.openSheet(false); return true }
       if (s.island && s.mode.kind === 'idle') { act.openIsland(false); return true }

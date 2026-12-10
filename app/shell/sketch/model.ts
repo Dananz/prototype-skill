@@ -1,0 +1,149 @@
+// Sketch mode's data, with no DOM: the items of a sketch, the edits made to them, undo and redo,
+// the draft kept in the browser, and the payload sent to the agent (app/server.mjs sketchOf).
+//
+// A sketch is made of the variant's own elements. Each item is one of:
+// - move: an element of the design lifted off it (the original hidden, a picture of it drawn where
+//   the user put it, at the size they gave it);
+// - copy: another picture of an element, placed somewhere else (`of` is the item it was copied from);
+// - hide: an element taken away (its space stays, as in a picture with a part cut out).
+// Every box is in CSS px from the variant root's top left, as comment rects are (comments/dom.ts).
+
+export type Box = { x: number; y: number; w: number; h: number }
+/** The element an item is made from, as comment targets describe it (comments/dom.ts `describe`). */
+export type El = { selector: string; src?: string; component?: string; tag: string; text: string; rect: Box; shoot?: string; within?: string }
+export type Recolor = { from: string; to: string }
+export type Item = {
+  id: string
+  kind: 'move' | 'copy' | 'hide'
+  el: El
+  /** Where it is drawn now (not for hide). */
+  to?: Box
+  /** The item a copy was made from. */
+  of?: string
+  /** Order among the pictures: higher is drawn over lower. */
+  z: number
+  colors?: Recolor[]
+}
+export type Sketch = { items: Item[]; next: number }
+export const empty = (): Sketch => ({ items: [], next: 1 })
+
+const round = (b: Box): Box => ({ x: Math.round(b.x), y: Math.round(b.y), w: Math.max(1, Math.round(b.w)), h: Math.max(1, Math.round(b.h)) })
+const top = (s: Sketch) => s.items.reduce((z, i) => Math.max(z, i.z), 0)
+const newId = (s: Sketch) => `s${s.next}`
+
+/** The item drawn from this element, if one is (a move or a hide; copies are their own). */
+export const itemOf = (s: Sketch, selector: string) => s.items.find(i => i.kind !== 'copy' && i.el.selector === selector)
+
+/** Lifts an element off the design (once): the item that moves it. */
+export function lift(s: Sketch, el: El): [Sketch, string] {
+  const had = itemOf(s, el.selector)
+  if (had) return had.kind === 'hide' ? [{ ...s, items: s.items.map(i => i === had ? { ...i, kind: 'move' as const, to: el.rect, z: top(s) + 1 } : i) }, had.id] : [s, had.id]
+  const id = newId(s)
+  return [{ items: [...s.items, { id, kind: 'move', el, to: { ...el.rect }, z: top(s) + 1 }], next: s.next + 1 }, id]
+}
+
+/** Puts an item at a box (moved, resized or both). */
+export const place = (s: Sketch, id: string, to: Box): Sketch => ({ ...s, items: s.items.map(i => i.id === id && i.kind !== 'hide' ? { ...i, to: round(to) } : i) })
+
+/** Another copy of an item, offset so both show. */
+export function duplicate(s: Sketch, id: string, offset = 16): [Sketch, string | null] {
+  const from = s.items.find(i => i.id === id)
+  if (!from?.to) return [s, null]
+  const nid = newId(s)
+  const to = { ...from.to, x: from.to.x + offset, y: from.to.y + offset }
+  return [{ items: [...s.items, { id: nid, kind: 'copy', el: from.el, to, of: from.kind === 'copy' ? from.of! : from.id, z: top(s) + 1, ...(from.colors ? { colors: from.colors } : {}) }], next: s.next + 1 }, nid]
+}
+
+/**
+ * Takes an item away: a copy is removed, a lifted element is hidden. A copy of it stays, as a copy of
+ * the element (its `of` then names an item that is a hide, which still describes the element).
+ */
+export function remove(s: Sketch, id: string): Sketch {
+  const it = s.items.find(i => i.id === id)
+  if (!it) return s
+  if (it.kind === 'copy') return { ...s, items: s.items.filter(i => i !== it) }
+  return { ...s, items: s.items.map(i => i === it ? { id: i.id, kind: 'hide' as const, el: i.el, z: i.z } : i) }
+}
+
+/** Hides an element that was not lifted yet. */
+export function hide(s: Sketch, el: El): [Sketch, string] {
+  const had = itemOf(s, el.selector)
+  if (had) return [remove(s, had.id), had.id]
+  const id = newId(s)
+  return [{ items: [...s.items, { id, kind: 'hide', el, z: 0 }], next: s.next + 1 }, id]
+}
+
+/** Shows a hidden element again, where it was. */
+export const unhide = (s: Sketch, id: string): Sketch => ({ ...s, items: s.items.filter(i => !(i.id === id && i.kind === 'hide')) })
+
+/** One step forward or back among the pictures. */
+export function order(s: Sketch, id: string, dir: 1 | -1): Sketch {
+  const shown = s.items.filter(i => i.kind !== 'hide').sort((a, b) => a.z - b.z)
+  const at = shown.findIndex(i => i.id === id), to = at + dir
+  if (at < 0 || to < 0 || to >= shown.length) return s
+  ;[shown[at], shown[to]] = [shown[to], shown[at]]
+  const z = new Map(shown.map((i, n) => [i.id, n + 1]))
+  return { ...s, items: s.items.map(i => z.has(i.id) ? { ...i, z: z.get(i.id)! } : i) }
+}
+
+/** Changes one of an item's colors; changing it back to what it was drops the change. */
+export function recolor(s: Sketch, id: string, from: string, to: string): Sketch {
+  return {
+    ...s, items: s.items.map(i => {
+      if (i.id !== id || i.kind === 'hide') return i
+      const rest = (i.colors ?? []).filter(c => c.from !== from)
+      const colors = from === to ? rest : [...rest, { from, to }]
+      const { colors: _, ...plain } = i
+      return colors.length ? { ...plain, colors } : plain
+    }),
+  }
+}
+
+/** Whether a sketch changes anything: an item moved, resized, copied, hidden or recolored. */
+export const changed = (s: Sketch) => s.items.some(i => i.kind !== 'move' || !!i.colors?.length || !same(i.to!, i.el.rect))
+const same = (a: Box, b: Box) => Math.round(a.x) === Math.round(b.x) && Math.round(a.y) === Math.round(b.y) && Math.round(a.w) === Math.round(b.w) && Math.round(a.h) === Math.round(b.h)
+
+/** Undo and redo over whole sketches (they are small). */
+export type History = { past: Sketch[]; now: Sketch; future: Sketch[] }
+export const history = (now: Sketch = empty()): History => ({ past: [], now, future: [] })
+export const commit = (h: History, next: Sketch): History => next === h.now ? h : { past: [...h.past, h.now].slice(-200), now: next, future: [] }
+export const undo = (h: History): History => h.past.length ? { past: h.past.slice(0, -1), now: h.past.at(-1)!, future: [h.now, ...h.future] } : h
+export const redo = (h: History): History => h.future.length ? { past: [...h.past, h.now], now: h.future[0], future: h.future.slice(1) } : h
+
+/** What is sent: the stage it was drawn on and the items that change something, in order. */
+export function payload(s: Sketch, stage: { w: number; h: number }) {
+  const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id))
+  return {
+    stage: { w: Math.max(1, Math.round(stage.w)), h: Math.max(1, Math.round(stage.h)) },
+    items: items.map(i => ({
+      id: i.id, kind: i.kind, el: i.el,
+      ...(i.to ? { to: round(i.to) } : {}),
+      ...(i.of ? { of: i.of } : {}),
+      z: i.z,
+      ...(i.colors?.length ? { colors: i.colors } : {}),
+    })),
+  }
+}
+
+/** The draft as kept in the browser, and read back (anything malformed is dropped). */
+export const draftKey = (session: string, route: string) => `proto-sketch:${session}:${route}`
+export function readDraft(raw: string | null): Sketch | null {
+  try {
+    const d = JSON.parse(raw ?? 'null')
+    if (!d || !Array.isArray(d.items) || !Number.isInteger(d.next)) return null
+    const box = (b: unknown): b is Box => !!b && typeof b === 'object' && ['x', 'y', 'w', 'h'].every(k => Number.isFinite((b as Record<string, number>)[k]))
+    const items = (d.items as Item[]).filter(i => i && /^s\d{1,4}$/.test(i.id) && ['move', 'copy', 'hide'].includes(i.kind) && i.el && typeof i.el.selector === 'string' && box(i.el.rect) && (i.kind === 'hide' || box(i.to)))
+    return items.length ? { items, next: d.next } : null
+  } catch { return null }
+}
+
+/**
+ * Keeps the items whose element is still the one they were made from (`found` says what the
+ * selector finds now, or null): an edit to the variant can put another element at the same place.
+ * Copies go with the item they were copied from.
+ */
+export function restore(s: Sketch, found: (el: El) => { tag: string; text: string } | null): { sketch: Sketch; lost: number } {
+  const ok = new Set(s.items.filter(i => { const f = found(i.el); return !!f && f.tag === i.el.tag && f.text === i.el.text }).map(i => i.id))
+  const items = s.items.filter(i => ok.has(i.id) && (i.kind !== 'copy' || ok.has(i.of!)))
+  return { sketch: { ...s, items }, lost: s.items.length - items.length }
+}
