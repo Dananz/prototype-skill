@@ -3247,7 +3247,7 @@ function sketchLines(sketch) {
   const lines = [`stage ${sketch.stage.w}x${sketch.stage.h} (CSS px from the variant root's top left)`]
   for (const it of sketch.items) {
     if (it.kind === 'hide') { lines.push(`${it.id} hide ${name(it.el)} (was at ${at(it.el.rect)})`); continue }
-    if (it.kind === 'copy') { lines.push(`${it.id} another ${name(it.el)}, copied from ${it.of}, at ${at(it.to)}${colorsOf(it)}`); continue }
+    if (it.kind === 'copy') { lines.push(`${it.id} another ${name(it.el)}, copied from ${it.of}, at ${at(it.to)}${it.in ? `, part of ${it.in}'s group (moves with it)` : ''}${colorsOf(it)}`); continue }
     const r = it.el.rect, dx = it.to.x - r.x, dy = it.to.y - r.y
     const sign = v => `${v >= 0 ? '+' : ''}${v}`
     const moved = dx || dy ? `moved ${sign(dx)},${sign(dy)}` : 'not moved'

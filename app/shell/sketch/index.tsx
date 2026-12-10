@@ -118,7 +118,7 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     /** The moved group the selection is a part of: a part picked inside it, or one put back in it. */
     groupOf(sel: Sel): Item | null {
       const id = !sel ? undefined : 'el' in sel ? sel.inside : state.h.now.items.find(i => i.id === sel.item)?.in
-      return id ? state.h.now.items.find(i => i.id === id && i.kind === 'move') ?? null : null
+      return id ? state.h.now.items.find(i => i.id === id && i.kind !== 'hide') ?? null : null
     },
     /** The item for the selection, lifting a selected element first (one undo step with what follows). */
     liftSel(h: History = state.h): [History, string | null] {
@@ -369,9 +369,9 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   // click count in Chrome, so this is the dblclick that follows the second click.)
   const dbl = (e: { clientX: number; clientY: number }) => {
     const it = itemAtPoint(api.get().h.now.items, m, e.clientX, e.clientY)
+    // A part put back in its group (or a copy's) is its own picture: going in selects it.
+    if (it?.in) { api.select({ item: it.id }); return }
     if (it?.kind !== 'move') return
-    // A part put back in its group is its own picture: going in selects it.
-    if (it.in) { api.select({ item: it.id }); return }
     const part = partAt(m, it, e.clientX, e.clientY, taken())
     if (part) api.select({ el: elOf(m, part), inside: it.id })
   }
@@ -385,10 +385,10 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   // The moved group a dragged part would go back in: one whose element holds the part's, under its centre.
   const dropOf = (id: string): Item | null => {
     const now = api.get().h.now.items, it = now.find(i => i.id === id)
-    const node = it?.kind === 'move' && it.to ? findEl(m, it.el) : null
+    const node = it && it.kind !== 'hide' && it.to ? findEl(m, it.el) : null
     if (!it?.to || !node) return null
     const cx = it.to.x + it.to.w / 2, cy = it.to.y + it.to.h / 2
-    return now.filter(g => g.kind === 'move' && g.id !== id && g.to && cx >= g.to.x && cx <= g.to.x + g.to.w && cy >= g.to.y && cy <= g.to.y + g.to.h)
+    return now.filter(g => g.kind !== 'hide' && g.id !== id && g.to && cx >= g.to.x && cx <= g.to.x + g.to.w && cy >= g.to.y && cy <= g.to.y + g.to.h)
       .filter(g => { const n = findEl(m, g.el); return !!n && n !== node && n.contains(node) })
       .sort((a, b) => b.z - a.z)[0] ?? null
   }
@@ -521,7 +521,8 @@ function Bar({ api, s }: { api: SketchApi; s: SketchState }) {
   // Read from the design once per element, not on every frame.
   const colors = useMemo(() => el && m ? colorsOf(m, el) : [], [m, el])
   const shownColor = (c: string) => item?.colors?.find(x => x.from === c)?.to ?? c
-  const hidden = s.h.now.items.filter(i => i.kind === 'hide')
+  // A group's hidden parts are not counted apart: showing the group shows them.
+  const hidden = s.h.now.items.filter(i => i.kind === 'hide' && !s.h.now.items.some(g => g.id === i.in && g.kind === 'hide'))
   const any = changed(s.h.now)
   const pending = api.pending()
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()

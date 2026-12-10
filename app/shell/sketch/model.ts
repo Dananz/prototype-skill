@@ -73,10 +73,10 @@ export function place(s: Sketch, id: string, to: Box): Sketch {
 
 /** Puts a part back in a moved group (drawn over it), or takes it out again (`group` undefined). */
 export function attach(s: Sketch, id: string, group?: string): Sketch {
-  const g = group ? s.items.find(i => i.id === group && i.kind === 'move') : undefined
+  const g = group ? s.items.find(i => i.id === group && i.kind !== 'hide') : undefined
   return {
     ...s, items: s.items.map(i => {
-      if (i.id !== id || i.kind !== 'move' || i.in === g?.id) return i
+      if (i.id !== id || i.kind === 'hide' || i.in === g?.id) return i
       const { in: _, ...rest } = i
       return g ? { ...rest, in: g.id, z: Math.max(i.z, g.z + 1) } : rest
     }),
@@ -87,9 +87,15 @@ export function attach(s: Sketch, id: string, group?: string): Sketch {
 export function duplicate(s: Sketch, id: string, offset = 16): [Sketch, string | null] {
   const from = s.items.find(i => i.id === id)
   if (!from?.to) return [s, null]
-  const nid = newId(s)
-  const to = { ...from.to, x: from.to.x + offset, y: from.to.y + offset }
-  return [{ items: [...s.items, { id: nid, kind: 'copy', el: from.el, to, of: from.kind === 'copy' ? from.of! : from.id, z: top(s) + 1, ...(from.colors ? { colors: from.colors } : {}) }], next: s.next + 1 }, nid]
+  const copy = (it: Item, n: number, z: number, group?: string): Item => ({
+    id: `s${n}`, kind: 'copy', el: it.el, to: { ...it.to!, x: it.to!.x + offset, y: it.to!.y + offset },
+    of: it.kind === 'copy' ? it.of! : it.id, z, ...(group ? { in: group } : {}), ...(it.colors ? { colors: it.colors } : {}),
+  })
+  const nid = newId(s), z = top(s) + 1
+  // The parts put back in a group come with its copy, in the same places on it.
+  const parts = s.items.filter(i => i.in === id && i.kind !== 'hide' && i.to).sort((a, b) => a.z - b.z)
+  const made = [copy(from, s.next, z), ...parts.map((p, n) => copy(p, s.next + 1 + n, z + 1 + n, nid))]
+  return [{ items: [...s.items, ...made], next: s.next + made.length }, nid]
 }
 
 /**
@@ -99,9 +105,13 @@ export function duplicate(s: Sketch, id: string, offset = 16): [Sketch, string |
 export function remove(s: Sketch, id: string): Sketch {
   const it = s.items.find(i => i.id === id)
   if (!it) return s
-  if (it.kind === 'copy') return { ...s, items: s.items.filter(i => i !== it) }
-  // Parts put back in it are on their own again.
-  return { ...s, items: s.items.map(i => i === it ? { id: i.id, kind: 'hide' as const, el: i.el, z: i.z } : i.in === id ? (({ in: _, ...rest }) => rest)(i) : i) }
+  // The parts put back in a group go with it: a copy's parts are deleted, a group's are hidden and
+  // keep `in`, so showing the group again shows them too.
+  const parts = s.items.filter(i => i.in === id && i.kind !== 'hide')
+  let next = parts.reduce((n, p) => remove(n, p.id), s)
+  if (it.kind === 'copy') return { ...next, items: next.items.filter(i => i.id !== id) }
+  next = { ...next, items: next.items.map(i => i.id === id ? { id: i.id, kind: 'hide' as const, el: i.el, z: i.z, ...(i.in ? { in: i.in } : {}) } : i) }
+  return { ...next, items: next.items.map(i => parts.some(p => p.id === i.id) && i.kind === 'hide' ? { ...i, in: id } : i) }
 }
 
 /** Hides an element that was not lifted yet. */
@@ -116,6 +126,8 @@ export function hide(s: Sketch, el: El): [Sketch, string] {
 export function unhide(s: Sketch, id: string): Sketch {
   const it = s.items.find(i => i.id === id && i.kind === 'hide')
   if (!it) return s
+  // A group's hidden parts come back with it.
+  for (const p of s.items.filter(i => i.in === id && i.kind === 'hide')) s = unhide(s, p.id)
   // A copy still names it: it comes back lifted where it was, so the copy has its original.
   if (s.items.some(i => i.kind === 'copy' && i.of === id)) {
     return { ...s, items: s.items.map(i => i === it ? { ...i, kind: 'move' as const, to: { ...it.el.rect }, z: top(s) + 1 } : i) }
@@ -166,7 +178,7 @@ export function payload(s: Sketch, stage: { w: number; h: number }) {
       id: i.id, kind: i.kind, el: i.el,
       ...(i.to ? { to: round(i.to) } : {}),
       ...(i.of ? { of: i.of } : {}),
-      ...(i.in && items.some(g => g.id === i.in) ? { in: i.in } : {}),
+      ...(i.in && i.kind !== 'hide' && items.some(g => g.id === i.in) ? { in: i.in } : {}),
       z: i.z,
       ...(i.colors?.length ? { colors: i.colors } : {}),
     })),

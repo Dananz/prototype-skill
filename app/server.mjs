@@ -420,7 +420,7 @@ export const sketchOf = s => {
       id: it.id, kind: it.kind, el,
       ...(to ? { to } : {}),
       ...(it.kind === 'copy' ? { of: it.of } : {}),
-      ...(it.kind === 'move' && typeof it.in === 'string' && SKETCH_ID.test(it.in) && it.in !== it.id ? { in: it.in } : {}),
+      ...(it.kind !== 'hide' && typeof it.in === 'string' && SKETCH_ID.test(it.in) && it.in !== it.id ? { in: it.in } : {}),
       ...(Number.isInteger(it.z) && it.z >= 0 && it.z <= 1000 ? { z: it.z } : {}),
       ...(colors.length ? { colors: colors.map(c => ({ from: c.from, to: c.to })) } : {}),
     })
@@ -428,7 +428,7 @@ export const sketchOf = s => {
   // A copy names an item of this sketch (the element it copies is in its own el too).
   if (items.some(it => it.kind === 'copy' && !ids.has(it.of))) return false
   // A part is in a moved group of this sketch.
-  if (items.some(it => it.in && !items.some(g => g.id === it.in && g.kind === 'move'))) return false
+  if (items.some(it => it.in && !items.some(g => g.id === it.in && g.kind !== 'hide'))) return false
   return { stage: { w: s.stage.w, h: s.stage.h }, items }
 }
 

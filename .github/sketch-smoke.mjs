@@ -154,6 +154,25 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await page.press(back.x + 12, back.y)
     assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: items[1].id }, 'a click stays on it while it is selected')
     await shot('11-regrouped')
+    // Copying the group copies the part put back in it, in the same place on the copy.
+    await page.press(g.x + 6, g.y - 94)
+    assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: items[0].id })
+    await page.key('d', ['Control'])
+    items = await sketch()
+    const gc = items.find(i => i.kind === 'copy' && !i.in), pc = items.find(i => i.kind === 'copy' && i.in)
+    assert.ok(gc && pc && pc.in === gc.id, JSON.stringify(items))
+    assert.deepEqual([pc.to.x - gc.to.x, pc.to.y - gc.to.y], [items[1].to.x - items[0].to.x, items[1].to.y - items[0].to.y])
+    assert.equal(await run(`const m = document.__prototypeComments.mount(); return m.querySelector('[data-sketch-item="${gc.id}"]').querySelectorAll('[style*="visibility: hidden"]').length > 0`), true, "the copy's picture leaves the part's spot to the copied part")
+    await shot('11b-group-copied')
+    // Hiding the group hides its part; showing it again shows both.
+    await run(`document.__prototypeComments.sketch.select({ item: ${JSON.stringify(items[0].id)} })`)
+    await page.key('Delete')
+    items = await sketch()
+    assert.deepEqual(items.filter(i => i.kind === 'hide').map(i => i.id).sort(), [items[0].id, items[1].id].sort(), JSON.stringify(items))
+    assert.equal(await run(`return [...document.querySelectorAll('[data-sketch-bar] button')].find(b => /hidden/.test(b.textContent))?.textContent`), '1 hidden')
+    await run(`[...document.querySelectorAll('[data-sketch-bar] button')].find(b => /hidden/.test(b.textContent)).click()`)
+    items = await sketch()
+    assert.equal(items.some(i => i.kind === 'hide'), false, JSON.stringify(items))
     await run(`document.__prototypeComments.sketch.cancel()`)
 
     // A row that only lays out the two panels is as wide as them, not as the page.

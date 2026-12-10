@@ -367,6 +367,9 @@ export function createStage() {
       const layer = ensure(mount)
       const nowHidden = new Set<HTMLElement>()
       const keep = new Set<string>()
+      // The nodes of the parts put back in each group: the group's copies draw them apart, too.
+      const partsIn = new Map<string, HTMLElement[]>()
+      for (const it of s.items) { const n = it.in && it.kind !== 'hide' ? findEl(mount, it.el) : null; if (n) partsIn.set(it.in!, [...partsIn.get(it.in!) ?? [], n]) }
       for (const it of [...s.items].sort((a, b) => a.z - b.z)) {
         const node = findEl(mount, it.el)
         if (!node) continue
@@ -400,12 +403,12 @@ export function createStage() {
       }
       for (const [id, c] of cache) if (!keep.has(id)) { c.pic.remove(); cache.delete(id) }
       // A part taken out of a moved group, or hidden in it, leaves its spot in the group's picture
-      // empty. A copy is a picture of the element as it was, so it keeps all of its parts.
-      for (const c of cache.values()) {
+      // empty. A copy is a picture of the element as it was, so it keeps its parts, except those put
+      // back in it: they are drawn apart, where the copy carries them.
+      for (const [id, c] of cache) {
         for (const b of c.blank) b.style.visibility = ''
         c.blank = []
-        if (c.kind !== 'move') continue
-        for (const n of nowHidden) {
+        for (const n of c.kind === 'move' ? nowHidden : partsIn.get(id) ?? []) {
           if (n === c.node || !c.node.contains(n)) continue
           const b = twin(c.node, c.clone, n)
           if (b) { b.style.visibility = 'hidden'; c.blank.push(b) }

@@ -71,7 +71,9 @@ into a clean, aligned, pixel-exact variant.
      The group shows a dashed outline while you are in it, and Esc or Parent goes back out to it.
      Dragged back onto its group (the group lights up: "Put back in this group"), a part is in the
      group again where it was dropped: it moves and scales with the group, and a click on it
-     selects the group. Dropped anywhere else, it is on its own.
+     selects the group. Dropped anywhere else, it is on its own. Its parts go with the group:
+     hiding the group hides them (showing it shows them again), and a copy of the group comes
+     with copies of them in the same places, carried by the copy.
      A name chip on the selection says what it is (the component, and its text).
    - Undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y); one drag is one step.
    - The canvas still moves as it does outside Sketch: the middle button drags it, Ctrl + wheel
@@ -210,8 +212,6 @@ line, how far it moved, its size change, and any copy, hide or recolor.
 
 - **v2:** smart guides and spacing hints while dragging (edges, centers, equal gaps, as in Figma),
   multi-select and group move, a stretch resize for containers, editing text in place.
-  Hiding, copying or reordering a group with parts put back in it acts on the group alone today;
-  its parts should follow it.
 - **v3:** adding parts that are not on the page from the variant's own components (an extra knob
   with a new label), and phone editing.
 

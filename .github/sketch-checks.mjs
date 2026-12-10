@@ -198,11 +198,37 @@ test('a part dropped back on its group moves and scales with it, and the request
   assert.equal(sent.items.find(i => i.id === p).in, g)
   const kept = sketchOf({ stage: { w: 1000, h: 800 }, items: sent.items })
   assert.equal(kept.items.find(i => i.id === p).in, g)
-  // Dropped elsewhere, it is on its own again; a group that is gone frees its parts.
+  // Dropped elsewhere, it is on its own again; hiding the group hides it too.
   assert.equal(M.attach(s, p).items.find(i => i.id === p).in, undefined)
-  assert.equal(M.remove(s, g).items.find(i => i.id === p)?.in, undefined)
+  assert.deepEqual(M.remove(s, g).items.find(i => i.id === p), { id: p, kind: 'hide', el: s.items.find(i => i.id === p).el, z: s.items.find(i => i.id === p).z, in: g })
   // The server refuses a part of a group that is not a moved item of the same sketch.
   const one = sent.items.find(i => i.id === p)
   assert.equal(sketchOf({ stage: { w: 1000, h: 800 }, items: [one] }), false)
   assert.equal(sketchOf({ stage: { w: 1000, h: 800 }, items: [{ ...one, in: one.id }] }).items[0].in, undefined, 'a part is not in itself')
+})
+
+test('hiding or copying a group takes the parts put back in it along', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  const fader = { selector: ':scope > div > section:nth-child(3) > input:nth-child(4)', tag: 'input', text: '', rect: { x: 350, y: 120, w: 20, h: 60 } }
+  let s = M.empty(), g, p
+  ;[s, g] = M.lift(s, panel)
+  ;[s, p] = M.lift(s, fader, s.items[0])
+  s = M.attach(M.place(s, p, { x: 250, y: 130, w: 20, h: 60 }), p, g)
+  // A copy of the group comes with a copy of its part, in the same place on it, and carries it.
+  const [copied, c] = M.duplicate(s, g)
+  const cp = copied.items.find(i => i.in === c)
+  assert.deepEqual([cp.kind, cp.of, cp.to], ['copy', p, { x: 266, y: 146, w: 20, h: 60 }])
+  assert.ok(cp.z > copied.items.find(i => i.id === c).z)
+  const moved = M.place(copied, c, { x: 416, y: 216, w: 200, h: 100 })
+  assert.deepEqual(moved.items.find(i => i.id === cp.id).to, { x: 466, y: 246, w: 20, h: 60 })
+  const kept = sketchOf(M.payload(moved, { w: 1000, h: 800 }))
+  assert.equal(kept.items.find(i => i.id === cp.id).in, c, 'the server keeps a copy in a copied group')
+  // Deleting the copy deletes its part.
+  assert.deepEqual(M.remove(moved, c).items.map(i => i.id), [g, p])
+  // Hiding the group hides its part; showing the group shows the part again.
+  const hid = M.remove(s, g)
+  assert.deepEqual(hid.items.map(i => [i.id, i.kind, i.in]), [[g, 'hide', undefined], [p, 'hide', g]])
+  assert.equal(M.payload(hid, { w: 1000, h: 800 }).items.some(i => i.in), false)
+  assert.ok(sketchOf(M.payload(hid, { w: 1000, h: 800 })), 'a hidden group and part is a valid sketch')
+  assert.deepEqual(M.unhide(hid, g).items, [])
 })
