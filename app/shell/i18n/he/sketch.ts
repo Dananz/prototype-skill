@@ -29,6 +29,7 @@ export default {
   'Optional: anything the agent should know about this layout': 'לא חובה: משהו שכדאי לדעת על הפריסה הזו',
   'A new variant is made; this one stays as it is.': 'נוצרת גרסה חדשה; הגרסה הזו נשארת כמו שהיא.',
   '{n} hidden': '{n} מוסתרים',
+  '{n} selected': '{n} נבחרו',
   'The variant changed: {n} part of your sketch no longer matched and was dropped.': 'הגרסה השתנתה: {n} חלק מהסקיצה כבר לא התאים והוסר.',
   'The variant changed: {n} parts of your sketch no longer matched and were dropped.': 'הגרסה השתנתה: {n} חלקים מהסקיצה כבר לא התאימו והוסרו.',
 }

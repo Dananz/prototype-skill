@@ -71,6 +71,41 @@ export function place(s: Sketch, id: string, to: Box): Sketch {
   }
 }
 
+/**
+ * The items of a selection of several that move on their own: a part put back in a group that is
+ * also selected moves with the group already (`place`), so it is left out, as are unknown ids.
+ */
+export function roots(s: Sketch, ids: string[]): string[] {
+  const set = new Set(ids)
+  const under = (i: Item | undefined, seen = new Set<string>()): boolean => {
+    if (!i?.in || seen.has(i.id)) return false
+    seen.add(i.id)
+    return set.has(i.in) || under(s.items.find(g => g.id === i.in), seen)
+  }
+  return [...new Set(ids)].filter(id => { const i = s.items.find(x => x.id === id); return !!i && !under(i) })
+}
+
+/** Moves several items by the same distance, as one edit. */
+export function shift(s: Sketch, ids: string[], dx: number, dy: number): Sketch {
+  return roots(s, ids).reduce((n, id) => {
+    const to = n.items.find(i => i.id === id)?.to
+    return to ? place(n, id, { ...to, x: to.x + dx, y: to.y + dy }) : n
+  }, s)
+}
+
+/** Copies several items (each group with its parts), as one edit: the copies' ids. */
+export function duplicateAll(s: Sketch, ids: string[], offset = 16): [Sketch, string[]] {
+  const made: string[] = []
+  for (const id of roots(s, ids)) {
+    const [next, nid] = duplicate(s, id, offset)
+    if (nid) { s = next; made.push(nid) }
+  }
+  return [s, made]
+}
+
+/** Takes several items away (see `remove`), as one edit. */
+export const removeAll = (s: Sketch, ids: string[]): Sketch => roots(s, ids).reduce(remove, s)
+
 /** Puts a part back in a moved group (drawn over it), or takes it out again (`group` undefined). */
 export function attach(s: Sketch, id: string, group?: string): Sketch {
   const g = group ? s.items.find(i => i.id === group && i.kind !== 'hide') : undefined

@@ -193,6 +193,41 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await shot('12-edge')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
+    // A box dragged from the page around the design selects what is wholly in it: here the title and
+    // the first panel (the row they are in only partly). They move together, as one undo step.
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    const title = await boxOf('h1'), osc4 = await boxOf('.osc'), meter4 = await boxOf('.meter')
+    await page.drag([title.x - 12, title.y - 12], [osc4.x + osc4.w + 6, osc4.y + osc4.h + 6])
+    const many = () => run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'items' in s ? [...s.items, ...s.els.map(e => e.tag)] : JSON.stringify(s)`)
+    assert.deepEqual(await many(), ['h1', 'section'])
+    assert.equal(await run(`return document.querySelectorAll('[data-sketch-many]').length + ' ' + document.querySelector('[data-sketch-name]')?.textContent`), '2 2 selected')
+    await shot('14-box-selected')
+    await page.drag([osc4.x + 6, osc4.y + 6], [osc4.x + 206, osc4.y + 106])
+    items = await sketch()
+    assert.equal(items.length, 2, JSON.stringify(items))
+    const moved4 = await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => [i.to.x - i.el.rect.x, i.to.y - i.el.rect.y])`)
+    assert.ok(moved4[0][0] > 50 && moved4[0][0] === moved4[1][0] && moved4[0][1] === moved4[1][1], 'both moved the same way: ' + JSON.stringify(moved4))
+    assert.equal((await many()).length, 2, 'still both selected')
+    await shot('15-moved-together')
+    // Shift+click adds one more; a Shift+drag that starts on a part still draws a box.
+    for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, meter4.x + meter4.w / 2, meter4.y + meter4.h / 2, { clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0, modifiers: 8 })
+    assert.equal((await many()).length, 3)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, meter4.x + meter4.w / 2, meter4.y + meter4.h / 2, { clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0, modifiers: 8 })
+    assert.equal((await many()).length, 2, 'a second Shift+click takes it out')
+    await page.mouse('mousePressed', meter4.x + 2, meter4.y + 2, { clickCount: 1, buttons: 1, modifiers: 8 })
+    for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', meter4.x + 2 + i * 8, meter4.y + 2 + i * 8, { buttons: 1, modifiers: 8 })
+    assert.equal(await run(`return !!document.querySelector('[data-sketch-band]')`), true, 'a Shift+drag on a part draws a box')
+    await page.mouse('mouseReleased', meter4.x + 50, meter4.y + 50, { clickCount: 1, modifiers: 8 })
+    assert.equal((await sketch()).length, 2, 'a box drawn moves nothing')
+    // One undo puts both back; Delete hides every one selected.
+    await page.key('z', ['Control'])
+    assert.equal((await sketch()).length, 0, 'one undo for the drag')
+    await page.drag([title.x - 12, title.y - 12], [osc4.x + osc4.w + 6, osc4.y + osc4.h + 6])
+    await page.key('Delete')
+    items = await sketch()
+    assert.deepEqual(items.map(i => i.kind), ['hide', 'hide'], JSON.stringify(items))
+    await run(`document.__prototypeComments.sketch.cancel()`)
+
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     const ms = await boxOf('.meter')

@@ -232,3 +232,27 @@ test('hiding or copying a group takes the parts put back in it along', () => {
   assert.ok(sketchOf(M.payload(hid, { w: 1000, h: 800 })), 'a hidden group and part is a valid sketch')
   assert.deepEqual(M.unhide(hid, g).items, [])
 })
+
+test('several items picked together move, copy and hide as one edit, a group with its parts once', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  const fader = { selector: ':scope > div > section:nth-child(3) > input:nth-child(4)', tag: 'input', text: '', rect: { x: 350, y: 120, w: 20, h: 60 } }
+  let s = M.empty(), g, p, k
+  ;[s, g] = M.lift(s, panel)
+  ;[s, p] = M.lift(s, fader, s.items[0])
+  s = M.attach(s, p, g)
+  ;[s, k] = M.lift(s, knob)
+  // The part is in the group: picked with it, it moves once, with the group.
+  assert.deepEqual(M.roots(s, [g, p, k, 'nope']), [g, k])
+  const moved = M.shift(s, [p, g, k], 10, -5)
+  assert.deepEqual(moved.items.map(i => i.to), [{ x: 210, y: 95, w: 200, h: 100 }, { x: 360, y: 115, w: 20, h: 60 }, { x: 62, y: 138, w: 56, h: 76 }])
+  let h = M.commit(M.history(s), moved)
+  assert.deepEqual(M.undo(h).now, s, 'one undo puts every one back')
+  // Copying both: the group's copy brings its part's copy; the part is not copied twice.
+  const [copied, made] = M.duplicateAll(s, [g, p, k])
+  assert.equal(made.length, 2)
+  assert.equal(copied.items.length, s.items.length + 3)
+  assert.ok(copied.items.some(i => i.kind === 'copy' && i.of === p && i.in === made[0]))
+  // Hiding both: the group's part hides with it.
+  const hid = M.removeAll(s, [k, g, p])
+  assert.deepEqual(hid.items.map(i => [i.id, i.kind, i.in]), [[g, 'hide', undefined], [p, 'hide', g], [k, 'hide', undefined]])
+})

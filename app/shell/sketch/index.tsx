@@ -13,15 +13,31 @@ import { climb } from '../comments/dom'
 import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
-import { attach, commit, changed, draftKey, inside, duplicate, empty, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, restore, undo, unhide, type Box, type El, type History, type Item } from './model'
-import { capture, colorsOf, createStage, designAt, elOf, findEl, inkRect, itemAtPoint, partAt, scaleOf, toPage } from './stage'
+import { attach, commit, changed, draftKey, inside, duplicate, duplicateAll, empty, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, shift, undo, unhide, type Box, type El, type History, type Item, type Sketch } from './model'
+import { capture, colorsOf, createStage, designAt, elOf, findEl, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
 
 
 /**
  * What is selected: one of the sketch's items, or an element of the design not lifted yet. A part of a
- * moved group (entered with a double-click) names the group it is shown in (`inside`).
+ * moved group (entered with a double-click) names the group it is shown in (`inside`). Several at
+ * once (a box dragged around them, or Shift+click) are `items` and `els`: they move, copy and hide
+ * together, each as its own item.
  */
-type Sel = { item: string } | { el: El; inside?: string } | null
+type One = { item: string } | { el: El }
+type Many = { items: string[]; els: El[] }
+type Sel = { item: string } | { el: El; inside?: string } | Many | null
+const isMany = (s: Sel): s is Many => !!s && 'items' in s
+/** The members of a selection, one by one (a part chosen inside a group is not one of several). */
+const membersOf = (s: Sel): One[] => !s ? [] : isMany(s) ? [...s.items.map(item => ({ item })), ...s.els.map(el => ({ el }))]
+  : 'item' in s ? [s] : s.inside ? [] : [{ el: s.el }]
+const keyOf = (o: One) => 'item' in o ? o.item : `el:${o.el.selector}`
+/** A list of members as a selection: none, one, or several. */
+const selOf = (list: One[]): Sel => {
+  const seen = new Set<string>(), all = list.filter(o => !seen.has(keyOf(o)) && !!seen.add(keyOf(o)))
+  if (!all.length) return null
+  if (all.length === 1) return all[0]
+  return { items: all.flatMap(o => 'item' in o ? [o.item] : []), els: all.flatMap(o => 'el' in o ? [o.el] : []) }
+}
 export type SketchState = {
   on: boolean
   proto: string; variant: string
@@ -117,13 +133,13 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     /** The moved group a selected part is shown in, if it still is one. */
     /** The moved group the selection is a part of: a part picked inside it, or one put back in it. */
     groupOf(sel: Sel): Item | null {
-      const id = !sel ? undefined : 'el' in sel ? sel.inside : state.h.now.items.find(i => i.id === sel.item)?.in
+      const id = !sel || isMany(sel) ? undefined : 'el' in sel ? sel.inside : state.h.now.items.find(i => i.id === sel.item)?.in
       return id ? state.h.now.items.find(i => i.id === id && i.kind !== 'hide') ?? null : null
     },
     /** The item for the selection, lifting a selected element first (one undo step with what follows). */
     liftSel(h: History = state.h): [History, string | null] {
       const s = state.sel
-      if (!s) return [h, null]
+      if (!s || isMany(s)) return [h, null]
       if ('item' in s) return [h, s.item]
       const [next, id] = lift(h.now, s.el, api.groupOf(s))
       return [{ ...h, now: next }, id]
@@ -137,17 +153,39 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       const h = commit(base, group === undefined ? placed : attach(placed, id, group ?? undefined))
       apply(h, { item: id })
     },
+    /**
+     * The items for a selection of several, lifting its design elements first (with what follows, one
+     * undo step); null when that would pass the cap.
+     */
+    liftMany(now: Sketch = state.h.now): [Sketch, string[]] | null {
+      const s = state.sel
+      if (!isMany(s)) return null
+      if (now.items.length + s.els.length > 200) { set({ error: t('A sketch holds up to 200 parts.') }); return null }
+      const ids = [...s.items]
+      for (const el of s.els) { const [n, id] = lift(now, el); now = n; ids.push(id) }
+      return [now, ids]
+    },
+    /** Selects several (or one, or none). */
+    pick(list: One[]) { set({ sel: selOf(list), error: '' }) },
+    /** The end of a drag of several: one undo step. */
+    settle(base: History, now: Sketch, sel: Sel) { apply(commit(base, now), sel) },
     /** While dragging: drawn at once, one undo step when the drag ends (`move`). */
     live(id: string, to: Box) { api.liveNow(place(state.h.now, id, to)) },
     /** Drawn at once, with no undo step of its own (the drag's end makes the step). */
     liveNow(now: History['now']) { state = { ...state, h: { ...state.h, now } }; listeners.forEach(l => l()); draw() },
     nudge(dx: number, dy: number) {
+      const many = api.liftMany()
+      if (many) { apply(commit(state.h, shift(many[0], many[1], dx, dy)), { items: many[1], els: [] }); return }
+      if (isMany(state.sel)) return
       const [h, id] = api.liftSel()
       const it = id ? h.now.items.find(i => i.id === id) : undefined
       if (!it?.to) return
       apply(commit(state.h, place(h.now, id!, { ...it.to, x: it.to.x + dx, y: it.to.y + dy })), { item: id! })
     },
     duplicate() {
+      const many = api.liftMany()
+      if (many) { const [next, made] = duplicateAll(...many); if (made.length) apply(commit(state.h, next), selOf(made.map(item => ({ item })))); return }
+      if (isMany(state.sel)) return
       const [h, id] = api.liftSel()
       if (!id) return
       const [next, nid] = duplicate(h.now, id)
@@ -156,6 +194,7 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     hide() {
       const s = state.sel
       if (!s) return
+      if (isMany(s)) { apply(commit(state.h, s.els.reduce((n, el) => hide(n, el)[0], removeAll(state.h.now, s.items))), null); return }
       apply(commit(state.h, 'item' in s ? remove(state.h.now, s.item) : hide(state.h.now, s.el)[0]), null)
     },
     unhide(id: string) { apply(commit(state.h, unhide(state.h.now, id))) },
@@ -264,7 +303,15 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   const over = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<Box | null>(null)
   const [drop, setDrop] = useState<Item | null>(null)
-  const drag = useRef<{ id: string | null; el: El | null; inside?: Item | null; start: { x: number; y: number }; from: Box | null; base: History; handle: Handle | null; moved: boolean; k: number } | null>(null)
+  // The box dragged around parts to select them (on the layer, in px).
+  const [band, setBand] = useState<Box | null>(null)
+  const drag = useRef<{
+    id: string | null; el: El | null; inside?: Item | null; start: { x: number; y: number }; from: Box | null; base: History; handle: Handle | null; moved: boolean; k: number
+    /** Dragging a box to select (`add`: to what is selected; `toggle`: what a Shift+click with no drag adds or takes out). */
+    box?: { add: boolean; toggle: One | null; was: One[] }
+    /** Dragging a selection of several: `pick` is what a click with no drag selects alone. */
+    many?: { pick: One; lifted: Sketch | null; ids: string[] }
+  } | null>(null)
 
   // The canvas still moves while sketching, as it does outside: the middle button drags it and
   // Ctrl + wheel zooms at the pointer (view/gestures.ts), a plain wheel scrolls it. The overlay is
@@ -355,10 +402,10 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     const node = designAt(m, el)
     return node ? { node } : null
   }
-  const selItem = s.sel && 'item' in s.sel ? s.h.now.items.find(i => i.id === (s.sel as { item: string }).item) ?? null : null
+  const selItem = s.sel && !isMany(s.sel) && 'item' in s.sel ? s.h.now.items.find(i => i.id === (s.sel as { item: string }).item) ?? null : null
   const group = api.groupOf(s.sel)
   const selBox: Box | null = selItem?.to ? local(toPage(m, selItem.to))
-    : s.sel && 'el' in s.sel ? group ? local(toPage(m, inside(group, s.sel.el.rect)))
+    : s.sel && !isMany(s.sel) && 'el' in s.sel ? group ? local(toPage(m, inside(group, s.sel.el.rect)))
       : (() => { const n = findEl(m, (s.sel as { el: El }).el); return n ? local(pageBoxOfEl(n)) : null })()
     : null
   // The group a part is chosen in: Ctrl+click goes in (a double-click too, `dbl`), and a click stays
@@ -379,16 +426,51 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     const name = el.component ?? `<${el.tag}>`, text = el.text.trim().replace(/\s+/g, ' ')
     return text ? `${name} “${text.length > 24 ? text.slice(0, 23) + '…' : text}”` : name
   }
-  const selEl = selItem?.el ?? (s.sel && 'el' in s.sel ? s.sel.el : null)
+  const selEl = selItem?.el ?? (s.sel && !isMany(s.sel) && 'el' in s.sel ? s.sel.el : null)
+  // Where each of several selected parts is, on the layer.
+  const manyBoxes: Box[] = isMany(s.sel) ? [
+    ...s.sel.items.flatMap(id => { const it = s.h.now.items.find(i => i.id === id); return it?.to ? [local(toPage(m, it.to))] : [] }),
+    ...s.sel.els.flatMap(el => { const n = findEl(m, el); return n ? [local(pageBoxOfEl(n))] : [] }),
+  ] : []
+  // What a plain click on `hit` selects: a part put back in a group is the group (see `down`).
+  const oneOf = (hit: { item: Item } | { node: HTMLElement }): One => {
+    if ('item' in hit) {
+      const g = hit.item.in ? s.h.now.items.find(i => i.id === hit.item.in && i.kind !== 'hide' && i.to) : undefined
+      return { item: (g ?? hit.item).id }
+    }
+    const el = elOf(m, hit.node), had = s.h.now.items.find(i => i.kind !== 'copy' && i.el.selector === el.selector && i.kind !== 'hide')
+    return had ? { item: had.id } : { el }
+  }
+  /**
+   * What a box dragged on the page (page px) selects: the pictures wholly in it, and the outermost
+   * design elements wholly in it (never one with a part of it, nor what was lifted or hidden).
+   */
+  const inBox = (r: Box): One[] => {
+    const inside = (b: Box) => b.w > 0 && b.h > 0 && b.x >= r.x && b.y >= r.y && b.x + b.w <= r.x + r.w && b.y + b.h <= r.y + r.h
+    const meets = (b: Box) => b.x < r.x + r.w && b.x + b.w > r.x && b.y < r.y + r.h && b.y + b.h > r.y
+    const now = s.h.now.items.filter(i => i.kind !== 'hide' && i.to && inside(toPage(m, i.to)))
+    const out: One[] = roots(s.h.now, now.map(i => i.id)).map(item => ({ item }))
+    const skip = taken()
+    const walk = (e: Element) => {
+      for (const c of e.children) {
+        if (c.namespaceURI !== 'http://www.w3.org/1999/xhtml' || skip.has(c) || c.hasAttribute('data-sketch-layer')) continue
+        const b = pageBoxOfEl(c as HTMLElement)
+        if (inside(b)) out.push({ el: elOf(m, c as HTMLElement) })
+        else if (meets(b) || !b.w || !b.h) walk(c)
+      }
+    }
+    walk(rootOf(m))
+    return out
+  }
   // The design nodes of lifted or hidden items: their spots in a group's picture are empty.
   const taken = () => new Set(s.h.now.items.filter(i => i.kind !== 'copy').map(i => findEl(m, i.el)).filter(Boolean) as Element[])
   // The moved group a dragged part would go back in: one whose element holds the part's, under its centre.
-  const dropOf = (id: string): Item | null => {
+  const dropOf = (id: string, not: Set<string> = new Set()): Item | null => {
     const now = api.get().h.now.items, it = now.find(i => i.id === id)
     const node = it && it.kind !== 'hide' && it.to ? findEl(m, it.el) : null
     if (!it?.to || !node) return null
     const cx = it.to.x + it.to.w / 2, cy = it.to.y + it.to.h / 2
-    return now.filter(g => g.kind !== 'hide' && g.id !== id && g.to && cx >= g.to.x && cx <= g.to.x + g.to.w && cy >= g.to.y && cy <= g.to.y + g.to.h)
+    return now.filter(g => g.kind !== 'hide' && g.id !== id && !not.has(g.id) && g.to && cx >= g.to.x && cx <= g.to.x + g.to.w && cy >= g.to.y && cy <= g.to.y + g.to.h)
       .filter(g => { const n = findEl(m, g.el); return !!n && n !== node && n.contains(node) })
       .sort((a, b) => b.z - a.z)[0] ?? null
   }
@@ -407,7 +489,20 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       return
     }
     const hit = under(e.clientX, e.clientY)
-    if (!hit) { api.select(null); drag.current = null; return }
+    const start = { x: e.clientX, y: e.clientY }
+    // Shift: a box dragged from anywhere adds what it holds; a Shift+click adds or takes out one part.
+    // On the page around the design, a box dragged selects what it holds instead.
+    if (e.shiftKey || !hit) {
+      if (!e.shiftKey) api.select(null)
+      drag.current = { id: null, el: null, start, from: null, base: s.h, handle: null, moved: false, k, box: { add: e.shiftKey, toggle: hit ? oneOf(hit) : null, was: membersOf(api.get().sel) } }
+      return
+    }
+    // On one of several selected, a drag moves them all; a click with no drag selects it alone.
+    const one = oneOf(hit), sel = api.get().sel
+    if (isMany(sel) && !(e.ctrlKey || e.metaKey) && membersOf(sel).some(o => keyOf(o) === keyOf(one))) {
+      drag.current = { id: null, el: null, start, from: null, base: s.h, handle: null, moved: false, k, many: { pick: one, lifted: null, ids: [] } }
+      return
+    }
     if ('item' in hit && enter(hit.item, e)) {
       // A part of a moved group: chosen where the group's picture shows it.
       const part = partAt(m, hit.item, e.clientX, e.clientY, taken())
@@ -443,6 +538,25 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     }
     const dx = (e.clientX - d.start.x) / d.k, dy = (e.clientY - d.start.y) / d.k
     if (!d.moved && Math.hypot(e.clientX - d.start.x, e.clientY - d.start.y) < 3) return
+    if (d.box) {
+      d.moved = true
+      setHover(null)
+      setBand(local({ x: Math.min(d.start.x, e.clientX), y: Math.min(d.start.y, e.clientY), w: Math.abs(e.clientX - d.start.x), h: Math.abs(e.clientY - d.start.y) }))
+      return
+    }
+    if (d.many) {
+      // The first move lifts the selected design elements: the drag is one undo step with it.
+      if (!d.moved) {
+        const got = api.liftMany(api.get().h.now)
+        if (!got) { drag.current = null; return }
+        d.moved = true
+        d.many.lifted = got[0]; d.many.ids = got[1]
+        api.liveNow(got[0])
+        api.select({ items: got[1], els: [] })
+      }
+      api.liveNow(shift(d.many.lifted!, d.many.ids, dx, dy))
+      return
+    }
     if (!d.moved) {
       d.moved = true
       // The first move lifts a design element off the design: the drag is one undo step with it.
@@ -467,11 +581,36 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     if (hd.length === 2 && !e.shiftKey) { const k = Math.max(w / f.w, h / f.h); w = f.w * k; h = f.h * k }
     api.live(d.id, { x: west ? f.x + f.w - w : f.x, y: north ? f.y + f.h - h : f.y, w, h })
   }
-  const up = () => {
+  const up = (e: RPointerEvent) => {
     const d = drag.current
     drag.current = null
     // The outline from before the drag is where the element was, not what is under the pointer now.
     if (d?.moved) setHover(null)
+    if (d?.box) {
+      setBand(null)
+      if (d.moved) {
+        const r = { x: Math.min(d.start.x, e.clientX), y: Math.min(d.start.y, e.clientY), w: Math.abs(e.clientX - d.start.x), h: Math.abs(e.clientY - d.start.y) }
+        api.pick([...(d.box.add ? d.box.was : []), ...inBox(r)])
+      } else if (d.box.toggle) {
+        const k = keyOf(d.box.toggle), was = d.box.was
+        api.pick(was.some(o => keyOf(o) === k) ? was.filter(o => keyOf(o) !== k) : [...was, d.box.toggle])
+      }
+      return
+    }
+    if (d?.many) {
+      if (!d.moved) { api.pick([d.many.pick]); return }
+      // Each dropped on a group (not one of them) is in it; one whose group came along stays in it;
+      // the rest are on their own.
+      const ids = d.many.ids, picked = new Set(ids)
+      let now = api.get().h.now
+      for (const id of roots(now, ids)) {
+        const it = now.items.find(i => i.id === id), to = dropOf(id, picked)?.id
+        if (to) now = attach(now, id, to)
+        else if (it?.in && !picked.has(it.in)) now = attach(now, id)
+      }
+      api.settle(d.base, now, { items: ids, els: [] })
+      return
+    }
     if (!d?.moved || !d.id) return
     const it = api.get().h.now.items.find(i => i.id === d.id)
     // Dropped on its group, a part is in it again; dropped elsewhere, it is on its own. A resize keeps it as it is.
@@ -484,6 +623,10 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       onPointerDown={e => down(e)} onDoubleClick={dbl} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onPointerLeave={() => { if (!drag.current) setHover(null) }}
       onContextMenu={e => e.preventDefault()}>
+      {band && <div data-sketch-band className="pointer-events-none absolute rounded-[2px] border border-sky-500 bg-sky-500/10" style={{ left: band.x, top: band.y, width: band.w, height: band.h }} />}
+      {manyBoxes.map((b, n) => <div key={n} data-sketch-many className="pointer-events-none absolute ring-2 ring-sky-500" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />)}
+      {manyBoxes.length > 0 && (() => { const x = Math.min(...manyBoxes.map(b => b.x)), y = Math.min(...manyBoxes.map(b => b.y))
+        return <span data-sketch-name className="pointer-events-none absolute whitespace-nowrap rounded bg-sky-500 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white" style={{ left: x, top: y - 24 }}>{tn(manyBoxes.length, '{n} selected', '{n} selected')}</span> })()}
       {hover && !drag.current && <div className="pointer-events-none absolute rounded-[3px] ring-1 ring-sky-500/70" style={{ left: hover.x, top: hover.y, width: hover.w, height: hover.h }} />}
       {drop?.to && (() => { const g = local(toPage(m, drop.to)); return <div data-sketch-drop className="pointer-events-none absolute rounded-[2px] outline-dashed outline-2 outline-emerald-500" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}>
         <span className="absolute -bottom-6 left-0 whitespace-nowrap rounded bg-emerald-500 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white">{t('Put back in this group')}</span></div> })()}
@@ -516,8 +659,9 @@ function Bar({ api, s }: { api: SketchApi; s: SketchState }) {
   })
   const m = api.mount()
   const sel = s.sel
-  const item = sel && 'item' in sel ? s.h.now.items.find(i => i.id === sel.item) : null
-  const el = item?.el ?? (sel && 'el' in sel ? sel.el : null)
+  const many = isMany(sel)
+  const item = sel && !isMany(sel) && 'item' in sel ? s.h.now.items.find(i => i.id === sel.item) : null
+  const el = item?.el ?? (sel && !isMany(sel) && 'el' in sel ? sel.el : null)
   // Read from the design once per element, not on every frame.
   const colors = useMemo(() => el && m ? colorsOf(m, el) : [], [m, el])
   const shownColor = (c: string) => item?.colors?.find(x => x.from === c)?.to ?? c
@@ -543,8 +687,8 @@ function Bar({ api, s }: { api: SketchApi; s: SketchState }) {
         <button className={BTN} onClick={() => api.parent()} disabled={!sel || !('el' in sel)} aria-label={t('Select the part around it')} title={t('Select the part around it')}><Icon name="grow" /></button>
         <button className={BTN} data-sketch-act="duplicate" onClick={() => api.duplicate()} disabled={!sel} aria-label={t('Duplicate')} title={t('Duplicate (Ctrl+D)')}><Icon name="copy" /></button>
         <button className={BTN} data-sketch-act="hide" onClick={() => api.hide()} disabled={!sel} aria-label={t('Hide')} title={t('Hide (Delete)')}><Icon name="x" /></button>
-        <button className={BTN} onClick={() => api.order(-1)} disabled={!sel} aria-label={t('Send backward')} title={t('Send backward ([)')}><Icon name="shrink" /></button>
-        <button className={BTN} onClick={() => api.order(1)} disabled={!sel} aria-label={t('Bring forward')} title={t('Bring forward (])')}><Icon name="layers" /></button>
+        <button className={BTN} onClick={() => api.order(-1)} disabled={!sel || many} aria-label={t('Send backward')} title={t('Send backward ([)')}><Icon name="shrink" /></button>
+        <button className={BTN} onClick={() => api.order(1)} disabled={!sel || many} aria-label={t('Bring forward')} title={t('Bring forward (])')}><Icon name="layers" /></button>
         {colors.length > 0 && <>{SEP}<span data-sketch-colors className="flex max-w-[172px] items-center gap-1 overflow-x-auto px-1 [scrollbar-width:thin]" title={t('Every color it shows. A canvas is recolored by tint; a WebGL canvas cannot be.')}>
           {colors.map(c => <button key={c} data-sketch-color={c} onClick={() => { setEditing(c); const p = pick.current; if (p) { p.value = shownColor(c); p.click() } }}
             aria-label={t('Change color {c}', { c })} title={t('Change this color')}

@@ -75,6 +75,13 @@ into a clean, aligned, pixel-exact variant.
      hiding the group hides them (showing it shows them again), and a copy of the group comes
      with copies of them in the same places, carried by the copy.
      A name chip on the selection says what it is (the component, and its text).
+   - **Several at once:** drag a box on the page around the design (or Shift+drag from
+     anywhere) to select what is wholly inside it: the outermost elements and pictures in the box,
+     never an element together with one of its own parts. Shift+click adds or takes out one part.
+     The chip says how many are selected. Dragging any of them moves them all, as one undo step;
+     the arrow keys, Ctrl+D and Delete act on all of them. A part put back in a group that is also
+     selected moves once, with the group. Each stays its own item in the request, so nothing new
+     is sent. The selection lasts until the next click elsewhere: it is not saved as a group.
    - Undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y); one drag is one step.
    - The canvas still moves as it does outside Sketch: the middle button drags it, Ctrl + wheel
      zooms at the pointer, and the wheel scrolls it.
@@ -88,8 +95,8 @@ into a clean, aligned, pixel-exact variant.
    request. The row in the variant's menu shows **Requested** until the agent answers.
 
 Out of v1: rotation, a stretch resize that reflows contents, editing text, drawing new shapes,
-adding components that are not on the page, snapping guides while dragging, multi-select. See
-"Later".
+adding components that are not on the page, snapping guides while dragging, a saved group made
+of several parts. See "Later".
 
 ## How it works in the page (`app/shell/sketch/`)
 
@@ -205,13 +212,14 @@ line, how far it moved, its size change, and any copy, hide or recolor.
   untouched copy.
 - `.github/sketch-smoke.mjs` (browser, `node .github/smoke.mjs --sketch-only`): open from the menu,
   drag a knob out of a clipping panel, resize it, copy it, hide the meter, recolor, reload and get
-  the draft back, Cancel leaves the variant exactly as it was, and Send files a request with the
+  the draft back, Cancel leaves the variant exactly as it was, a box dragged around the title and a
+  panel selects both and one drag moves both (one undo), Shift+click adds and takes out, and Send files a request with the
   sketch and both pictures that `proto sketch` reads; the menu then shows Requested.
 
 ## Later
 
 - **v2:** smart guides and spacing hints while dragging (edges, centers, equal gaps, as in Figma),
-  multi-select and group move, a stretch resize for containers, editing text in place.
+  a saved group made of parts picked together, a stretch resize for containers, editing text in place.
 - **v3:** adding parts that are not on the page from the variant's own components (an extra knob
   with a new label), and phone editing.
 
