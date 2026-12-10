@@ -115,9 +115,10 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     },
     select(sel: Sel) { set({ sel, error: '' }) },
     /** The moved group a selected part is shown in, if it still is one. */
+    /** The moved group the selection is a part of: a part picked inside it, or one put back in it. */
     groupOf(sel: Sel): Item | null {
-      if (!sel || !('el' in sel) || !sel.inside) return null
-      return state.h.now.items.find(i => i.id === sel.inside && i.kind === 'move') ?? null
+      const id = !sel ? undefined : 'el' in sel ? sel.inside : state.h.now.items.find(i => i.id === sel.item)?.in
+      return id ? state.h.now.items.find(i => i.id === id && i.kind === 'move') ?? null : null
     },
     /** The item for the selection, lifting a selected element first (one undo step with what follows). */
     liftSel(h: History = state.h): [History, string | null] {
@@ -127,10 +128,13 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       const [next, id] = lift(h.now, s.el, api.groupOf(s))
       return [{ ...h, now: next }, id]
     },
-    /** The end of a drag: one undo step. A part dropped on its group is in it again (`group`). */
+    /**
+     * The end of a drag: one undo step. `group` is where a dropped part now belongs: a group's id
+     * (in it again), null (on its own), or left out to keep it as it was (a resize).
+     */
     move(id: string, to: Box, base: History, group?: string | null) {
       const placed = place(state.h.now, id, to)
-      const h = commit(base, group === null ? placed : attach(placed, id, group))
+      const h = commit(base, group === undefined ? placed : attach(placed, id, group ?? undefined))
       apply(h, { item: id })
     },
     /** While dragging: drawn at once, one undo step when the drag ends (`move`). */
@@ -366,11 +370,13 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   const dbl = (e: { clientX: number; clientY: number }) => {
     const it = itemAtPoint(api.get().h.now.items, m, e.clientX, e.clientY)
     if (it?.kind !== 'move') return
-    const part = partAt(m, it, e.clientX, e.clientY)
+    // A part put back in its group is its own picture: going in selects it.
+    if (it.in) { api.select({ item: it.id }); return }
+    const part = partAt(m, it, e.clientX, e.clientY, taken())
     if (part) api.select({ el: elOf(m, part), inside: it.id })
   }
   const label = (el: El) => {
-    const name = el.component ?? `<${el.tag}>`, text = el.text.trim().replace(/s+/g, ' ')
+    const name = el.component ?? `<${el.tag}>`, text = el.text.trim().replace(/\s+/g, ' ')
     return text ? `${name} “${text.length > 24 ? text.slice(0, 23) + '…' : text}”` : name
   }
   const selEl = selItem?.el ?? (s.sel && 'el' in s.sel ? s.sel.el : null)
@@ -414,7 +420,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     }
     if ('item' in hit) {
       // A part put back in a group is the group again, unless the group is the one being worked in.
-      const g = hit.item.in && api.groupOf(api.get().sel)?.id !== hit.item.in ? s.h.now.items.find(i => i.id === hit.item.in) : undefined
+      const g = hit.item.in && !(e.ctrlKey || e.metaKey) && api.groupOf(api.get().sel)?.id !== hit.item.in ? s.h.now.items.find(i => i.id === hit.item.in) : undefined
       const it = g?.to ? g : hit.item
       api.select({ item: it.id })
       drag.current = { id: it.id, el: null, start: { x: e.clientX, y: e.clientY }, from: { ...it.to! }, base: s.h, handle: null, moved: false, k }
@@ -469,7 +475,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     if (!d?.moved || !d.id) return
     const it = api.get().h.now.items.find(i => i.id === d.id)
     // Dropped on its group, a part is in it again; dropped elsewhere, it is on its own. A resize keeps it as it is.
-    if (it?.to) api.move(d.id, it.to, d.base, d.handle ? null : dropOf(d.id)?.id)
+    if (it?.to) api.move(d.id, it.to, d.base, d.handle ? undefined : dropOf(d.id)?.id ?? null)
     setDrop(null)
   }
 

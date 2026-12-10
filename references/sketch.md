@@ -33,7 +33,11 @@ a new design.
      A part with `in` was put back in that group at its new spot: build it inside the group, in
      the order and place its `to` shows.
    - A recolor maps to the nearest existing token or role. Add a new token only when none is
-     close. Text and controls still meet WCAG AA.
+     close. Text and controls still meet WCAG AA. A `from` color is the color as the browser
+     drew it, so it may not be written in the source: an `oklch()` or theme color shows as its
+     hex, a native slider's or checkbox's own color is the browser's default accent (set
+     `accent-color`), and a canvas color is sampled from its pixels (change the colors the canvas
+     code draws with; a gradient's stops move together).
    - Untouched items stay as they are, apart from moving out of the way of the new arrangement.
    - Build with real layout (grid or flex and the design's own components), never absolute
      positions copied from the sketch, so the variant still works at other sizes. Where the

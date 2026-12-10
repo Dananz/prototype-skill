@@ -3,7 +3,7 @@
 // back, cancel to the variant exactly as it was, and send: the request carries the sketch and both
 // pictures. Run alone with `node .github/smoke.mjs --sketch-only`.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const DESIGN = `import { useEffect, useRef } from 'react'
@@ -18,6 +18,19 @@ function Meter() {
   useEffect(() => { const c = ref.current!.getContext('2d')!; c.fillStyle = '#3fbf7f'; c.fillRect(0, 40, 18, 80) }, [])
   return <canvas className="meter" ref={ref} width={18} height={120} />
 }
+// A level drawn as a gradient, as a real meter is.
+function Level() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const c = ref.current!.getContext('2d')!, g = c.createLinearGradient(0, 60, 0, 0)
+    g.addColorStop(0, '#3fbf7f'); g.addColorStop(0.7, '#e8b04a'); g.addColorStop(1, '#e05a4a')
+    c.fillStyle = g; c.fillRect(0, 0, 18, 60)
+  }, [])
+  return <canvas className="level" ref={ref} width={18} height={60} />
+}
+const CSS = '.thumb{-webkit-appearance:none;appearance:none;height:6px;background:#2a3040;border-radius:3px}'
+  + '.thumb::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:7px;background:#e05a4a}'
+  + '.tag::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;background:#7c5cff}'
 export default function Panel() {
   return <div style={{ minHeight: '100%', background: '#0c0e13', color: '#e6e9ef', padding: 32 }}>
     <h1 style={{ margin: 0, fontSize: 22 }}>NOVA</h1>
@@ -30,7 +43,12 @@ export default function Panel() {
     <div style={{ marginTop: 360, display: 'flex', gap: 24, alignItems: 'center' }}>
       <input className="fad" type="range" defaultValue={60} style={{ accentColor: '#e8b04a' }} />
       <div className="grad" style={{ width: 120, height: 14, borderRadius: 7, background: 'linear-gradient(90deg, #3fbf7f, #e05a4a)' }} />
+      <input className="auto" type="range" defaultValue={30} />
+      <input className="thumb" type="range" defaultValue={50} />
+      <span className="tag" style={{ fontSize: 12, color: 'oklch(0.72 0.17 150)' }}>LIVE</span>
+      <Level />
     </div>
+    <style dangerouslySetInnerHTML={{ __html: CSS }} />
   </div>
 }
 `
@@ -124,6 +142,17 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     items = await sketch()
     assert.equal(items[0].to.y - before[0].to.y, items[1].to.y - before[1].to.y, 'the part moved with its group')
     assert.ok(items[0].to.y < before[0].to.y, JSON.stringify([before, items]))
+    // Going in again picks the part put back, and it can be dragged on its own, still in its group.
+    const back = { x: g.x + dx + 24, y: g.y + dy - 100 }
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, back.x, back.y, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 })
+    assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: items[1].id }, 'a double-click picks the part again')
+    const prior = items
+    await page.drag([back.x, back.y], [back.x + 12, back.y])
+    items = await sketch()
+    assert.ok(items[1].to.x > prior[1].to.x && items[1].in === items[0].id, JSON.stringify(items))
+    assert.deepEqual(items[0].to, prior[0].to, 'the group stays put')
+    await page.press(back.x + 12, back.y)
+    assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: items[1].id }, 'a click stays on it while it is selected')
     await shot('11-regrouped')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
@@ -186,6 +215,30 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.ok((await swatches()).includes('#3fbf7f'), "what the canvas draws: " + await swatches())
     await recolor('#3fbf7f', '#4060ff')
     assert.equal(await run(`const c = [...document.__prototypeComments.mount().querySelectorAll('[data-sketch-item] canvas')].at(-1); return [...c.getContext('2d').getImageData(9, 100, 1, 1).data].slice(0, 3).join()`), '64,96,255')
+    // A slider in the browser's own color, a slider whose thumb a stylesheet draws, a ::before, a
+    // Tailwind-style oklch color, and a canvas gradient.
+    const pickAt = async sel => { const b = await boxOf(sel); await page.press(b.x + b.w / 2, b.y + b.h / 2); return swatches() }
+    const auto = await pickAt('.auto')
+    assert.equal(auto.length, 1, "the browser's own slider color: " + auto)
+    await recolor(auto[0], '#ff00aa')
+    assert.equal(await run(`return [...document.__prototypeComments.mount().querySelectorAll('[data-sketch-item] input.auto')].map(e => e.style.accentColor).join()`), 'rgb(255, 0, 170)')
+    assert.ok((await pickAt('.thumb')).includes('#e05a4a'), 'the thumb a stylesheet draws: ' + await swatches())
+    await recolor('#e05a4a', '#00ff00')
+    assert.match(await run(`return [...document.__prototypeComments.mount().querySelectorAll('[data-sketch-item] style')].map(s => s.textContent).join()`), /-webkit-slider-thumb{background-color:#00ff00/, 'the thumb is redrawn by a rule scoped to the picture')
+    const tag = await pickAt('.tag')
+    assert.ok(tag.includes('#7c5cff') && tag.length === 2, '::before and the oklch text: ' + tag)
+    const green = tag.find(c => c !== '#7c5cff')
+    await recolor('#7c5cff', '#ffcc00')
+    await recolor(green, '#ff0000')
+    assert.deepEqual(await run(`const e = document.__prototypeComments.mount().querySelector('[data-sketch-item] .tag'), w = e.ownerDocument.defaultView; return [w.getComputedStyle(e, '::before').backgroundColor, w.getComputedStyle(e).color]`), ['rgb(255, 204, 0)', 'rgb(255, 0, 0)'])
+    const lv = await pickAt('.level')
+    assert.ok(lv.length >= 2, 'a gradient on a canvas has more than one color: ' + lv)
+    const px = () => run(`const c = document.__prototypeComments.mount().querySelector('[data-sketch-item] canvas.level') ?? document.__prototypeComments.mount().querySelector('canvas.level'); const d = c.getContext('2d').getImageData(9, 0, 1, 60).data; return [[...d.slice(0, 3)], [...d.slice(59 * 4, 59 * 4 + 3)]]`)
+    const [top0, bottom0] = await px()
+    await recolor(lv[0], '#4060ff')
+    const [top1, bottom1] = await px()
+    assert.ok(JSON.stringify(bottom1) !== JSON.stringify(bottom0) || JSON.stringify(top1) !== JSON.stringify(top0), 'the canvas is tinted')
+    assert.notDeepEqual(top1, bottom1, 'still a gradient, not one flat color')
     await shot('13-colors')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
@@ -193,6 +246,9 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A')`)
     const k2 = await boxOf('.knob svg')
     await page.drag([k2.x + k2.w / 2, k2.y + k2.h / 2], [k2.x + k2.w / 2 + 300, k2.y + k2.h / 2 + 200])
+    // A recolored slider thumb, to check after.png shows what the user saw.
+    await pickAt('.thumb')
+    await recolor('#e05a4a', '#00ff00')
     await run(`(await wait(() => document.querySelector('[data-sketch-build]:not([disabled])'))).click()
       await wait(() => document.querySelector('[data-sketch-send]'))`)
     await shot('6-note')
@@ -203,6 +259,14 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.match(inbox, /action: sketch/)
     assert.match(inbox, /\(before\.png\)[\s\S]*\(after\.png\)/)
     assert.match(proto(['sketch', 'sketchy/A', '--request', inbox.match(/^batch (\S+)/m)[1] + '/1']), /s1 <(?:Knob|svg)>/)
+    const shots = [join(app, '..', '..', '.proto'), join(app, '..', '.proto'), join(app, '.proto')].filter(existsSync)
+      .flatMap(d => readdirSync(d, { recursive: true }).map(f => join(d, String(f)))).filter(f => /sketches.*after\.png$/.test(f))
+    assert.ok(shots.length, 'after.png is written')
+    const greens = await run(`const img = new Image(); img.src = 'data:image/png;base64,${readFileSync(shots.at(-1)).toString('base64')}'; await img.decode()
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0)
+      const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 200 && d[i] < 60 && d[i + 2] < 60) n++; return n`)
+    copyFileSync(shots.at(-1), join(evidence, 'sketch-after.png'))
+    assert.ok(greens > 40, `after.png shows the recolored thumb: ${greens} green pixels`)
     // The page follows the new copy; back on #1, its menu says it is requested until it is answered.
     await run(`location.href = ${JSON.stringify(`${local}sketchy/A`)}`).catch(() => {})
     await run(`await wait(() => document.__prototypeComments?.mount()?.dataset.route === 'sketchy/A')

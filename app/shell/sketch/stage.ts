@@ -116,9 +116,29 @@ function ensure(mount: HTMLElement) {
   return layer
 }
 
+// Any other color a computed style can hold (Tailwind 4's palette is oklch): drawn on one pixel and
+// read back as sRGB. Remembered, since the same few colors come up again and again.
+let probe: CanvasRenderingContext2D | null | undefined
+const drawn = new Map<string, string | null>()
+const viaPixel = (v: string): string | null => {
+  if (drawn.has(v)) return drawn.get(v)!
+  let hex: string | null = null
+  if (typeof CSS !== 'undefined' && CSS.supports('color', v)) {
+    probe ??= typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    if (probe) {
+      probe.clearRect(0, 0, 1, 1)
+      probe.fillStyle = v
+      probe.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data
+      hex = a ? `#${[r, g, b].map(n => n.toString(16).padStart(2, '0')).join('')}` : null
+    }
+  }
+  drawn.set(v, hex)
+  return hex
+}
 const toHex = (v: string): string | null => {
   const m = v.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)$/)
-  if (!m) return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null
+  if (!m) return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : /^[a-z-]+\(/.test(v) ? viaPixel(v) : null
   if (m[4] !== undefined && parseFloat(m[4]) === 0) return null
   return `#${[m[1], m[2], m[3]].map(n => (+n).toString(16).padStart(2, '0')).join('')}`
 }
@@ -150,7 +170,8 @@ function picture(el: HTMLElement): HTMLElement {
   return copy
 }
 
-const RGB = /rgba?\([^)]*\)/g
+// A color in a computed value: rgb() mostly, the newer spaces as Chrome keeps them.
+const RGB = /(?:rgba?|oklch|oklab|lab|lch|hwb|color)\([^)]*\)/g
 /** Every color written in a computed value (a gradient or a shadow can hold several), as hex. */
 const hexesIn = (v: string) => (v.match(RGB) ?? []).map(toHex).filter(Boolean) as string[]
 const rgbOf = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))
@@ -178,11 +199,27 @@ function partsOf(e: Element): [string, [string, string][]][] {
   for (const ps of ['::before', '::after']) {
     const cs = win.getComputedStyle(e, ps)
     if (cs.content === 'none' || cs.content === 'normal') continue
-    const props = PART_PROPS.map(p => [p, cs.getPropertyValue(p)] as [string, string]).filter(([, v]) => hexesIn(v).length)
+    // Only what it shows: its text color only with text, borders with a width, an outline that is
+    // drawn; never fill or stroke (it is not an SVG shape).
+    const text = /^["'].+["']$/.test(cs.content)
+    const shows = (p: string) => p === 'fill' || p === 'stroke' ? false
+      : p === 'color' ? text
+      : p.startsWith('border') ? parseFloat(cs.getPropertyValue(p.replace('color', 'width'))) > 0
+      : p === 'outline-color' ? cs.outlineStyle !== 'none' : true
+    const props = PART_PROPS.filter(shows).map(p => [p, cs.getPropertyValue(p)] as [string, string]).filter(([, v]) => hexesIn(v).length)
     if (props.length) out.push([ps, props])
   }
-  if (!['input', 'progress', 'meter'].includes(e.tagName.toLowerCase())) return out
-  const rules: CSSStyleRule[] = []
+  for (const [ps, , r] of matchingParts(e)) {
+    const props = PART_PROPS.map(p => [p, r.style.getPropertyValue(p)] as [string, string]).filter(([, v]) => hexesIn(v).length)
+    if (props.length) out.push([ps, props])
+  }
+  return out
+}
+
+/** The stylesheet rules that draw a slider's or progress bar's parts on \`e\`: [part, rule, CSSStyleRule]. */
+function matchingParts(e: Element): [string, string, CSSStyleRule][] {
+  if (!['input', 'progress', 'meter'].includes(e.tagName.toLowerCase())) return []
+  const rules: CSSStyleRule[] = [], out: [string, string, CSSStyleRule][] = []
   const collect = (list: CSSRuleList) => { for (const r of list) { if ('selectorText' in r) rules.push(r as CSSStyleRule); else if ('cssRules' in r) collect((r as CSSGroupingRule).cssRules) } }
   for (const sheet of e.ownerDocument.styleSheets) { try { collect(sheet.cssRules) } catch { /* another origin's sheet */ } }
   for (const r of rules) for (const sel of r.selectorText.split(',')) {
@@ -190,11 +227,12 @@ function partsOf(e: Element): [string, [string, string][]][] {
     if (!m) continue
     const base = sel.trim().slice(0, -m[0].length)
     try { if (base && !e.matches(base)) continue } catch { continue }
-    const props = PART_PROPS.map(p => [p, r.style.getPropertyValue(p)] as [string, string]).filter(([, v]) => hexesIn(v).length)
-    if (props.length) out.push([m[0], props])
+    out.push([m[0], r.style.cssText, r])
   }
   return out
 }
+/** Those rules as [part, declarations], in stylesheet order (a picture's recolor comes last). */
+const partRules = (e: Element): [string, string][] => matchingParts(e).map(([ps, text]) => [ps, text])
 
 /** A canvas's main colors (what it draws, in a few buckets), for recoloring by tint. */
 function canvasColors(c: HTMLCanvasElement): string[] {
@@ -312,7 +350,7 @@ function paint(clone: HTMLElement, orig: Element, colors: Recolor[], scope: stri
  * box, order and colors change as the user edits.
  */
 export function createStage() {
-  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[] }>()
+  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[]; at: { dx: number; dy: number; fw: number; fh: number; iw: number } }>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
   let at: HTMLElement | null = null
@@ -348,12 +386,14 @@ export function createStage() {
           const pic = mount.ownerDocument.createElement('div')
           pic.appendChild(clone)
           c?.pic.remove()
-          c = { node, pic, clone, colors, kind: it.kind, blank: [] }
+          // Where the element sits in the box of what it draws: measured once, with the picture.
+          const full = node.getBoundingClientRect(), ink = inkRect(node) ?? full
+          c = { node, pic, clone, colors, kind: it.kind, blank: [], at: { dx: full.left - ink.left, dy: full.top - ink.top, fw: full.width, fh: full.height, iw: ink.width } }
           cache.set(it.id, c)
         }
         const b = it.to!, r = it.el.rect
-        const full = node.getBoundingClientRect(), ink = inkRect(node) ?? full, k = ink.width ? r.w / ink.width : 1
-        Object.assign(c.clone.style, { position: 'absolute', margin: '0', left: `${(full.left - ink.left) * k}px`, top: `${(full.top - ink.top) * k}px`, width: `${full.width * k}px`, height: `${full.height * k}px`, boxSizing: 'border-box' })
+        const a = c.at, k = a.iw ? r.w / a.iw : 1
+        Object.assign(c.clone.style, { position: 'absolute', margin: '0', left: `${a.dx * k}px`, top: `${a.dy * k}px`, width: `${a.fw * k}px`, height: `${a.fh * k}px`, boxSizing: 'border-box' })
         Object.assign(c.pic.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${r.w}px`, height: `${r.h}px`, boxSizing: 'border-box', transformOrigin: '0 0', transform: `scale(${b.w / r.w}, ${b.h / r.h})` })
         c.pic.dataset.sketchItem = it.id
         layer.appendChild(c.pic)
@@ -401,9 +441,29 @@ export async function capture(mount: HTMLElement, dark: boolean): Promise<string
   const r = root.getBoundingClientRect(), w = r.width / z, h = r.height / z
   if (w < 1 || h < 1) return null
   const { domToCanvas } = await import('modern-screenshot')
-  // The mount, so the sketch layer is drawn too; sized to the root, from its corner.
-  const c = await domToCanvas(mount, { scale: 1, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, features: { restoreScrollPosition: true } })
-  return c.toDataURL('image/png')
+  // The screenshot inlines computed styles, and a slider's thumb or a progress bar's value has none
+  // to read: its stylesheet rules (the design's, and a picture's recolor) go in with the copy, on
+  // the elements they match, marked for the time of the shot.
+  let css = '', n = 0
+  const marked: Element[] = []
+  for (const e of mount.querySelectorAll('input, progress, meter')) {
+    const rules = partRules(e)
+    if (!rules.length) continue
+    const id = String(n++)
+    e.setAttribute('data-sketch-shot', id)
+    marked.push(e)
+    for (const [ps, text] of rules) css += `[data-sketch-shot="${id}"]${ps}{${text}}`
+  }
+  try {
+    // The mount, so the sketch layer is drawn too; sized to the root, from its corner.
+    const c = await domToCanvas(mount, {
+      scale: 1, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, features: { restoreScrollPosition: true },
+      onCloneNode: css ? root => { const s = mount.ownerDocument.createElement('style'); s.textContent = css; (root as Element).appendChild(s) } : null,
+    })
+    return c.toDataURL('image/png')
+  } finally {
+    for (const e of marked) e.removeAttribute('data-sketch-shot')
+  }
 }
 
 /** The node in a picture that stands for `node` inside the picture's element (a clone has the same tree). */

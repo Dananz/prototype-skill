@@ -210,6 +210,8 @@ line, how far it moved, its size change, and any copy, hide or recolor.
 
 - **v2:** smart guides and spacing hints while dragging (edges, centers, equal gaps, as in Figma),
   multi-select and group move, a stretch resize for containers, editing text in place.
+  Hiding, copying or reordering a group with parts put back in it acts on the group alone today;
+  its parts should follow it.
 - **v3:** adding parts that are not on the page from the variant's own components (an extra knob
   with a new label), and phone editing.
 
