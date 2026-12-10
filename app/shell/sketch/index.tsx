@@ -14,7 +14,7 @@ import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
 import { attach, commit, changed, draftKey, inside, duplicate, duplicateAll, empty, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, shift, undo, unhide, type Box, type El, type History, type Item, type Sketch } from './model'
-import { capture, colorsOf, createStage, designAt, elOf, findEl, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
+import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
 
 
 /**
@@ -451,16 +451,36 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     const now = s.h.now.items.filter(i => i.kind !== 'hide' && i.to && inside(toPage(m, i.to)))
     const out: One[] = roots(s.h.now, now.map(i => i.id)).map(item => ({ item }))
     const skip = taken()
+    const html = (c: Element) => c.namespaceURI === 'http://www.w3.org/1999/xhtml'
+    // A row that only lays out components (it draws nothing, has no text of its own, and each child
+    // is another component's) is not a part: its components are picked instead.
+    const layout = (c: HTMLElement) => {
+      const kids = [...c.children].filter(html) as HTMLElement[], own = elOf(m, c).component
+      return !!own && kids.length > 1 && !drawsBox(c) && ![...c.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim())
+        && kids.every(k => { const kc = elOf(m, k).component; return !!kc && kc !== own })
+    }
     const walk = (e: Element) => {
       for (const c of e.children) {
-        if (c.namespaceURI !== 'http://www.w3.org/1999/xhtml' || skip.has(c) || c.hasAttribute('data-sketch-layer')) continue
+        if (!html(c) || skip.has(c) || c.hasAttribute('data-sketch-layer')) continue
         const b = pageBoxOfEl(c as HTMLElement)
-        if (inside(b)) out.push({ el: elOf(m, c as HTMLElement) })
+        if (inside(b) && !layout(c as HTMLElement)) out.push({ el: elOf(m, c as HTMLElement) })
         else if (meets(b) || !b.w || !b.h) walk(c)
       }
     }
     walk(rootOf(m))
     return out
+  }
+  // Selects several. A design element inside another one selected goes with it already, so it is left out.
+  const pickAll = (list: One[]) => {
+    const nodeOf = (o: One) => { const el = 'el' in o ? o.el : s.h.now.items.find(i => i.id === o.item && i.kind !== 'copy')?.el; return el ? findEl(m, el) : null }
+    const nodes = list.map(nodeOf)
+    api.pick(list.filter((o, n) => !('el' in o) || !nodes.some((p, j) => j !== n && p && nodes[n] && p !== nodes[n] && p.contains(nodes[n]!))))
+  }
+  // A part of a box selection that is in a group (the group not with it) is itself, not its group.
+  const memberAt = (hit: { item: Item } | { node: HTMLElement }, sel: Sel): One | null => {
+    const list = membersOf(sel), one = oneOf(hit)
+    if ('item' in hit && list.some(o => 'item' in o && o.item === hit.item.id)) return { item: hit.item.id }
+    return list.some(o => keyOf(o) === keyOf(one)) ? one : null
   }
   // The design nodes of lifted or hidden items: their spots in a group's picture are empty.
   const taken = () => new Set(s.h.now.items.filter(i => i.kind !== 'copy').map(i => findEl(m, i.el)).filter(Boolean) as Element[])
@@ -494,12 +514,13 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     // On the page around the design, a box dragged selects what it holds instead.
     if (e.shiftKey || !hit) {
       if (!e.shiftKey) api.select(null)
-      drag.current = { id: null, el: null, start, from: null, base: s.h, handle: null, moved: false, k, box: { add: e.shiftKey, toggle: hit ? oneOf(hit) : null, was: membersOf(api.get().sel) } }
+      const was = api.get().sel
+      drag.current = { id: null, el: null, start, from: null, base: s.h, handle: null, moved: false, k, box: { add: e.shiftKey, toggle: hit ? memberAt(hit, was) ?? oneOf(hit) : null, was: membersOf(was) } }
       return
     }
     // On one of several selected, a drag moves them all; a click with no drag selects it alone.
-    const one = oneOf(hit), sel = api.get().sel
-    if (isMany(sel) && !(e.ctrlKey || e.metaKey) && membersOf(sel).some(o => keyOf(o) === keyOf(one))) {
+    const sel = api.get().sel, one = isMany(sel) && !(e.ctrlKey || e.metaKey) ? memberAt(hit, sel) : null
+    if (one) {
       drag.current = { id: null, el: null, start, from: null, base: s.h, handle: null, moved: false, k, many: { pick: one, lifted: null, ids: [] } }
       return
     }
@@ -590,10 +611,10 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       setBand(null)
       if (d.moved) {
         const r = { x: Math.min(d.start.x, e.clientX), y: Math.min(d.start.y, e.clientY), w: Math.abs(e.clientX - d.start.x), h: Math.abs(e.clientY - d.start.y) }
-        api.pick([...(d.box.add ? d.box.was : []), ...inBox(r)])
+        pickAll([...(d.box.add ? d.box.was : []), ...inBox(r)])
       } else if (d.box.toggle) {
         const k = keyOf(d.box.toggle), was = d.box.was
-        api.pick(was.some(o => keyOf(o) === k) ? was.filter(o => keyOf(o) !== k) : [...was, d.box.toggle])
+        pickAll(was.some(o => keyOf(o) === k) ? was.filter(o => keyOf(o) !== k) : [...was, d.box.toggle])
       }
       return
     }

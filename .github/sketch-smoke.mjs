@@ -226,6 +226,14 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await page.key('Delete')
     items = await sketch()
     assert.deepEqual(items.map(i => i.kind), ['hide', 'hide'], JSON.stringify(items))
+    // A box around a row that only lays out knobs picks the knobs, not the row.
+    await page.key('z', ['Control'])
+    const row = await run(`const m = document.__prototypeComments.mount(), r = m.querySelector('.knob').parentElement.getBoundingClientRect(), f = m.ownerDocument.defaultView.frameElement, o = f.getBoundingClientRect(), k = o.width / f.offsetWidth
+      return { x: o.left + r.left * k, y: o.top + r.top * k, w: r.width * k, h: r.height * k }`)
+    await page.mouse('mousePressed', row.x - 4, row.y - 4, { clickCount: 1, buttons: 1, modifiers: 8 })
+    for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', row.x - 4 + (row.w + 8) * i / 6, row.y - 4 + (row.h + 8) * i / 6, { buttons: 1, modifiers: 8 })
+    await page.mouse('mouseReleased', row.x + row.w + 4, row.y + row.h + 4, { clickCount: 1, modifiers: 8 })
+    assert.deepEqual(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'items' in s ? s.els.map(e => e.component + ':' + e.text) : JSON.stringify(s)`), ['Knob:PITCH', 'Knob:DETUNE'])
     await run(`document.__prototypeComments.sketch.cancel()`)
 
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.

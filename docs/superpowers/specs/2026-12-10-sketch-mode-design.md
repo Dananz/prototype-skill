@@ -77,7 +77,9 @@ into a clean, aligned, pixel-exact variant.
      A name chip on the selection says what it is (the component, and its text).
    - **Several at once:** drag a box on the page around the design (or Shift+drag from
      anywhere) to select what is wholly inside it: the outermost elements and pictures in the box,
-     never an element together with one of its own parts. Shift+click adds or takes out one part.
+     never an element together with one of its own parts. A row that only lays out components
+     (it draws nothing and holds other components) is not picked itself: its components are, so a
+     box around three knobs selects the three knobs. Shift+click adds or takes out one part.
      The chip says how many are selected. Dragging any of them moves them all, as one undo step;
      the arrow keys, Ctrl+D and Delete act on all of them. A part put back in a group that is also
      selected moves once, with the group. Each stays its own item in the request, so nothing new

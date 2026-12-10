@@ -47,7 +47,7 @@ const REPLACED = new Set(['img', 'svg', 'canvas', 'video', 'input', 'textarea', 
 // A color that shows: not transparent, and not fully see-through (rgba(…, 0) or color(… / 0)).
 const seen = (c: string) => !!c && c !== 'transparent' && !/,\s*0\)$/.test(c) && !/\/\s*0\)$/.test(c)
 /** Whether an element paints its own box: a fill, border, shadow or outline, or it is a control or an image. */
-function drawsBox(e: Element): boolean {
+export function drawsBox(e: Element): boolean {
   if (REPLACED.has(e.tagName.toLowerCase())) return true
   const cs = e.ownerDocument.defaultView!.getComputedStyle(e)
   if (seen(cs.backgroundColor) || cs.backgroundImage !== 'none' || cs.boxShadow !== 'none') return true
