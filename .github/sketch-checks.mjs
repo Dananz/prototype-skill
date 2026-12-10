@@ -1,0 +1,143 @@
+// Sketch mode (app/shell/sketch/): its edit model, the server's check of a sketch request, and
+// `proto sketch` taking it, which shares its copy with `proto polish`.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
+import { receive, sketchOf } from '../app/server.mjs'
+
+const repo = fileURLToPath(new URL('..', import.meta.url))
+const code = stripTypeScriptTypes(readFileSync(join(repo, 'app/shell/sketch/model.ts'), 'utf8'))
+const M = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
+
+const knob = { selector: ':scope > div:nth-child(1) > section:nth-child(2) > div:nth-child(2) > div:nth-child(1)', src: 'synth/A.tsx:7', component: 'Knob', tag: 'div', text: 'PITCH', rect: { x: 52, y: 143, w: 56, h: 76 } }
+const meter = { selector: ':scope > div:nth-child(1) > canvas:nth-child(3)', tag: 'canvas', text: '', rect: { x: 300, y: 150, w: 18, h: 120 } }
+
+test('lifting, moving, copying, hiding and recoloring are steps that undo and redo', () => {
+  let h = M.history()
+  const [lifted, id] = M.lift(h.now, knob)
+  assert.equal(M.changed(lifted), false, 'a lifted element that has not moved changes nothing')
+  assert.equal(M.lift(lifted, knob)[1], id, 'an element is lifted once')
+  h = M.commit(h, M.place(lifted, id, { x: 120.4, y: 180.6, w: 84, h: 114 }))
+  assert.deepEqual(h.now.items[0].to, { x: 120, y: 181, w: 84, h: 114 })
+  const [copied, cid] = M.duplicate(h.now, id)
+  h = M.commit(h, copied)
+  assert.deepEqual(h.now.items.find(i => i.id === cid), { id: cid, kind: 'copy', el: knob, to: { x: 136, y: 197, w: 84, h: 114 }, of: id, z: 2 })
+  // A copy of a copy names the item the first copy was made from.
+  assert.equal(M.duplicate(h.now, cid)[0].items.at(-1).of, id)
+  h = M.commit(h, M.hide(h.now, meter)[0])
+  h = M.commit(h, M.recolor(h.now, id, '#e8b04a', '#4ac1e8'))
+  assert.deepEqual(h.now.items[0].colors, [{ from: '#e8b04a', to: '#4ac1e8' }])
+  assert.equal(M.recolor(h.now, id, '#e8b04a', '#e8b04a').items[0].colors, undefined, 'a color set back drops the change')
+  assert.equal(h.past.length, 4)
+  const back = M.undo(M.undo(h))
+  assert.equal(back.now.items.length, 2)
+  assert.deepEqual(M.redo(M.redo(back)).now, h.now)
+  // Delete: a copy goes, a lifted element is hidden where it was, and comes back where it was.
+  const removed = M.remove(M.remove(h.now, cid), id)
+  assert.deepEqual(removed.items.map(i => [i.id, i.kind]), [[id, 'hide'], ['s3', 'hide']])
+  assert.deepEqual(M.unhide(removed, id).items.map(i => i.id), ['s3'])
+  // Order moves one step among the pictures only.
+  const ordered = M.order(h.now, id, 1)
+  assert.ok(ordered.items.find(i => i.id === id).z > ordered.items.find(i => i.id === cid).z)
+  assert.equal(M.order(ordered, id, 1), ordered, 'already on top')
+})
+
+test('the payload carries what changed, and what a copy needs; drafts restore only matching elements', () => {
+  let s = M.empty()
+  ;[s] = M.lift(s, knob)
+  ;[s] = M.lift(s, meter)
+  const [withCopy] = M.duplicate(s, 's1')
+  const p = M.payload(withCopy, { w: 1024.4, h: 758 })
+  assert.deepEqual(p.stage, { w: 1024, h: 758 })
+  assert.deepEqual(p.items.map(i => i.id), ['s1', 's3'], 'the unmoved meter is left out; the unmoved knob stays for its copy')
+  assert.deepEqual(sketchOf(p).items.map(i => i.kind), ['move', 'copy'])
+  const draft = M.readDraft(JSON.stringify(withCopy))
+  assert.deepEqual(draft, withCopy)
+  assert.equal(M.readDraft('{"items":[{"id":"x"}],"next":2}'), null)
+  assert.equal(M.readDraft('not json'), null)
+  // The variant changed: the knob's selector now finds the SHAPE knob. It and its copy are dropped.
+  const { sketch, lost } = M.restore(draft, el => el.tag === 'canvas' ? { tag: 'canvas', text: '' } : { tag: 'div', text: 'SHAPE' })
+  assert.equal(lost, 2)
+  assert.deepEqual(sketch.items.map(i => i.id), ['s2'])
+})
+
+test('the server keeps a valid sketch whole and refuses anything else', () => {
+  const move = { id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1, colors: [{ from: '#e8b04a', to: '#4ac1e8' }] }
+  const ok = { stage: { w: 1024, h: 758 }, items: [move, { id: 's2', kind: 'copy', of: 's1', el: knob, to: { x: 220, y: 180, w: 84, h: 114 }, z: 2 }, { id: 's3', kind: 'hide', el: meter }] }
+  const kept = sketchOf(ok)
+  assert.deepEqual(kept.items.map(i => [i.id, i.kind, i.to?.w, i.of, i.colors?.[0]?.to]), [['s1', 'move', 84, undefined, '#4ac1e8'], ['s2', 'copy', 84, 's1', undefined], ['s3', 'hide', undefined, undefined, undefined]])
+  assert.equal(kept.items[0].el.component, 'Knob')
+  const bad = [
+    null, { stage: { w: 0, h: 10 }, items: [move] }, { stage: ok.stage, items: [] },
+    { stage: ok.stage, items: [{ ...move, id: 'x1' }] }, { stage: ok.stage, items: [move, move] },
+    { stage: ok.stage, items: [{ ...move, kind: 'rotate' }] }, { stage: ok.stage, items: [{ ...move, to: undefined }] },
+    { stage: ok.stage, items: [{ ...move, to: { x: 0, y: 0, w: 0, h: 5 } }] }, { stage: ok.stage, items: [{ ...move, el: { tag: 'div' } }] },
+    { stage: ok.stage, items: [{ ...move, colors: [{ from: 'red', to: '#ffffff' }] }] },
+    { stage: ok.stage, items: [{ id: 's2', kind: 'copy', of: 's9', el: knob, to: move.to }] },
+    { stage: ok.stage, items: Array.from({ length: 201 }, (_, n) => ({ ...move, id: `s${n + 1}` })) },
+  ]
+  for (const b of bad) assert.equal(sketchOf(b), false, JSON.stringify(b)?.slice(0, 120))
+})
+
+const cli = (project, session, ...args) => spawnSync(process.execPath, [
+  join(repo, 'scripts/proto.mjs'), ...args, '--project', project, '--session', session,
+], { encoding: 'utf8', env: { ...process.env, PROTO_NO_GC: '1', PROTO_NO_UPDATE: '1' } })
+const okRun = r => { assert.equal(r.status, 0, r.stderr || r.stdout); return r.stdout }
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+test('a sketch request is one per variant, and proto sketch copies, lists, hands over and discards', t => {
+  const root = mkdtempSync(join(tmpdir(), 'proto-sketch-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const put = (path, data) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), typeof data === 'string' ? data : JSON.stringify(data)) }
+  const read = path => readFileSync(join(root, path), 'utf8')
+  const app = '.prototypes/_project', folder = `${app}/src/protos/synth`
+  put(`${app}/session.json`, { id: 'owner', stack: 'react', url: 'http://localhost:5000/' })
+  put(`${folder}/meta.ts`, 'export default ' + JSON.stringify({ title: 'Synth', session: 'owner', owner: 'owner', picked: 'A', variants: { A: 'Panel' } }))
+  const source = 'export default function A() { return <main>Synth</main> }\n'
+  put(`${folder}/A.tsx`, source)
+  const sketch = { stage: { w: 1024, h: 758 }, items: [{ id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1 }, { id: 's2', kind: 'hide', el: meter }] }
+  const ask = { route: 'synth/A', text: 'Build a new variant from my sketch of #1', action: 'sketch', sketch, images: [{ dataUrl: PNG, name: 'before.png' }, { dataUrl: PNG, name: 'after.png' }] }
+  const send = (c = ask) => receive({ comments: [c] }, join(root, app)).batch
+  assert.throws(() => send({ ...ask, sketch: { ...sketch, items: [] } }), /sketch is \{ stage/)
+  assert.throws(() => send({ ...ask, target: { selector: 'main' } }), /whole variant/)
+  assert.throws(() => send({ ...ask, action: 'build' }), /only a sketch action carries a sketch/)
+  const sent = send()
+  assert.deepEqual(sent.comments[0].sketch.items.map(i => i.id), ['s1', 's2'], 'the sketch is kept in the batch')
+  assert.equal(send().id, sent.id, 'a second sketch of the same variant waits for the first')
+  const ref = `${sent.id}/1`
+  assert.match(okRun(cli(root, 'first', 'inbox', '--ask')), /action: sketch \(build a new variant from the layout the user sketched: read references\/sketch\.md/)
+  assert.match(cli(root, 'first', 'sketch', 'synth/A').stderr, /--request <batch>\/<n>/)
+  assert.match(cli(root, 'first', 'sketch', 'synth/A', '--request', ref, '--use', 'prototype:unslop').stderr, /--use is for proto polish/)
+  assert.match(cli(root, 'first', 'polish', 'synth/A', '--request', ref).stderr, /not an open polish request/)
+  const out = okRun(cli(root, 'first', 'sketch', 'synth/1', '--request', ref))
+  assert.match(out, /copy synth\/B.*\nworkflow prototype:sketch: .*references[\\/]sketch\.md/)
+  assert.match(out, /s1 <Knob> "PITCH" at synth\/A\.tsx:7 moved \+68,\+37, resized 56x76 -> 84x114 \(150%\)/)
+  assert.match(out, /s2 hide <canvas> \(was at 300,150 18x120\)/)
+  const dir = join(root, app, '.proto/sketches', `${sent.id}-1`)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'sketch.json'), 'utf8')).items.length, 2)
+  assert.ok(existsSync(join(dir, 'before.png')) && existsSync(join(dir, 'after.png')))
+  const meta = () => JSON.parse(read(`${folder}/meta.ts`).split('export default ')[1])
+  assert.equal(meta().variants.B, 'Panel · Sketch')
+  assert.equal(read(`${folder}/B.tsx`), source)
+  // A retry from another conversation takes the same copy over.
+  assert.match(okRun(cli(root, 'second', 'sketch', 'synth/A', '--request', ref)), /copy synth\/B/)
+  assert.equal(meta().owner, 'second')
+  assert.deepEqual(Object.keys(meta().variants), ['A', 'B'])
+  // Cancelled: the untouched copy goes; an edited one stays.
+  assert.match(okRun(cli(root, 'second', 'sketch', 'synth/B', '--discard')), new RegExp(`discarded synth/B\\. Close the request: proto reply ${ref}`))
+  assert.equal(existsSync(join(root, folder, 'B.tsx')), false)
+  assert.match(okRun(cli(root, 'second', 'sketch', 'synth/A', '--request', ref)), /copy synth\/B/)
+  put(`${folder}/B.tsx`, source.replace('Synth', 'Sketched'))
+  assert.match(cli(root, 'second', 'sketch', 'synth/B', '--discard').stderr, /has been edited/)
+  assert.match(cli(root, 'second', 'sketch', 'synth/A', '--discard').stderr, /not a polish copy \(proto polish\) or sketch copy/)
+  okRun(cli(root, 'second', 'reply', ref, 'Built from your sketch', '--until', 'synth/B'))
+  okRun(cli(root, 'second', 'done', 'synth/B'))
+  assert.equal(JSON.parse(read(`${app}/.proto/inbox/taken/${sent.id}/batch.json`)).comments[0].done, true)
+  assert.notEqual(send().id, sent.id, 'once built, the variant can be sketched again')
+  assert.equal(read(`${folder}/A.tsx`), source)
+})

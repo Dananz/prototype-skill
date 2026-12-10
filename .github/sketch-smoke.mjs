@@ -1,0 +1,108 @@
+// Sketch mode in a real browser (app/shell/sketch/): open it from a variant's menu, drag a knob out
+// of the panel that clips it, resize it, copy it, hide the meter, recolor, reload and get the draft
+// back, cancel to the variant exactly as it was, and send: the request carries the sketch and both
+// pictures. Run alone with `node .github/smoke.mjs --sketch-only`.
+import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const DESIGN = `import { useEffect, useRef } from 'react'
+function Knob({ label }: { label: string }) {
+  return <div className="knob" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+    <svg width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="24" fill="#1f2430" stroke="#3a4152" strokeWidth="2" /><line x1="28" y1="28" x2="28" y2="10" stroke="#e8b04a" strokeWidth="3" /></svg>
+    <span style={{ fontSize: 11, color: '#9aa3b5' }}>{label}</span>
+  </div>
+}
+function Meter() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => { const c = ref.current!.getContext('2d')!; c.fillStyle = '#3fbf7f'; c.fillRect(0, 40, 18, 80) }, [])
+  return <canvas className="meter" ref={ref} width={18} height={120} />
+}
+export default function Panel() {
+  return <div style={{ minHeight: '100%', background: '#0c0e13', color: '#e6e9ef', padding: 32 }}>
+    <h1 style={{ margin: 0, fontSize: 22 }}>NOVA</h1>
+    <div style={{ marginTop: 24, display: 'flex', gap: 24 }}>
+      <section className="osc" style={{ background: '#151922', borderRadius: 12, padding: 20, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', gap: 20 }}><Knob label="PITCH" /><Knob label="DETUNE" /></div>
+      </section>
+      <section style={{ background: '#151922', borderRadius: 12, padding: 20 }}><Meter /></section>
+    </div>
+  </div>
+}
+`
+
+export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
+  mkdirSync(evidence, { recursive: true })
+  proto(['add', 'sketchy', '--title', 'Synth', '--variants', 'A:Panel'])
+  writeFileSync(join(app, 'src/protos/sketchy/A.tsx'), DESIGN)
+  proto(['done', 'sketchy/A'])
+  const page = await openPage(`${local}sketchy/A`, { width: 1280, height: 800, errors: true })
+  const wait = `const wait = async f => { for (let i = 0; i < 160; i++) { const r = f(); if (r) return r; await new Promise(r => setTimeout(r, 60)) } throw new Error('Sketch condition timed out') }`
+  const run = async code => {
+    const r = await page.run(`(async () => { ${wait}; try { return { value: await (async () => { ${code} })() } } catch (e) { return { error: e.message } } })()`)
+    assert(r && !r.error, r?.error || page.errors().join('\n'))
+    return r.value
+  }
+  // Where a design element is drawn on the page, a device view's frame included.
+  const boxOf = sel => run(`
+    const c = document.__prototypeComments, m = await wait(() => c.mount())
+    const el = await wait(() => m.querySelector(${JSON.stringify(sel)}))
+    const r = el.getBoundingClientRect(), f = m.ownerDocument !== document ? m.ownerDocument.defaultView.frameElement : null
+    if (!f) return { x: r.left, y: r.top, w: r.width, h: r.height }
+    const o = f.getBoundingClientRect(), k = o.width / f.offsetWidth
+    return { x: o.left + r.left * k, y: o.top + r.top * k, w: r.width * k, h: r.height * k }`)
+  const sketch = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ id: i.id, kind: i.kind, text: i.el.text, to: i.to, colors: i.colors }))`)
+  try {
+    // Opened from the variant's menu.
+    await run(`(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
+      ;(await wait(() => document.querySelector('[data-request-extra="sketch"]'))).click()
+      await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    await page.screenshot(join(evidence, 'sketch-open.png'))
+    // Drag the first knob's dial out of the panel that clips it: it shows where it was dropped.
+    const k = await boxOf('.knob svg')
+    await page.drag([k.x + k.w / 2, k.y + k.h / 2], [k.x + k.w / 2 + 420, k.y + k.h / 2 + 260])
+    let items = await sketch()
+    assert.equal(items.length, 1)
+    assert.equal(items[0].kind, 'move')
+    assert.ok(items[0].to.x > 300, JSON.stringify(items[0]))
+    assert.equal(await run(`const m = document.__prototypeComments.mount(); return [m.querySelectorAll('[data-sketch-layer] > *').length, !!m.querySelector('[data-sketch-hidden] circle, svg[data-sketch-hidden]')]`).then(JSON.stringify), '[1,true]')
+    // Resize from the corner: the knob (an SVG part is picked as the element drawing it) keeps its proportions.
+    const was = items[0].to
+    const h = await run(`const r = document.querySelector('[data-sketch-handle=se]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }`)
+    await page.drag([h.x, h.y], [h.x + 40, h.y + 10])
+    items = await sketch()
+    assert.ok(items[0].to.w > was.w * 1.2 && Math.abs(items[0].to.w / items[0].to.h - was.w / was.h) < 0.02, JSON.stringify([was, items[0].to]))
+    // Copy it, hide the meter, recolor the dial's line.
+    await page.key('d', ['Control'])
+    const meter = await boxOf('.meter')
+    await page.press(meter.x + meter.w / 2, meter.y + meter.h / 2)
+    await run(`(await wait(() => document.querySelector('[data-sketch-act=hide]:not([disabled])'))).click()`)
+    await run(`const c = document.__prototypeComments.sketch; c.select({ item: 's1' }); c.recolor('#e8b04a', '#4ac1e8')`)
+    items = await sketch()
+    assert.deepEqual(items.map(i => i.kind).sort(), ['copy', 'hide', 'move'])
+    assert.deepEqual(items.find(i => i.kind === 'move').colors, [{ from: '#e8b04a', to: '#4ac1e8' }])
+    await page.screenshot(join(evidence, 'sketch-edited.png'))
+    // Reload: the draft comes back.
+    await run(`location.reload()`).catch(() => {})
+    await run(`await wait(() => document.__prototypeComments?.mount()); document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    assert.equal((await sketch()).length, 3)
+    // Cancel: the variant is as it was, and the draft is gone.
+    assert.equal(await run(`const c = document.__prototypeComments; c.sketch.cancel(); const m = c.mount()
+      return JSON.stringify([!!m.querySelector('[data-sketch-layer]'), m.ownerDocument.querySelectorAll('[data-sketch-hidden]').length, Object.keys(localStorage).filter(k => k.startsWith('proto-sketch:')).length])`), '[false,0,0]')
+    // Again, and send: one request with the sketch and both pictures.
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A')`)
+    const k2 = await boxOf('.knob svg')
+    await page.drag([k2.x + k2.w / 2, k2.y + k2.h / 2], [k2.x + k2.w / 2 + 300, k2.y + k2.h / 2 + 200])
+    await run(`(await wait(() => document.querySelector('[data-sketch-build]:not([disabled])'))).click()
+      ;(await wait(() => document.querySelector('[data-sketch-send]'))).click()
+      await wait(() => document.querySelector('[data-sketch] [role=status]'))`)
+    const inbox = proto(['inbox'])
+    assert.match(inbox, /action: sketch/)
+    assert.match(inbox, /\(before\.png\)[\s\S]*\(after\.png\)/)
+    assert.match(proto(['sketch', 'sketchy/A', '--request', inbox.match(/^batch (\S+)/m)[1] + '/1']), /s1 <(?:Knob|svg)>/)
+    // The menu says it is requested until it is answered.
+    await run(`(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
+      await wait(() => document.querySelector('[data-request-extra="sketch"][disabled]'))`)
+    console.log('OK: sketch mode')
+  } finally { page.close() }
+}

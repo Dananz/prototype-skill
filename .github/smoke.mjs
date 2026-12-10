@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { startChrome, stopChrome } from '../scripts/chrome.mjs'
 import { shareOnlineChecks } from './share-online-checks.mjs'
 import { skillPolishSmoke } from './skill-polish-smoke.mjs'
+import { sketchSmoke } from './sketch-smoke.mjs'
 import { optionalExtras } from './optional-extras.mjs'
 import { designKit } from './design-kit.mjs'
 import { speedChecks } from './speed-checks.mjs'
@@ -243,6 +244,13 @@ let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
 const postJson = (path, body) => fetch(`${local}__proto/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
 if (process.argv.includes('--skill-polish-only')) {
   await skillPolishSmoke({ proto, app, local, openPage, postJson, evidence: process.env.PROTO_POLISH_EVIDENCE || keepShots })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
+
+if (process.argv.includes('--sketch-only')) {
+  await sketchSmoke({ proto, app, local, openPage, evidence: process.env.PROTO_SKETCH_EVIDENCE || keepShots })
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   process.exit(0)

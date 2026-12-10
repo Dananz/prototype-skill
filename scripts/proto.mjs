@@ -3266,7 +3266,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
     ref = locked(dir, () => {
       const meta = readMeta(dir, slug)
       const from = meta?.polishFrom?.[copy]
-      if (!from) throw new Error(`${slug}/${copy} is not a copy made by proto polish or proto sketch`)
+      if (!from) throw new Error(`${slug}/${copy} is not a polish copy (proto polish) or sketch copy (proto sketch)`)
       if (meta.picked === copy) throw new Error(`${slug}/${copy} is picked; pick another variant first`)
       const ext = extensionOf(copy), sourceExt = extensionOf(from)
       if (!ext) throw new Error(`no variant ${slug}/${copy}`)

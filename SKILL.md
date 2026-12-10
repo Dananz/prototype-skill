@@ -38,7 +38,7 @@ a choice the default, keep the control and alternatives and set `settled: true`.
 | **Redesign existing screen (Current first)** | Check `proto kit` first, then match `A:Current` (<2% error) | `references/current-match.md` |
 | **Specific features (only when needed)** | — | `references/rtl.md` (Hebrew/Arabic/Persian/Urdu), `references/images.md` (photo-led images), `references/tweaks.md` (`useTweaks`), `references/copy.md` (`useCopy`), `references/hints.md` (`useHints`), `references/motion.md` (`useMotion`), `references/designs.md` (`proto design`), `references/variants.md` (slots/`--from`/subagent table), `references/workflow.md` (picks/history/lifecycle), `references/build.md` (ship winner/snapshots), `references/shell-ui.md` (shell UI questions) |
 
-Use `proto skill <id>` for a skill explicitly named for the task. Read its resolved entry once and its references as needed. Optional skills require an explicit name or their dedicated action. Generic polish and cleanup follow normal edits. For a named polish skill, a request to run the project's polish skill, or the dedicated page action, read `references/polish.md`.
+Use `proto skill <id>` for a skill explicitly named for the task. Read its resolved entry once and its references as needed. Optional skills require an explicit name or their dedicated action. Generic polish and cleanup follow normal edits. For a named polish skill, a request to run the project's polish skill, or the dedicated page action, read `references/polish.md`. For a `sketch` request (a layout the user rearranged in the page), read `references/sketch.md`.
 
 ---
 
