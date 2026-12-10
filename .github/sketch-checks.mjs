@@ -108,7 +108,7 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   assert.throws(() => send({ ...ask, action: 'build' }), /only a sketch action carries a sketch/)
   const sent = send()
   assert.deepEqual(sent.comments[0].sketch.items.map(i => i.id), ['s1', 's2'], 'the sketch is kept in the batch')
-  assert.equal(send().id, sent.id, 'a second sketch of the same variant waits for the first')
+  assert.throws(() => send(), e => e.status === 409, 'a second sketch of the same variant is refused while the first waits')
   const ref = `${sent.id}/1`
   assert.match(okRun(cli(root, 'first', 'inbox', '--ask')), /action: sketch \(build a new variant from the layout the user sketched: read references\/sketch\.md/)
   assert.match(cli(root, 'first', 'sketch', 'synth/A').stderr, /--request <batch>\/<n>/)
@@ -140,4 +140,27 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   assert.equal(JSON.parse(read(`${app}/.proto/inbox/taken/${sent.id}/batch.json`)).comments[0].done, true)
   assert.notEqual(send().id, sent.id, 'once built, the variant can be sketched again')
   assert.equal(read(`${folder}/A.tsx`), source)
+})
+
+test('showing a copied element again keeps it for its copies; a second sketch is refused, not dropped', t => {
+  let s = M.empty(), id, cid
+  ;[s, id] = M.lift(s, knob)
+  ;[s, cid] = M.duplicate(s, id)
+  s = M.remove(s, id)
+  const back = M.unhide(s, id)
+  assert.deepEqual(back.items.find(i => i.id === id).to, knob.rect, 'back where it was, lifted')
+  const sent = M.payload(back, { w: 800, h: 600 })
+  assert.ok(sketchOf(sent), 'the copy still has its original')
+  assert.deepEqual(sent.items.map(i => i.id), [id, cid])
+  const root = mkdtempSync(join(tmpdir(), 'proto-sketch-twice-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const app = join(root, '.prototypes/_project')
+  mkdirSync(join(app, 'src/protos/synth'), { recursive: true })
+  writeFileSync(join(app, 'session.json'), JSON.stringify({ id: 'owner', stack: 'react', url: 'http://localhost:5000/' }))
+  writeFileSync(join(app, 'src/protos/synth/meta.ts'), 'export default ' + JSON.stringify({ title: 'Synth', session: 'owner', variants: { A: 'Panel' } }))
+  writeFileSync(join(app, 'src/protos/synth/A.tsx'), 'export default function A() { return <main /> }\n')
+  const ask = { route: 'synth/A', text: 'Sketch', action: 'sketch', sketch: sent }
+  receive({ comments: [ask] }, app)
+  assert.throws(() => receive({ comments: [ask] }, app), e => e.status === 409 && /already waiting/.test(e.message))
+  assert.equal(sketchOf({ stage: { w: 10, h: 10 }, items: [{ ...sent.items[0], el: { ...knob, rect: { x: 0, y: 0, w: 0, h: 10 } } }] }), false, 'a moved element needs a size')
 })

@@ -54,13 +54,18 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
   const sketch = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ id: i.id, kind: i.kind, text: i.el.text, to: i.to, colors: i.colors }))`)
   try {
     // Opened from the variant's menu.
+    // Each step is also kept as a picture in the evidence folder (the PR's screenshots and recording).
+    const shot = name => page.screenshot(join(evidence, `sketch-${name}.png`))
     await run(`(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
-      ;(await wait(() => document.querySelector('[data-request-extra="sketch"]'))).click()
+      await wait(() => document.querySelector('[role=menu] [role=menuitem]'))`)
+    await shot('1-menu')
+    await run(`(await wait(() => document.querySelector('[data-request-extra="sketch"]'))).click()
       await wait(() => document.querySelector('[data-sketch-bar]'))`)
-    await page.screenshot(join(evidence, 'sketch-open.png'))
+    await shot('2-open')
     // Drag the first knob's dial out of the panel that clips it: it shows where it was dropped.
     const k = await boxOf('.knob svg')
     await page.drag([k.x + k.w / 2, k.y + k.h / 2], [k.x + k.w / 2 + 420, k.y + k.h / 2 + 260])
+    await shot('3-moved')
     let items = await sketch()
     assert.equal(items.length, 1)
     assert.equal(items[0].kind, 'move')
@@ -70,6 +75,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     const was = items[0].to
     const h = await run(`const r = document.querySelector('[data-sketch-handle=se]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }`)
     await page.drag([h.x, h.y], [h.x + 40, h.y + 10])
+    await shot('4-resized')
     items = await sketch()
     assert.ok(items[0].to.w > was.w * 1.2 && Math.abs(items[0].to.w / items[0].to.h - was.w / was.h) < 0.02, JSON.stringify([was, items[0].to]))
     // Copy it, hide the meter, recolor the dial's line.
@@ -81,7 +87,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     items = await sketch()
     assert.deepEqual(items.map(i => i.kind).sort(), ['copy', 'hide', 'move'])
     assert.deepEqual(items.find(i => i.kind === 'move').colors, [{ from: '#e8b04a', to: '#4ac1e8' }])
-    await page.screenshot(join(evidence, 'sketch-edited.png'))
+    await shot('5-edited')
     // Reload: the draft comes back.
     await run(`location.reload()`).catch(() => {})
     await run(`await wait(() => document.__prototypeComments?.mount()); document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
@@ -94,8 +100,11 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     const k2 = await boxOf('.knob svg')
     await page.drag([k2.x + k2.w / 2, k2.y + k2.h / 2], [k2.x + k2.w / 2 + 300, k2.y + k2.h / 2 + 200])
     await run(`(await wait(() => document.querySelector('[data-sketch-build]:not([disabled])'))).click()
-      ;(await wait(() => document.querySelector('[data-sketch-send]'))).click()
+      await wait(() => document.querySelector('[data-sketch-send]'))`)
+    await shot('6-note')
+    await run(`document.querySelector('[data-sketch-send]').click()
       await wait(() => document.querySelector('[data-sketch] [role=status]'))`)
+    await shot('7-sent')
     const inbox = proto(['inbox'])
     assert.match(inbox, /action: sketch/)
     assert.match(inbox, /\(before\.png\)[\s\S]*\(after\.png\)/)
@@ -103,6 +112,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     // The menu says it is requested until it is answered.
     await run(`(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
       await wait(() => document.querySelector('[data-request-extra="sketch"][disabled]'))`)
+    await shot('8-requested')
     console.log('OK: sketch mode')
   } finally { page.close() }
 }

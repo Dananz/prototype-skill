@@ -4491,7 +4491,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       const res = await transport.sendBatch({ theme: st.dark ? 'dark' : 'light', ...batch })
       const body: { error?: string; sent: string; moved?: boolean; results?: Sent['results'] } & Status = await res.json().catch(() => ({}))
       if (!res.ok) {
-        if (res.status === 409 && batch.comments.some(c => c.action === 'unslop')) await refreshStatus()
+        if (res.status === 409 && batch.comments.some(c => c.action === 'unslop' || c.action === 'sketch')) await refreshStatus()
         throw new Error(body.error || `the server answered ${res.status}`)
       }
       // The answer says where the working variant is now. A move session.json hasn't brought yet is

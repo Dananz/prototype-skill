@@ -6,7 +6,7 @@
 //
 // It is opened from a variant's menu (comments/decide.tsx), on a wide page only. While it is on,
 // commenting and the copy picker are off, and the design hears no pointer or key (comments.busy()).
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from 'react'
 import { t, tn } from '../i18n'
 import type { Host } from '../comments/ctx'
 import { climb } from '../comments/dom'
@@ -50,9 +50,12 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       if (state.h.now.items.length) localStorage.setItem(key, JSON.stringify(state.h.now)); else localStorage.removeItem(key)
     } catch { /* storage blocked: the sketch lasts while the page does */ }
   }
+  let picking: { base: History; lifted: History['now']; id: string } | null = null
   const draw = () => { const m = mount(); if (m && state.on) stage.show(m, state.h.now) }
   /** One edit, as one step of undo. */
-  const apply = (h: History, sel?: Sel) => { set({ h, ...(sel !== undefined ? { sel } : {}), error: '' }); save(); draw() }
+  const apply = (h: History, sel?: Sel) => {
+    if (h.now.items.length > 200) { set({ error: t('A sketch holds up to 200 parts.') }); return }
+    set({ h, ...(sel !== undefined ? { sel } : {}), error: '' }); save(); draw() }
 
   const api = {
     get: () => state,
@@ -65,15 +68,26 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       stopOthers()
       if (state.on) api.stop()
       set({ on: true, proto, variant, sel: null, error: '', asking: false, sent: false, lost: 0, h: history() })
-      let draft = null
+      let draft: ReturnType<typeof readDraft> = null
       try { draft = readDraft(localStorage.getItem(draftKey(sessionId, `${proto}/${variant}`))) } catch { /* none */ }
-      const m = mount()
-      if (draft && m) {
-        const { sketch, lost } = restore(draft, el => { const n = findEl(m, el); return n ? elOf(m, n) : null })
+      draw()
+      if (!draft) return
+      // The variant may still be loading (opened from another variant's menu): wait for its elements
+      // for up to a second. Until then nothing is restored, and the stored draft is left alone.
+      const was = route(), d = draft
+      let tries = 0
+      const attempt = () => {
+        if (!state.on || route() !== was || state.h.past.length || state.h.now.items.length) return
+        const m = mount(), drawn = !!m && !!m.firstElementChild && !m.firstElementChild.hasAttribute('data-sketch-layer')
+        const found = (el: El) => { const n = m && findEl(m, el); return n ? elOf(m!, n) : null }
+        const { sketch, lost } = drawn ? restore(d, found) : { sketch: d, lost: d.items.length }
+        if (lost && ++tries < 60) { requestAnimationFrame(attempt); return }
+        if (!drawn) return
         set({ h: history(sketch), lost })
         if (lost) save()
+        draw()
       }
-      draw()
+      attempt()
     },
     /** Leaves sketch mode; the draft stays for next time. */
     stop() {
@@ -137,6 +151,17 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       const [h, id] = api.liftSel()
       if (id) apply(commit(state.h, recolor(h.now, id, from, to)), { item: id })
     },
+    /** While the color picker moves: drawn, no undo step. `recolorEnd` makes the one step. */
+    recolorLive(from: string, to: string) {
+      if (!picking) { const [h, id] = api.liftSel(); if (!id) return; picking = { base: state.h, lifted: h.now, id } }
+      api.liveNow(recolor(picking.lifted, picking.id, from, to))
+      set({ sel: { item: picking.id } })
+    },
+    recolorEnd() {
+      const p = picking
+      picking = null
+      if (p && state.h.now !== p.lifted) apply(commit(p.base, state.h.now), { item: p.id })
+    },
     parent() {
       const s = state.sel, m = mount()
       if (!s || !('el' in s) || !m) return
@@ -174,7 +199,7 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
         set({ h: history(), sending: false, asking: false, sent: true })
         save()
         stage.clear(m)
-        window.setTimeout(() => { if (state.sent) set({ on: false, sent: false, sel: null }) }, 1800)
+        window.setTimeout(() => { if (state.sent) { set({ sent: false }); api.stop() } }, 1800)
       } catch (e) {
         set({ sending: false, error: e instanceof Error ? e.message : t('Could not send') })
       }
@@ -218,8 +243,9 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   useEffect(() => {
     if (!s.on) return
     const key = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable=true]')
-      if (typing) return
+      // Keys typed in a field, or in a dialog the shell opened over the stage, are theirs.
+      const typing = (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=dialog], [role=menu], [role=listbox]')
+      if (typing || e.defaultPrevented) return
       const mod = e.metaKey || e.ctrlKey
       const step = e.shiftKey ? 10 : 1
       const go = (f: () => void) => { e.preventDefault(); e.stopPropagation(); f() }
@@ -273,7 +299,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     : null
 
   const down = (e: RPointerEvent, handle: Handle | null = null) => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || s.sent) return
     e.preventDefault(); e.stopPropagation()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     const k = scaleOf(m).k
@@ -328,6 +354,8 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   const up = () => {
     const d = drag.current
     drag.current = null
+    // The outline from before the drag is where the element was, not what is under the pointer now.
+    if (d?.moved) setHover(null)
     if (!d?.moved || !d.id) return
     const it = api.get().h.now.items.find(i => i.id === d.id)
     if (it?.to) api.move(d.id, it.to, d.base)
@@ -356,11 +384,20 @@ function Bar({ api, s }: { api: SketchApi; s: SketchState }) {
   const pick = useRef<HTMLInputElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
   useLayoutEffect(() => { if (s.asking) note.current?.focus() }, [s.asking])
+  // The picker closed (its native change event): the color is one undo step.
+  useEffect(() => {
+    const p = pick.current
+    if (!p) return
+    const end = () => api.recolorEnd()
+    p.addEventListener('change', end)
+    return () => p.removeEventListener('change', end)
+  })
   const m = api.mount()
   const sel = s.sel
   const item = sel && 'item' in sel ? s.h.now.items.find(i => i.id === sel.item) : null
   const el = item?.el ?? (sel && 'el' in sel ? sel.el : null)
-  const colors = el && m ? colorsOf(m, el) : []
+  // Read from the design once per element, not on every frame.
+  const colors = useMemo(() => el && m ? colorsOf(m, el) : [], [m, el])
   const shownColor = (c: string) => item?.colors?.find(x => x.from === c)?.to ?? c
   const hidden = s.h.now.items.filter(i => i.kind === 'hide')
   const any = changed(s.h.now)
@@ -390,7 +427,7 @@ function Bar({ api, s }: { api: SketchApi; s: SketchState }) {
             aria-label={t('Change color {c}', { c })} title={t('Change this color')}
             className="size-5 shrink-0 rounded-full ring-1 ring-inset ring-black/15 dark:ring-white/20" style={{ background: shownColor(c) }} />)}
           <input ref={pick} type="color" className="sr-only" tabIndex={-1} aria-hidden="true"
-            onChange={e => { if (editing) api.recolor(editing, e.target.value.toLowerCase()) }} />
+            onChange={e => { if (editing) api.recolorLive(editing, e.target.value.toLowerCase()) }} />
         </span></>}
         {SEP}
         {hidden.length > 0 && <button className="h-8 shrink-0 rounded-lg px-2 text-xs text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.unhide(hidden.at(-1)!.id)} title={t('Show the last hidden part again')}>{tn(hidden.length, '{n} hidden', '{n} hidden')}</button>}

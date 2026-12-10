@@ -74,7 +74,15 @@ export function hide(s: Sketch, el: El): [Sketch, string] {
 }
 
 /** Shows a hidden element again, where it was. */
-export const unhide = (s: Sketch, id: string): Sketch => ({ ...s, items: s.items.filter(i => !(i.id === id && i.kind === 'hide')) })
+export function unhide(s: Sketch, id: string): Sketch {
+  const it = s.items.find(i => i.id === id && i.kind === 'hide')
+  if (!it) return s
+  // A copy still names it: it comes back lifted where it was, so the copy has its original.
+  if (s.items.some(i => i.kind === 'copy' && i.of === id)) {
+    return { ...s, items: s.items.map(i => i === it ? { ...i, kind: 'move' as const, to: { ...it.el.rect }, z: top(s) + 1 } : i) }
+  }
+  return { ...s, items: s.items.filter(i => i !== it) }
+}
 
 /** One step forward or back among the pictures. */
 export function order(s: Sketch, id: string, dir: 1 | -1): Sketch {

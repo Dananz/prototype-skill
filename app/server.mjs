@@ -409,6 +409,8 @@ export const sketchOf = s => {
     ids.add(it.id)
     const el = element(it.el)
     if (!el?.selector || !el.rect) return false
+    // A moved or copied element is drawn scaled from its own size: it needs one.
+    if (it.kind !== 'hide' && (el.rect.w < 1 || el.rect.h < 1)) return false
     const to = it.kind === 'hide' ? null : sized(it.to)
     if (it.kind !== 'hide' && !to) return false
     if (it.kind === 'copy' && (typeof it.of !== 'string' || !SKETCH_ID.test(it.of))) return false
@@ -543,7 +545,11 @@ export function receive(data, root = dir, { check = false } = {}) {
       for (const folder of readdirSyncSafe(join(inbox, sub))) {
         const previous = readJson(join(inbox, sub, folder, 'batch.json'), null)
         // A previous one on highlighted words (including a legacy targeted Unslop) is not this variant's request.
-        if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !partOf(c) && !c.done && !c.withdrawn)) return { batch: previous, moved: false }
+        if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !partOf(c) && !c.done && !c.withdrawn)) {
+          // A sketch carries the user's work: answering with the waiting one would drop it.
+          if (wanted.action === 'sketch') throw Object.assign(bad(0, ': a sketch of this variant is already waiting'), { status: 409 })
+          return { batch: previous, moved: false }
+        }
       }
     }
   }

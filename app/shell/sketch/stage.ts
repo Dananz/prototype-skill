@@ -64,8 +64,8 @@ function ensure(mount: HTMLElement) {
     layer.setAttribute(LAYER, '')
     mount.appendChild(layer)
   }
-  // Over the root exactly, in the mount's own px.
-  if (getComputedStyle(mount).position === 'static') mount.style.position = 'relative'
+  // Over the root exactly, in the mount's own px. The mount's own position is put back on clear.
+  if (getComputedStyle(mount).position === 'static') { mount.dataset.sketchPosition = mount.style.position; mount.style.position = 'relative' }
   const root = rootOf(mount)
   layer.style.left = `${root.offsetLeft}px`; layer.style.top = `${root.offsetTop}px`
   layer.style.width = `${root.offsetWidth}px`; layer.style.height = `${root.offsetHeight}px`
@@ -153,8 +153,18 @@ function paint(pic: HTMLElement, colors: { from: string; to: string }[]) {
 export function createStage() {
   const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; colors: string }>()
   let hidden = new Set<HTMLElement>()
+  // The mount drawn on last: a device view or another state of the variant is another mount.
+  let at: HTMLElement | null = null
+  const off = (mount: HTMLElement | null) => {
+    if (!mount) return
+    mount.querySelector(`:scope > [${LAYER}]`)?.remove()
+    if (mount.dataset.sketchPosition !== undefined) { mount.style.position = mount.dataset.sketchPosition; delete mount.dataset.sketchPosition }
+    mount.ownerDocument.head.querySelector(`style[${SHEET}]`)?.remove()
+  }
   return {
     show(mount: HTMLElement, s: Sketch) {
+      if (at && at !== mount) off(at)
+      at = mount
       const layer = ensure(mount)
       const nowHidden = new Set<HTMLElement>()
       const keep = new Set<string>()
@@ -193,7 +203,9 @@ export function createStage() {
       hidden = new Set()
       for (const c of cache.values()) c.pic.remove()
       cache.clear()
-      mount?.querySelector(`:scope > [${LAYER}]`)?.remove()
+      off(mount)
+      if (at !== mount) off(at)
+      at = null
     },
     /** For a picture of the variant as it was: everything hidden shows again for a moment. */
     pause(on: boolean, mount: HTMLElement) {

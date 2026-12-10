@@ -7,6 +7,7 @@ export default {
   'Build a new variant from my sketch of {v}': 'לבנות גרסה חדשה מהסקיצה שלי של {v}',
   'Sketch sent. A new variant is on its way.': 'הסקיצה נשלחה. גרסה חדשה בדרך.',
   'Sketch': 'סקיצה',
+  'A sketch holds up to 200 parts.': 'סקיצה מכילה עד 200 חלקים.',
   'Redo': 'בצע שוב',
   'Select the part around it': 'בחר את החלק שמסביב',
   'Duplicate': 'שכפל',
