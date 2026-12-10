@@ -33,6 +33,10 @@ a new design.
      A part with `in` was put back in that group at its new spot: build it inside the group, in
      the order and place its `to` shows. A copy can have parts too: a copied group comes with
      copies of the parts put back in it, each with `in` naming the copied group.
+   - Items with the same `set` were saved as one group by the user (Ctrl+G): they belong
+     together. Keep them in one container (a row, a card, a panel section) that moves as a unit,
+     in the arrangement their `to` boxes show. A group saved without moving it still asks for
+     that: its parts become one unit where they are.
    - A recolor maps to the nearest existing token or role. Add a new token only when none is
      close. Text and controls still meet WCAG AA. A `from` color is the color as the browser
      drew it, so it may not be written in the source: an `oklch()` or theme color shows as its

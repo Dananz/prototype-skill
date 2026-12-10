@@ -73,7 +73,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     if (!f) return { x: r.left, y: r.top, w: r.width, h: r.height }
     const o = f.getBoundingClientRect(), k = o.width / f.offsetWidth
     return { x: o.left + r.left * k, y: o.top + r.top * k, w: r.width * k, h: r.height * k }`)
-  const sketch = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ id: i.id, kind: i.kind, text: i.el.text, to: i.to, colors: i.colors, in: i.in }))`)
+  const sketch = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ id: i.id, kind: i.kind, text: i.el.text, to: i.to, colors: i.colors, in: i.in, set: i.set }))`)
   try {
     // Opened from the variant's menu.
     // Each step is also kept as a picture in the evidence folder (the PR's screenshots and recording).
@@ -234,6 +234,30 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', row.x - 4 + (row.w + 8) * i / 6, row.y - 4 + (row.h + 8) * i / 6, { buttons: 1, modifiers: 8 })
     await page.mouse('mouseReleased', row.x + row.w + 4, row.y + row.h + 4, { clickCount: 1, modifiers: 8 })
     assert.deepEqual(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'items' in s ? s.els.map(e => e.component + ':' + e.text) : JSON.stringify(s)`), ['Knob:PITCH', 'Knob:DETUNE'])
+    // Ctrl+G saves the title and the panel as a group: a click on one selects both, a drag moves both,
+    // Ctrl+click picks one alone, and Ctrl+Shift+G breaks the group up.
+    await page.key('Escape')
+    await page.drag([title.x - 12, title.y - 12], [osc4.x + osc4.w + 6, osc4.y + osc4.h + 6])
+    await page.key('g', ['Control'])
+    const sets = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => i.set ?? null)`)
+    const [set] = await sets()
+    assert.ok(set && (await sets()).every(x => x === set), JSON.stringify(await sets()))
+    assert.equal(await run(`return document.querySelector('[data-sketch-name]')?.textContent`), 'Group of 2')
+    await page.key('Escape')
+    assert.equal(await run(`return document.__prototypeComments.sketch.get().sel`), null)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, title.x + 12, title.y + title.h / 2, { clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0 })
+    assert.equal((await many()).length, 2, 'a click on one of a saved group selects all of it: ' + JSON.stringify(await run(`const s = document.__prototypeComments.sketch.get(); return [s.sel, s.h.now.items.map(i => [i.id, i.kind, i.set, i.el.tag])]`)))
+    await shot('16-group')
+    await page.drag([title.x + 12, title.y + title.h / 2], [title.x + 132, title.y + title.h / 2 + 300])
+    const moved5 = await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => [i.to.x - i.el.rect.x, i.to.y - i.el.rect.y])`)
+    assert.ok(moved5[0][0] > 50 && moved5[0][0] === moved5[1][0] && moved5[0][1] === moved5[1][1], 'the group moved as one: ' + JSON.stringify(moved5))
+    assert.deepEqual((await sketch()).map(i => i.set), [set, set], 'the request says they are one group')
+    await page.key('Escape')
+    const t5 = await run(`const r = document.__prototypeComments.mount().querySelector('[data-sketch-item="${(await run(`return document.__prototypeComments.sketch.get().h.now.items[0].id`))}"]').getBoundingClientRect(), f = document.querySelector('[data-view] iframe'), o = f.getBoundingClientRect(), k = o.width / f.offsetWidth; return { x: o.left + (r.left + 12) * k, y: o.top + (r.top + r.height / 2) * k }`)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, t5.x, t5.y, { clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0, modifiers: 2 })
+    assert.equal(typeof (await run(`return document.__prototypeComments.sketch.get().sel?.item`)), 'string', 'Ctrl+click picks one alone')
+    await page.key('g', ['Control', 'Shift'])
+    assert.deepEqual(await sets(), [null, null], 'Ctrl+Shift+G ungroups')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.

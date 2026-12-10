@@ -256,3 +256,32 @@ test('several items picked together move, copy and hide as one edit, a group wit
   const hid = M.removeAll(s, [k, g, p])
   assert.deepEqual(hid.items.map(i => [i.id, i.kind, i.in]), [[g, 'hide', undefined], [p, 'hide', g], [k, 'hide', undefined]])
 })
+
+test('several items saved as a group (Ctrl+G) stay together, copy as a new group and are sent with their set', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  let s = M.empty(), a, b
+  ;[s, a] = M.lift(s, panel)
+  ;[s, b] = M.lift(s, knob)
+  assert.equal(M.group(s, [a]), s, 'one item is no group')
+  const g = M.group(s, [a, b])
+  const set = g.items[0].set
+  assert.match(set, /^g\d+$/)
+  assert.deepEqual(g.items.map(i => i.set), [set, set])
+  assert.deepEqual(M.setOf(g, b), [b, a])
+  assert.ok(M.changed(g), 'a group saved without moving still asks for something')
+  // Sent with its set; the server keeps a good set and drops a bad one.
+  const sent = M.payload(g, { w: 1000, h: 800 })
+  assert.deepEqual(sent.items.map(i => i.set), [set, set])
+  assert.deepEqual(sketchOf(sent).items.map(i => i.set), [set, set])
+  assert.equal(sketchOf({ ...sent, items: sent.items.map(i => ({ ...i, set: 'x; drop' })) }).items[0].set, undefined)
+  // Copies of the group are a group of their own.
+  const [copied, made] = M.duplicateAll(g, [a, b])
+  const sets = made.map(id => copied.items.find(i => i.id === id).set)
+  assert.ok(sets[0] && sets[0] === sets[1] && sets[0] !== set)
+  // Hiding one leaves a group of one, which is no group; grouping again moves items to the new set.
+  assert.deepEqual(M.tidy(M.remove(g, a)).items.map(i => i.set), [undefined, undefined])
+  assert.equal(M.removeAll(g, [a]).items.find(i => i.id === b).set, undefined)
+  // Ungrouping one ungroups all of it; the draft keeps the set.
+  assert.deepEqual(M.ungroup(g, [b]).items.map(i => i.set), [undefined, undefined])
+  assert.deepEqual(M.readDraft(JSON.stringify(g)).items.map(i => i.set), [set, set])
+})

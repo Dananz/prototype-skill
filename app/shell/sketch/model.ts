@@ -24,6 +24,8 @@ export type Item = {
   z: number
   /** A part taken out of a moved group and put back in it: it moves and scales with that group. */
   in?: string
+  /** A saved group (Ctrl+G): items with the same `set` are selected, moved, copied and hidden together. */
+  set?: string
   colors?: Recolor[]
 }
 export type Sketch = { items: Item[]; next: number }
@@ -93,18 +95,57 @@ export function shift(s: Sketch, ids: string[], dx: number, dy: number): Sketch 
   }, s)
 }
 
-/** Copies several items (each group with its parts), as one edit: the copies' ids. */
+/** Copies several items (each group with its parts), as one edit: the copies' ids. Copies of a saved group are a saved group of their own. */
 export function duplicateAll(s: Sketch, ids: string[], offset = 16): [Sketch, string[]] {
-  const made: string[] = []
+  const made: string[] = [], sets = new Map<string, string>()
   for (const id of roots(s, ids)) {
+    const was = s.items.find(i => i.id === id)?.set
     const [next, nid] = duplicate(s, id, offset)
-    if (nid) { s = next; made.push(nid) }
+    if (!nid) continue
+    s = next; made.push(nid)
+    if (!was) continue
+    if (!sets.has(was)) { sets.set(was, `g${s.next}`); s = { ...s, next: s.next + 1 } }
+    const set = sets.get(was)!
+    s = { ...s, items: s.items.map(i => i.id === nid ? { ...i, set } : i) }
   }
-  return [s, made]
+  return [tidy(s), made]
 }
 
 /** Takes several items away (see `remove`), as one edit. */
-export const removeAll = (s: Sketch, ids: string[]): Sketch => roots(s, ids).reduce(remove, s)
+export const removeAll = (s: Sketch, ids: string[]): Sketch => tidy(roots(s, ids).reduce(remove, s))
+
+/** The items saved in a group with this one (itself first), or just itself. */
+export function setOf(s: Sketch, id: string): string[] {
+  const set = s.items.find(i => i.id === id)?.set
+  return set ? [id, ...s.items.filter(i => i.id !== id && i.set === set && i.kind !== 'hide').map(i => i.id)] : [id]
+}
+
+/** A saved group of one is no group: it is dropped. */
+export function tidy(s: Sketch): Sketch {
+  const count = new Map<string, number>()
+  for (const i of s.items) if (i.set && i.kind !== 'hide') count.set(i.set, (count.get(i.set) ?? 0) + 1)
+  if (!s.items.some(i => i.set && (i.kind === 'hide' || (count.get(i.set) ?? 0) < 2))) return s
+  return { ...s, items: s.items.map(i => i.set && (i.kind === 'hide' || (count.get(i.set) ?? 0) < 2) ? (({ set: _, ...rest }) => rest)(i) : i) }
+}
+
+/**
+ * Saves several items as one group (Ctrl+G): from then on they are selected together. Items already
+ * in a saved group leave it for this one; a part put back in a selected group moves with that group
+ * already, so it is left out.
+ */
+export function group(s: Sketch, ids: string[]): Sketch {
+  const list = roots(s, ids).filter(id => s.items.find(i => i.id === id)?.kind !== 'hide')
+  if (list.length < 2) return s
+  const set = `g${s.next}`
+  return tidy({ items: s.items.map(i => list.includes(i.id) ? { ...i, set } : i), next: s.next + 1 })
+}
+
+/** Breaks up the saved groups these items are in (Ctrl+Shift+G). */
+export function ungroup(s: Sketch, ids: string[]): Sketch {
+  const sets = new Set(s.items.filter(i => ids.includes(i.id) && i.set).map(i => i.set))
+  if (!sets.size) return s
+  return { ...s, items: s.items.map(i => i.set && sets.has(i.set) ? (({ set: _, ...rest }) => rest)(i) : i) }
+}
 
 /** Puts a part back in a moved group (drawn over it), or takes it out again (`group` undefined). */
 export function attach(s: Sketch, id: string, group?: string): Sketch {
@@ -193,8 +234,8 @@ export function recolor(s: Sketch, id: string, from: string, to: string): Sketch
   }
 }
 
-/** Whether a sketch changes anything: an item moved, resized, copied, hidden or recolored. */
-export const changed = (s: Sketch) => s.items.some(i => i.kind !== 'move' || !!i.colors?.length || !same(i.to!, i.el.rect))
+/** Whether a sketch changes anything: an item moved, resized, copied, hidden, recolored or saved in a group. */
+export const changed = (s: Sketch) => s.items.some(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !same(i.to!, i.el.rect))
 const same = (a: Box, b: Box) => Math.round(a.x) === Math.round(b.x) && Math.round(a.y) === Math.round(b.y) && Math.round(a.w) === Math.round(b.w) && Math.round(a.h) === Math.round(b.h)
 
 /** Undo and redo over whole sketches (they are small). */
@@ -206,7 +247,7 @@ export const redo = (h: History): History => h.future.length ? { past: [...h.pas
 
 /** What is sent: the stage it was drawn on and the items that change something, in order. */
 export function payload(s: Sketch, stage: { w: number; h: number }) {
-  const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id || c.in === i.id))
+  const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id || c.in === i.id))
   return {
     stage: { w: Math.max(1, Math.round(stage.w)), h: Math.max(1, Math.round(stage.h)) },
     items: items.map(i => ({
@@ -215,6 +256,7 @@ export function payload(s: Sketch, stage: { w: number; h: number }) {
       ...(i.of ? { of: i.of } : {}),
       ...(i.in && i.kind !== 'hide' && items.some(g => g.id === i.in) ? { in: i.in } : {}),
       z: i.z,
+      ...(i.set && i.kind !== 'hide' ? { set: i.set } : {}),
       ...(i.colors?.length ? { colors: i.colors } : {}),
     })),
   }
@@ -228,7 +270,8 @@ export function readDraft(raw: string | null): Sketch | null {
     if (!d || !Array.isArray(d.items) || !Number.isInteger(d.next)) return null
     const box = (b: unknown): b is Box => !!b && typeof b === 'object' && ['x', 'y', 'w', 'h'].every(k => Number.isFinite((b as Record<string, number>)[k]))
     const items = (d.items as Item[]).filter(i => i && /^s\d{1,4}$/.test(i.id) && ['move', 'copy', 'hide'].includes(i.kind) && i.el && typeof i.el.selector === 'string' && box(i.el.rect) && (i.kind === 'hide' || box(i.to)))
-    return items.length ? { items, next: d.next } : null
+      .map(i => i.set === undefined || /^g\d{1,4}$/.test(i.set) ? i : (({ set: _, ...rest }) => rest)(i))
+    return items.length ? tidy({ items, next: d.next }) : null
   } catch { return null }
 }
 
@@ -241,5 +284,5 @@ export function restore(s: Sketch, found: (el: El) => { tag: string; text: strin
   const ok = new Set(s.items.filter(i => { const f = found(i.el); return !!f && f.tag === i.el.tag && f.text === i.el.text }).map(i => i.id))
   const items = s.items.filter(i => ok.has(i.id) && (i.kind !== 'copy' || ok.has(i.of!)))
     .map(i => i.in && !ok.has(i.in) ? (({ in: _, ...rest }) => rest)(i) : i)
-  return { sketch: { ...s, items }, lost: s.items.length - items.length }
+  return { sketch: tidy({ ...s, items }), lost: s.items.length - items.length }
 }

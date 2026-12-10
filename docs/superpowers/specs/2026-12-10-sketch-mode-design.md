@@ -82,8 +82,14 @@ into a clean, aligned, pixel-exact variant.
      box around three knobs selects the three knobs. Shift+click adds or takes out one part.
      The chip says how many are selected. Dragging any of them moves them all, as one undo step;
      the arrow keys, Ctrl+D and Delete act on all of them. A part put back in a group that is also
-     selected moves once, with the group. Each stays its own item in the request, so nothing new
-     is sent. The selection lasts until the next click elsewhere: it is not saved as a group.
+     selected moves once, with the group. Each stays its own item in the request. The selection
+     lasts until the next click elsewhere, unless it is saved as a group.
+   - **Saved groups:** Ctrl+G (or the Group button) saves several selected as one group: a click on
+     any of them selects all of them again (the chip says "Group of n"), and a drag moves them all.
+     Ctrl+click picks one alone; Ctrl+Shift+G (Ungroup) breaks the group up. A copy of a group is a
+     group of its own. Hiding all but one leaves no group. Each item carries the group's `set` id in
+     the request, so the agent keeps them together in one container, even when the group was not
+     moved.
    - Undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y); one drag is one step.
    - The canvas still moves as it does outside Sketch: the middle button drags it, Ctrl + wheel
      zooms at the pointer, and the wheel scrolls it.
@@ -97,8 +103,7 @@ into a clean, aligned, pixel-exact variant.
    request. The row in the variant's menu shows **Requested** until the agent answers.
 
 Out of v1: rotation, a stretch resize that reflows contents, editing text, drawing new shapes,
-adding components that are not on the page, snapping guides while dragging, a saved group made
-of several parts. See "Later".
+adding components that are not on the page, snapping guides while dragging. See "Later".
 
 ## How it works in the page (`app/shell/sketch/`)
 
@@ -221,7 +226,7 @@ line, how far it moved, its size change, and any copy, hide or recolor.
 ## Later
 
 - **v2:** smart guides and spacing hints while dragging (edges, centers, equal gaps, as in Figma),
-  a saved group made of parts picked together, a stretch resize for containers, editing text in place.
+  a stretch resize for containers, editing text in place.
 - **v3:** adding parts that are not on the page from the variant's own components (an extra knob
   with a new label), and phone editing.
 

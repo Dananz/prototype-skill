@@ -394,7 +394,8 @@ const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'co
 // A layout the user sketched in the page's Sketch mode, from the variant's own elements (app/shell/sketch/):
 // the stage it was drawn at, and each item: an element moved or resized (move), another copy of one
 // (copy, of the item it copies), or one hidden (hide). Boxes are CSS px from the variant root's top
-// left. Recolors map a color the element had to the one the user chose. False when it isn't that.
+// left. Recolors map a color the element had to the one the user chose. Items with the same `set` were
+// saved as one group by the user (Ctrl+G): they belong together. False when it isn't that.
 const HEX = /^#[0-9a-f]{6}$/
 const SKETCH_ID = /^s\d{1,4}$/
 export const sketchOf = s => {
@@ -422,6 +423,7 @@ export const sketchOf = s => {
       ...(it.kind === 'copy' ? { of: it.of } : {}),
       ...(it.kind !== 'hide' && typeof it.in === 'string' && SKETCH_ID.test(it.in) && it.in !== it.id ? { in: it.in } : {}),
       ...(Number.isInteger(it.z) && it.z >= 0 && it.z <= 1000 ? { z: it.z } : {}),
+      ...(it.kind !== 'hide' && typeof it.set === 'string' && /^g\d{1,4}$/.test(it.set) ? { set: it.set } : {}),
       ...(colors.length ? { colors: colors.map(c => ({ from: c.from, to: c.to })) } : {}),
     })
   }
