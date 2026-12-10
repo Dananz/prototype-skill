@@ -58,7 +58,14 @@ into a clean, aligned, pixel-exact variant.
    - **Recolor:** the toolbar shows up to eight colors the selected element visibly uses (text
      color only where there is text, fill and stroke only on SVG shapes); clicking one opens the
      system color picker.
+   - **Parts of a moved group:** a moved group is one thing; a click selects and drags all of it.
+     A double-click (or Ctrl+click) goes in and selects the part under the pointer, which can then
+     be dragged out, resized, hidden or recolored on its own; its spot in the group is left empty.
+     The group shows a dashed outline while you are in it, and Esc or Parent goes back out to it.
+     A name chip on the selection says what it is (the component, and its text).
    - Undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y); one drag is one step.
+   - The canvas still moves as it does outside Sketch: the middle button drags it, Ctrl + wheel
+     zooms at the pointer, and the wheel scrolls it.
 4. Every change is kept as a draft in the browser's `localStorage`, per session and variant
    (`proto-sketch:<session>:<route>`), so a reload or a closed tab does not lose it. **Done**
    leaves and keeps the draft; **Reset** clears it as one undoable step; **Cancel** discards

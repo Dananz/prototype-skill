@@ -95,6 +95,24 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     // Cancel: the variant is as it was, and the draft is gone.
     assert.equal(await run(`const c = document.__prototypeComments; c.sketch.cancel(); const m = c.mount()
       return JSON.stringify([!!m.querySelector('[data-sketch-layer]'), m.ownerDocument.querySelectorAll('[data-sketch-hidden]').length, Object.keys(localStorage).filter(k => k.startsWith('proto-sketch:')).length])`), '[false,0,0]')
+    // A moved group is one thing; a double-click goes in and takes one part of it out.
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    const osc = await boxOf('.osc'), dial = await boxOf('.knob svg')
+    await page.drag([osc.x + 6, osc.y + 6], [osc.x + 6, osc.y + 306])
+    items = await sketch()
+    assert.deepEqual(items.map(i => i.kind), ['move'], JSON.stringify(items))
+    const g = { x: osc.x, y: osc.y + 300 }, dx = dial.x + dial.w / 2 - osc.x, dy = dial.y + dial.h / 2 - osc.y
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, g.x + dx, g.y + dy, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 })
+    assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; await wait(() => document.querySelector('[data-sketch-group]')); return s && 'el' in s ? s.inside : 'none'`), items[0].id)
+    await shot('9-inside')
+    await page.drag([g.x + dx, g.y + dy], [g.x + dx + 300, g.y + dy])
+    items = await sketch()
+    assert.equal(items.length, 2, JSON.stringify(items))
+    assert.ok(items[1].to.x > items[0].to.x + items[0].to.w, 'the part is outside its group now')
+    assert.equal(await run(`const m = document.__prototypeComments.mount(); return m.querySelector('[data-sketch-item="s1"]').querySelectorAll('[style*="visibility: hidden"]').length > 0`), true, 'the group picture leaves its spot empty')
+    await shot('10-part-out')
+    await run(`document.__prototypeComments.sketch.cancel()`)
+
     // Again, and send: one request with the sketch and both pictures.
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A')`)
     const k2 = await boxOf('.knob svg')
@@ -109,10 +127,28 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.match(inbox, /action: sketch/)
     assert.match(inbox, /\(before\.png\)[\s\S]*\(after\.png\)/)
     assert.match(proto(['sketch', 'sketchy/A', '--request', inbox.match(/^batch (\S+)/m)[1] + '/1']), /s1 <(?:Knob|svg)>/)
-    // The menu says it is requested until it is answered.
-    await run(`(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
+    // The page follows the new copy; back on #1, its menu says it is requested until it is answered.
+    await run(`location.href = ${JSON.stringify(`${local}sketchy/A`)}`).catch(() => {})
+    await run(`await wait(() => document.__prototypeComments?.mount()?.dataset.route === 'sketchy/A')
+      ;(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
       await wait(() => document.querySelector('[data-request-extra="sketch"][disabled]'))`)
     await shot('8-requested')
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    // The canvas still pans with the middle button and zooms with Ctrl + wheel while sketching.
+    const frameAt = () => run(`const r = document.querySelector('[data-view] iframe').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]`)
+    const z0 = (await frameAt())[2]
+    await page.mouse('mouseWheel', 640, 420, { deltaX: 0, deltaY: -240, modifiers: 2 })
+    await run(`await wait(() => true)`)
+    const z1 = (await frameAt())[2]
+    assert.ok(z1 > z0 * 1.05, `Ctrl + wheel zooms: ${z0} -> ${z1}`)
+    const f0 = await frameAt()
+    await page.mouse('mouseMoved', 900, 600, { button: 'none' })
+    await page.mouse('mousePressed', 900, 600, { button: 'middle', buttons: 4, clickCount: 1 })
+    for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', 900 - 20 * i, 600 - 10 * i, { button: 'middle', buttons: 4 })
+    await page.mouse('mouseReleased', 780, 540, { button: 'middle', clickCount: 1 })
+    const f1 = await frameAt()
+    assert.ok(Math.abs(f1[0] - f0[0] + 120) <= 2 && Math.abs(f1[1] - f0[1] + 60) <= 2, `the middle button drags the canvas: ${f0} -> ${f1}`)
+    assert.equal(await run(`return document.__prototypeComments.sketch.get().on`), true, 'panning and zooming stay in sketch mode')
     console.log('OK: sketch mode')
   } finally { page.close() }
 }

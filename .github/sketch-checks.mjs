@@ -164,3 +164,19 @@ test('showing a copied element again keeps it for its copies; a second sketch is
   assert.throws(() => receive({ comments: [ask] }, app), e => e.status === 409 && /already waiting/.test(e.message))
   assert.equal(sketchOf({ stage: { w: 10, h: 10 }, items: [{ ...sent.items[0], el: { ...knob, rect: { x: 0, y: 0, w: 0, h: 10 } } }] }), false, 'a moved element needs a size')
 })
+
+test('a part taken out of a moved group starts where the group shows it', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  const fader = { selector: ':scope > div > section:nth-child(3) > input:nth-child(4)', tag: 'input', text: '', rect: { x: 350, y: 120, w: 20, h: 60 } }
+  let s = M.empty(), g, p
+  ;[s, g] = M.lift(s, panel)
+  s = M.place(s, g, { x: 500, y: 400, w: 400, h: 200 })
+  const group = s.items.find(i => i.id === g)
+  assert.deepEqual(M.inside(group, fader.rect), { x: 800, y: 440, w: 40, h: 120 }, 'moved and scaled with the group')
+  ;[s, p] = M.lift(s, fader, group)
+  assert.deepEqual(s.items.find(i => i.id === p).to, { x: 800, y: 440, w: 40, h: 120 })
+  assert.deepEqual(s.items.find(i => i.id === p).el.rect, fader.rect, 'its element still says where it is in the design')
+  // Not in a group, a part starts where it is.
+  assert.deepEqual(M.lift(M.empty(), fader)[0].items[0].to, fader.rect)
+  assert.deepEqual(M.payload(s, { w: 1000, h: 800 }).items.map(i => i.id), [g, p])
+})

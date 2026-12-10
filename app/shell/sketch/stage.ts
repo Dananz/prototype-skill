@@ -151,7 +151,7 @@ function paint(pic: HTMLElement, colors: { from: string; to: string }[]) {
  * box, order and colors change as the user edits.
  */
 export function createStage() {
-  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; colors: string }>()
+  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[] }>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
   let at: HTMLElement | null = null
@@ -184,7 +184,7 @@ export function createStage() {
           if (was) node.setAttribute(HIDDEN, '')
           paint(pic, it.colors ?? [])
           c?.pic.remove()
-          c = { node, pic, colors }
+          c = { node, pic, colors, kind: it.kind, blank: [] }
           cache.set(it.id, c)
         }
         const b = it.to!, r = it.el.rect
@@ -193,6 +193,18 @@ export function createStage() {
         layer.appendChild(c.pic)
       }
       for (const [id, c] of cache) if (!keep.has(id)) { c.pic.remove(); cache.delete(id) }
+      // A part taken out of a moved group, or hidden in it, leaves its spot in the group's picture
+      // empty. A copy is a picture of the element as it was, so it keeps all of its parts.
+      for (const c of cache.values()) {
+        for (const b of c.blank) b.style.visibility = ''
+        c.blank = []
+        if (c.kind !== 'move') continue
+        for (const n of nowHidden) {
+          if (n === c.node || !c.node.contains(n)) continue
+          const b = twin(c.node, c.pic, n)
+          if (b) { b.style.visibility = 'hidden'; c.blank.push(b) }
+        }
+      }
       for (const n of hidden) if (!nowHidden.has(n)) n.removeAttribute(HIDDEN)
       for (const n of nowHidden) n.setAttribute(HIDDEN, '')
       hidden = nowHidden
@@ -226,6 +238,35 @@ export async function capture(mount: HTMLElement, dark: boolean): Promise<string
   // The mount, so the sketch layer is drawn too; sized to the root, from its corner.
   const c = await domToCanvas(mount, { scale: 1, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, features: { restoreScrollPosition: true } })
   return c.toDataURL('image/png')
+}
+
+/** The node in a picture that stands for `node` inside the picture's element (a clone has the same tree). */
+function twin(from: Element, pic: Element, node: Element): HTMLElement | null {
+  const path: number[] = []
+  for (let n: Element | null = node; n && n !== from; n = n.parentElement) path.unshift(Array.prototype.indexOf.call(n.parentElement!.children, n))
+  let c: Element | undefined = pic
+  for (const i of path) c = c?.children[i]
+  return (c as HTMLElement | undefined) ?? null
+}
+
+/**
+ * The part of a moved group under a page point: the smallest element inside the group's element
+ * whose box, as the group's picture draws it, holds the point.
+ */
+export function partAt(mount: HTMLElement, group: Item, x: number, y: number): HTMLElement | null {
+  const node = findEl(mount, group.el)
+  if (!node || !group.to) return null
+  const b = toPage(mount, group.to), r = node.getBoundingClientRect()
+  // The point as a point on the group's own element, where it is in the design.
+  const px = r.left + (x - b.x) / b.w * r.width, py = r.top + (y - b.y) / b.h * r.height
+  let best: HTMLElement | null = null
+  for (const e of node.querySelectorAll('*')) {
+    const h = designAt(mount, e)
+    if (!h || h === node || !node.contains(h)) continue
+    const q = h.getBoundingClientRect()
+    if (q.width && q.height && px >= q.left && px <= q.right && py >= q.top && py <= q.bottom) best = h
+  }
+  return best
 }
 
 /** The element of the design under a page point (not a picture, not the root), if any. */

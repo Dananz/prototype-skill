@@ -13,12 +13,15 @@ import { climb } from '../comments/dom'
 import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
-import { commit, changed, draftKey, duplicate, empty, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, restore, undo, unhide, type Box, type El, type History, type Item } from './model'
-import { capture, colorsOf, createStage, designAt, elOf, findEl, itemAtPoint, scaleOf, toPage } from './stage'
+import { commit, changed, draftKey, inside, duplicate, empty, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, restore, undo, unhide, type Box, type El, type History, type Item } from './model'
+import { capture, colorsOf, createStage, designAt, elOf, findEl, itemAtPoint, partAt, scaleOf, toPage } from './stage'
 
 
-/** What is selected: one of the sketch's items, or an element of the design not lifted yet. */
-type Sel = { item: string } | { el: El } | null
+/**
+ * What is selected: one of the sketch's items, or an element of the design not lifted yet. A part of a
+ * moved group (entered with a double-click) names the group it is shown in (`inside`).
+ */
+type Sel = { item: string } | { el: El; inside?: string } | null
 export type SketchState = {
   on: boolean
   proto: string; variant: string
@@ -104,17 +107,24 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     escape(): boolean {
       if (!state.on) return false
       if (state.asking) { set({ asking: false }); return true }
+      // Inside a group, Esc goes back out to the whole group first.
+      if (state.sel && 'el' in state.sel && state.sel.inside) { set({ sel: { item: state.sel.inside } }); return true }
       if (state.sel) { set({ sel: null }); return true }
       api.stop()
       return true
     },
     select(sel: Sel) { set({ sel, error: '' }) },
+    /** The moved group a selected part is shown in, if it still is one. */
+    groupOf(sel: Sel): Item | null {
+      if (!sel || !('el' in sel) || !sel.inside) return null
+      return state.h.now.items.find(i => i.id === sel.inside && i.kind === 'move') ?? null
+    },
     /** The item for the selection, lifting a selected element first (one undo step with what follows). */
     liftSel(h: History = state.h): [History, string | null] {
       const s = state.sel
       if (!s) return [h, null]
       if ('item' in s) return [h, s.item]
-      const [next, id] = lift(h.now, s.el)
+      const [next, id] = lift(h.now, s.el, api.groupOf(s))
       return [{ ...h, now: next }, id]
     },
     move(id: string, to: Box, base: History) {
@@ -166,7 +176,10 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       const s = state.sel, m = mount()
       if (!s || !('el' in s) || !m) return
       const node = findEl(m, s.el), up = node && climb(m, node)
-      if (up) set({ sel: { el: elOf(m, up) } })
+      // Climbing out of a part reaches its group again.
+      const group = api.groupOf(s), groupNode = group && findEl(m, group.el)
+      if (group && groupNode && (!up || up === groupNode || !groupNode.contains(up))) { set({ sel: { item: group.id } }); return }
+      if (up) set({ sel: { el: elOf(m, up), ...(group ? { inside: group.id } : {}) } })
     },
     undo() { apply(undo(state.h), null) },
     redo() { apply(redo(state.h), null) },
@@ -237,7 +250,41 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   useFrame(s.on)
   const over = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<Box | null>(null)
-  const drag = useRef<{ id: string | null; el: El | null; start: { x: number; y: number }; from: Box | null; base: History; handle: Handle | null; moved: boolean; k: number } | null>(null)
+  const drag = useRef<{ id: string | null; el: El | null; inside?: Item | null; start: { x: number; y: number }; from: Box | null; base: History; handle: Handle | null; moved: boolean; k: number } | null>(null)
+
+  // The canvas still moves while sketching, as it does outside: the middle button drags it and
+  // Ctrl + wheel zooms at the pointer (view/gestures.ts), a plain wheel scrolls it. The overlay is
+  // over the canvas, so those are handed to the canvas's own area.
+  useEffect(() => {
+    const o = over.current
+    if (!s.on || !o) return
+    const area = () => document.querySelector<HTMLElement>('[data-view-area]')
+    const wheel = (e: WheelEvent) => {
+      const a = area()
+      if (!a) return
+      e.preventDefault()
+      if (e.ctrlKey || e.metaKey) a.dispatchEvent(new WheelEvent('wheel', { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: true, bubbles: true, cancelable: true }))
+      else a.scrollBy({ left: e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX, top: e.shiftKey && !e.deltaX ? 0 : e.deltaY })
+    }
+    const middle = (e: PointerEvent) => {
+      const a = area()
+      if (e.button !== 1 || e.pointerType !== 'mouse' || !a) return
+      e.preventDefault(); e.stopPropagation()
+      setHover(null)
+      // The area takes the pointer from here (it captures it), so the drag's moves go to it.
+      a.dispatchEvent(new PointerEvent('pointerdown', { pointerId: e.pointerId, pointerType: 'mouse', isPrimary: e.isPrimary, button: 1, buttons: e.buttons, clientX: e.clientX, clientY: e.clientY, bubbles: true, cancelable: true }))
+    }
+    // No autoscroll and no middle click on what is under the overlay.
+    const hush = (e: MouseEvent) => { if (e.button === 1) e.preventDefault() }
+    o.addEventListener('wheel', wheel, { passive: false })
+    o.addEventListener('pointerdown', middle, true)
+    o.addEventListener('mousedown', hush); o.addEventListener('auxclick', hush)
+    return () => {
+      o.removeEventListener('wheel', wheel)
+      o.removeEventListener('pointerdown', middle, true)
+      o.removeEventListener('mousedown', hush); o.removeEventListener('auxclick', hush)
+    }
+  }, [s.on])
 
   // Keys while sketching, before the shell and the design get them.
   useEffect(() => {
@@ -294,9 +341,28 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     return node ? { node } : null
   }
   const selItem = s.sel && 'item' in s.sel ? s.h.now.items.find(i => i.id === (s.sel as { item: string }).item) ?? null : null
+  const group = api.groupOf(s.sel)
   const selBox: Box | null = selItem?.to ? local(toPage(m, selItem.to))
-    : s.sel && 'el' in s.sel ? (() => { const n = findEl(m, s.sel.el); return n ? local(pageBoxOfEl(n)) : null })()
+    : s.sel && 'el' in s.sel ? group ? local(toPage(m, inside(group, s.sel.el.rect)))
+      : (() => { const n = findEl(m, (s.sel as { el: El }).el); return n ? local(pageBoxOfEl(n)) : null })()
     : null
+  // The group a part is chosen in: Ctrl+click goes in (a double-click too, `dbl`), and a click stays
+  // in while a part of it is selected.
+  const enter = (it: Item, e: { ctrlKey: boolean; metaKey: boolean }) =>
+    it.kind === 'move' && (e.ctrlKey || e.metaKey || api.groupOf(api.get().sel)?.id === it.id)
+  // A double-click on a moved group goes in, to the part under the pointer. (A pointerdown carries no
+  // click count in Chrome, so this is the dblclick that follows the second click.)
+  const dbl = (e: { clientX: number; clientY: number }) => {
+    const it = itemAtPoint(api.get().h.now.items, m, e.clientX, e.clientY)
+    if (it?.kind !== 'move') return
+    const part = partAt(m, it, e.clientX, e.clientY)
+    if (part) api.select({ el: elOf(m, part), inside: it.id })
+  }
+  const label = (el: El) => {
+    const name = el.component ?? `<${el.tag}>`, text = el.text.trim().replace(/s+/g, ' ')
+    return text ? `${name} “${text.length > 24 ? text.slice(0, 23) + '…' : text}”` : name
+  }
+  const selEl = selItem?.el ?? (s.sel && 'el' in s.sel ? s.sel.el : null)
 
   const down = (e: RPointerEvent, handle: Handle | null = null) => {
     if (e.button !== 0 || s.sent) return
@@ -308,11 +374,21 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       return
     }
     if (handle && s.sel && 'el' in s.sel) {
-      drag.current = { id: null, el: s.sel.el, start: { x: e.clientX, y: e.clientY }, from: null, base: s.h, handle, moved: false, k }
+      drag.current = { id: null, el: s.sel.el, inside: group, start: { x: e.clientX, y: e.clientY }, from: null, base: s.h, handle, moved: false, k }
       return
     }
     const hit = under(e.clientX, e.clientY)
     if (!hit) { api.select(null); drag.current = null; return }
+    if ('item' in hit && enter(hit.item, e)) {
+      // A part of a moved group: chosen where the group's picture shows it.
+      const part = partAt(m, hit.item, e.clientX, e.clientY)
+      if (part) {
+        const el = elOf(m, part)
+        api.select({ el, inside: hit.item.id })
+        drag.current = { id: null, el, inside: hit.item, start: { x: e.clientX, y: e.clientY }, from: null, base: s.h, handle: null, moved: false, k }
+        return
+      }
+    }
     if ('item' in hit) {
       api.select({ item: hit.item.id })
       drag.current = { id: hit.item.id, el: null, start: { x: e.clientX, y: e.clientY }, from: { ...hit.item.to! }, base: s.h, handle: null, moved: false, k }
@@ -327,7 +403,10 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     const d = drag.current
     if (!d) {
       const hit = under(e.clientX, e.clientY)
-      setHover(hit ? local('item' in hit ? toPage(m, hit.item.to!) : pageBoxOfEl(hit.node)) : null)
+      // Over the group being worked in (or with Ctrl held), the outline is on the part a click picks.
+      const part = hit && 'item' in hit && hit.item.kind === 'move' && (group?.id === hit.item.id || e.ctrlKey || e.metaKey) ? partAt(m, hit.item, e.clientX, e.clientY) : null
+      setHover(hit ? local(part && 'item' in hit ? toPage(m, inside(hit.item, elOf(m, part).rect))
+        : 'item' in hit ? toPage(m, hit.item.to!) : pageBoxOfEl(hit.node)) : null)
       return
     }
     const dx = (e.clientX - d.start.x) / d.k, dy = (e.clientY - d.start.y) / d.k
@@ -336,7 +415,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       d.moved = true
       // The first move lifts a design element off the design: the drag is one undo step with it.
       if (!d.id && d.el) {
-        const [now, id] = lift(api.get().h.now, d.el)
+        const [now, id] = lift(api.get().h.now, d.el, d.inside)
         api.liveNow(now)
         api.select({ item: id })
         d.id = id; d.from = { ...now.items.find(i => i.id === id)!.to! }
@@ -363,11 +442,13 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
 
   return (
     <div data-sketch className="pointer-events-auto absolute inset-0 z-30 cursor-default select-none" ref={over}
-      onPointerDown={e => down(e)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onPointerDown={e => down(e)} onDoubleClick={dbl} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onPointerLeave={() => { if (!drag.current) setHover(null) }}
       onContextMenu={e => e.preventDefault()}>
       {hover && !drag.current && <div className="pointer-events-none absolute rounded-[3px] ring-1 ring-sky-500/70" style={{ left: hover.x, top: hover.y, width: hover.w, height: hover.h }} />}
+      {group?.to && (() => { const g = local(toPage(m, group.to)); return <div data-sketch-group className="pointer-events-none absolute rounded-[2px] outline-dashed outline-1 outline-sky-500/80" style={{ left: g.x, top: g.y, width: g.w, height: g.h }} /> })()}
       {selBox && <div data-sketch-sel className="pointer-events-none absolute ring-2 ring-sky-500" style={{ left: selBox.x, top: selBox.y, width: selBox.w, height: selBox.h }}>
+        {selEl && <span data-sketch-name className="absolute -top-6 left-0 max-w-[260px] truncate whitespace-nowrap rounded bg-sky-500 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white">{label(selEl)}</span>}
         {HANDLES.map(hd => <span key={hd} data-sketch-handle={hd} onPointerDown={e => down(e, hd)}
           className={`pointer-events-auto absolute size-2.5 rounded-[2px] border border-sky-500 bg-white ${hd.includes('n') ? '-top-[5px]' : '-bottom-[5px]'} ${hd.includes('w') ? '-left-[5px]' : '-right-[5px]'} ${hd === 'nw' || hd === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}`} />)}
       </div>}

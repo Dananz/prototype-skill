@@ -34,12 +34,26 @@ const newId = (s: Sketch) => `s${s.next}`
 /** The item drawn from this element, if one is (a move or a hide; copies are their own). */
 export const itemOf = (s: Sketch, selector: string) => s.items.find(i => i.kind !== 'copy' && i.el.selector === selector)
 
-/** Lifts an element off the design (once): the item that moves it. */
-export function lift(s: Sketch, el: El): [Sketch, string] {
+/**
+ * Where a part of a moved group shows now: its own box, moved and scaled with the group's picture.
+ * (Its `el.rect` stays where it is in the design.)
+ */
+export function inside(group: Item, r: Box): Box {
+  const g = group.to ?? group.el.rect, o = group.el.rect
+  const sx = g.w / (o.w || 1), sy = g.h / (o.h || 1)
+  return { x: g.x + (r.x - o.x) * sx, y: g.y + (r.y - o.y) * sy, w: r.w * sx, h: r.h * sy }
+}
+
+/**
+ * Lifts an element off the design (once): the item that moves it. A part taken out of a moved group
+ * (`group`) starts where it shows in the group's picture; the group's picture leaves its spot empty.
+ */
+export function lift(s: Sketch, el: El, group?: Item | null): [Sketch, string] {
+  const at = group?.to ? round(inside(group, el.rect)) : { ...el.rect }
   const had = itemOf(s, el.selector)
-  if (had) return had.kind === 'hide' ? [{ ...s, items: s.items.map(i => i === had ? { ...i, kind: 'move' as const, to: el.rect, z: top(s) + 1 } : i) }, had.id] : [s, had.id]
+  if (had) return had.kind === 'hide' ? [{ ...s, items: s.items.map(i => i === had ? { ...i, kind: 'move' as const, to: at, z: top(s) + 1 } : i) }, had.id] : [s, had.id]
   const id = newId(s)
-  return [{ items: [...s.items, { id, kind: 'move', el, to: { ...el.rect }, z: top(s) + 1 }], next: s.next + 1 }, id]
+  return [{ items: [...s.items, { id, kind: 'move', el, to: at, z: top(s) + 1 }], next: s.next + 1 }, id]
 }
 
 /** Puts an item at a box (moved, resized or both). */
