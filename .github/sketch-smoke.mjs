@@ -53,11 +53,41 @@ export default function Panel() {
 }
 `
 
+async function sketchHebrew({ local, openPage, evidence }) {
+  const page = await openPage(`${local}sketchy/A?lang=he`, { width: 1280, height: 800, errors: true })
+  try {
+    const point = await page.run(`(async () => {
+      const comments = () => document.__prototypeComments
+      for (let n = 0; n < 160 && !comments()?.mount()?.querySelector('.meter'); n++) await new Promise(r => setTimeout(r, 60))
+      const m = comments().mount()
+      comments().sketch.start('sketchy', 'A')
+      const r = m.querySelector('.meter').getBoundingClientRect(), f = m.ownerDocument.defaultView.frameElement
+      if (!f) return [r.left + r.width / 2, r.top + r.height / 2]
+      const o = f.getBoundingClientRect(), k = o.width / f.offsetWidth
+      return [o.left + (r.left + r.width / 2) * k, o.top + (r.top + r.height / 2) * k]
+    })()`)
+    assert.ok(point, page.errors().join('\n') || 'the Hebrew artboard mounted')
+    await page.press(...point)
+    await page.key('Delete')
+    await page.screenshot(join(evidence, 'sketch-he-hidden.png'))
+    const labels = await page.run(`(() => {
+      const bar = document.querySelector('[data-sketch-bar]'), hide = bar.querySelector('[data-sketch-act=hide]')
+      return [hide.getAttribute('aria-label'), hide.title, [...bar.querySelectorAll('button')].map(b => b.textContent)]
+    })()`)
+    assert.deepEqual(labels.slice(0, 2), ['להסתיר', 'להסתיר (Delete)'])
+    assert.ok(labels[2].includes('מוסתר אחד'))
+    await page.run('document.__prototypeComments.sketch.done()')
+    await page.screenshot(join(evidence, 'sketch-he-kept.png'))
+    assert.equal(await page.run("document.querySelector('[data-sketch-edit]').textContent"), 'ערוך את הסקיצה')
+  } finally { page.close() }
+}
+
 export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
   mkdirSync(evidence, { recursive: true })
   proto(['add', 'sketchy', '--title', 'Synth', '--variants', 'A:Panel'])
   writeFileSync(join(app, 'src/protos/sketchy/A.tsx'), DESIGN)
   proto(['done', 'sketchy/A'])
+  await sketchHebrew({ local, openPage, evidence })
   const page = await openPage(`${local}sketchy/A`, { width: 1280, height: 800, errors: true })
   const wait = `const wait = async f => { for (let i = 0; i < 160; i++) { const r = f(); if (r) return r; await new Promise(r => setTimeout(r, 60)) } throw new Error('Sketch condition timed out') }`
   const run = async code => {
@@ -84,6 +114,13 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`(await wait(() => document.querySelector('[data-request-extra="sketch"]'))).click()
       await wait(() => document.querySelector('[data-sketch-bar]'))`)
     await shot('2-open')
+    // With nothing moving, geometry checks shouldn't render the toolbar on every frame.
+    const idleRenders = await run(`const api = document.__prototypeComments.sketch, pending = api.pending
+      let calls = 0
+      api.pending = () => { calls++; return pending() }
+      try { for (let n = 0; n < 10; n++) await new Promise(requestAnimationFrame); return calls }
+      finally { api.pending = pending }`)
+    assert.ok(idleRenders < 3, `idle toolbar rendered ${idleRenders} times in ten frames`)
     // Drag the first knob's dial out of the panel that clips it: it shows where it was dropped.
     const k = await boxOf('.knob svg')
     await page.drag([k.x + k.w / 2, k.y + k.h / 2], [k.x + k.w / 2 + 420, k.y + k.h / 2 + 260])
@@ -93,6 +130,22 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.equal(items[0].kind, 'move')
     assert.ok(items[0].to.x > 300, JSON.stringify(items[0]))
     assert.equal(await run(`const m = document.__prototypeComments.mount(); return [m.querySelectorAll('[data-sketch-layer] > *').length, !!m.querySelector('[data-sketch-hidden] circle, svg[data-sketch-hidden]')]`).then(JSON.stringify), '[1,true]')
+    const hoverReads = await run(`const m = document.__prototypeComments.mount()
+      const node = m.querySelector('[data-sketch-hidden]'), clone = m.querySelector('[data-sketch-item]')
+      const rect = node.getBoundingClientRect, f = m.ownerDocument.defaultView.frameElement, o = f.getBoundingClientRect(), k = o.width / f.offsetWidth
+      const b = clone.getBoundingClientRect()
+      const e = { bubbles: true, clientX: o.left + (b.left + b.width / 2) * k, clientY: o.top + (b.top + b.height / 2) * k }
+      await new Promise(requestAnimationFrame)
+      let calls = 0
+      node.getBoundingClientRect = function () { calls++; return rect.call(this) }
+      try {
+        for (let n = 0; n < 20; n++) document.querySelector('[data-sketch]').dispatchEvent(new PointerEvent('pointermove', e))
+        const immediate = calls
+        await new Promise(requestAnimationFrame)
+        return [immediate, calls]
+      } finally { node.getBoundingClientRect = rect }`)
+    assert.equal(hoverReads[0], 0, 'pointermove defers the geometry work')
+    assert.ok(hoverReads[1] > 0 && hoverReads[1] < 10, `twenty pointermoves resolved as one hit test (${hoverReads[1]} reads)`)
     // Resize from the corner: the knob (an SVG part is picked as the element drawing it) keeps its proportions.
     const was = items[0].to
     const h = await run(`const r = document.querySelector('[data-sketch-handle=se]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }`)
@@ -114,6 +167,21 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`location.reload()`).catch(() => {})
     await run(`await wait(() => document.__prototypeComments?.mount()); document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     assert.equal((await sketch()).length, 3)
+    // A part that misses the retry window is left out of the live sketch. Its saved edit survives.
+    assert.deepEqual(await run(`const c = document.__prototypeComments, api = c.sketch
+      const key = Object.keys(localStorage).find(k => k.startsWith('proto-sketch:'))
+      const draft = localStorage.getItem(key)
+      api.stop()
+      const meter = c.mount().querySelector('.meter')
+      meter.style.width = '0'
+      api.start('sketchy', 'A')
+      await wait(() => api.get().lost)
+      const result = [api.get().h.now.items.length, localStorage.getItem(key) === draft]
+      meter.style.width = ''
+      api.stop()
+      api.start('sketchy', 'A')
+      await wait(() => api.get().h.now.items.length === 3)
+      return result`), [2, true])
     // Cancel: the variant is as it was, and the draft is gone.
     assert.equal(await run(`const c = document.__prototypeComments; c.sketch.cancel(); const m = c.mount()
       return JSON.stringify([!!m.querySelector('[data-sketch-layer]'), m.ownerDocument.querySelectorAll('[data-sketch-hidden]').length, Object.keys(localStorage).filter(k => k.startsWith('proto-sketch:')).length])`), '[false,0,0]')
@@ -334,7 +402,17 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await recolor(auto[0], '#ff00aa')
     assert.equal(await run(`return [...document.__prototypeComments.mount().querySelectorAll('[data-sketch-item] input.auto')].map(e => e.style.accentColor).join()`), 'rgb(255, 0, 170)')
     assert.ok((await pickAt('.thumb')).includes('#e05a4a'), 'the thumb a stylesheet draws: ' + await swatches())
-    await recolor('#e05a4a', '#00ff00')
+    assert.equal(await run(`const api = document.__prototypeComments.sketch
+      const original = api.mount().querySelector('.thumb')
+      const clone = original.cloneNode
+      let calls = 0
+      original.cloneNode = function (...args) { calls++; return clone.apply(this, args) }
+      try {
+        api.recolorLive('#e05a4a', '#ffcc00')
+        api.recolorLive('#e05a4a', '#00ff00')
+        api.recolorEnd()
+        return calls
+      } finally { original.cloneNode = clone }`), 1, 'color input reuses the computed-style picture')
     assert.match(await run(`return [...document.__prototypeComments.mount().querySelectorAll('[data-sketch-item] style')].map(s => s.textContent).join()`), /-webkit-slider-thumb{background-color:#00ff00/, 'the thumb is redrawn by a rule scoped to the picture')
     const tag = await pickAt('.tag')
     assert.ok(tag.includes('#7c5cff') && tag.length === 2, '::before and the oklch text: ' + tag)
@@ -363,27 +441,31 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`(await wait(() => document.querySelector('[data-sketch-build]:not([disabled])'))).click()
       await wait(() => document.querySelector('[data-sketch-send]'))`)
     await shot('6-note')
-    await run(`document.querySelector('[data-sketch-send]').click()
-      await wait(() => document.querySelector('[data-sketch] [role=status]'))`)
+    const frozen = await run(`const api = document.__prototypeComments.sketch
+      const before = api.get().h.now
+      document.querySelector('[data-sketch-send]').click()
+      const sending = api.get().sending
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }))
+      document.querySelector('[data-sketch-act=duplicate]').click()
+      api.reset()
+      const frozen = api.get().h.now === before
+      await wait(() => document.querySelector('[data-sketch] [role=status]'))
+      return [sending && frozen, before.items[0].to, document.querySelector('[data-sketch] [role=status]').textContent]`)
+    assert.equal(frozen[0], true, 'keyboard, toolbar and direct edits are frozen during capture')
+    assert.match(frozen[2], /It waits until .+ listens, on its next turn\./)
     await shot('7-sent')
     const inbox = proto(['inbox'])
     assert.match(inbox, /action: sketch/)
     assert.match(inbox, /\(before\.png\)[\s\S]*\(after\.png\)/)
-    assert.match(proto(['sketch', 'sketchy/A', '--request', inbox.match(/^batch (\S+)/m)[1] + '/1']), /s1 <(?:Knob|svg)>/)
-    const shots = [join(app, '..', '..', '.proto'), join(app, '..', '.proto'), join(app, '.proto')].filter(existsSync)
-      .flatMap(d => readdirSync(d, { recursive: true }).map(f => join(d, String(f)))).filter(f => /sketches.*after\.png$/.test(f))
-    assert.ok(shots.length, 'after.png is written')
-    const greens = await run(`const img = new Image(); img.src = 'data:image/png;base64,${readFileSync(shots.at(-1)).toString('base64')}'; await img.decode()
-      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0)
-      const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 200 && d[i] < 60 && d[i + 2] < 60) n++; return n`)
-    copyFileSync(shots.at(-1), join(evidence, 'sketch-after.png'))
-    assert.ok(greens > 40, `after.png shows the recolored thumb: ${greens} green pixels`)
-    // The page follows the new copy; back on #1, its menu says it is requested until it is answered.
-    await run(`location.href = ${JSON.stringify(`${local}sketchy/A`)}`).catch(() => {})
-    await run(`await wait(() => document.__prototypeComments?.mount()?.dataset.route === 'sketchy/A')
+    // The source still shows Requested after the inbox takes the request. Check it before the CLI
+    // makes a new variant, which the page can automatically follow.
+    await run(`const comments = document.__prototypeComments
+      await wait(() => !comments.sketch.get().on && comments.sketch.pending())
+      if (comments.store.get().place?.variant !== 'A') throw new Error('Expected the source variant')
       ;(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
-      await wait(() => document.querySelector('[data-request-extra="sketch"][disabled]'))`)
+      await wait(() => document.querySelector('[data-request-extra="sketch"][disabled]')?.textContent.includes('Requested'))`)
     await shot('8-requested')
+    await page.key('Escape')
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     // The canvas still pans with the middle button and zooms with Ctrl + wheel while sketching.
     const frameAt = () => run(`const r = document.querySelector('[data-view] iframe').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]`)
@@ -400,6 +482,17 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     const f1 = await frameAt()
     assert.ok(Math.abs(f1[0] - f0[0] + 120) <= 2 && Math.abs(f1[1] - f0[1] + 60) <= 2, `the middle button drags the canvas: ${f0} -> ${f1}`)
     assert.equal(await run(`return document.__prototypeComments.sketch.get().on`), true, 'panning and zooming stay in sketch mode')
+    assert.match(proto(['sketch', 'sketchy/A', '--request', inbox.match(/^batch (\S+)/m)[1] + '/1']), /s1 <(?:Knob|svg)>/)
+    const shots = [join(app, '..', '..', '.proto'), join(app, '..', '.proto'), join(app, '.proto')].filter(existsSync)
+      .flatMap(d => readdirSync(d, { recursive: true }).map(f => join(d, String(f)))).filter(f => /sketches.*after\.png$/.test(f))
+    assert.ok(shots.length, 'after.png is written')
+    const greens = await run(`const img = new Image(); img.src = 'data:image/png;base64,${readFileSync(shots.at(-1)).toString('base64')}'; await img.decode()
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0)
+      const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 200 && d[i] < 60 && d[i + 2] < 60) n++; return n`)
+    const sentSketch = JSON.parse(readFileSync(join(shots.at(-1), '..', 'sketch.json'), 'utf8'))
+    assert.deepEqual(sentSketch.items[0].to, frozen[1], 'the request uses the box from the start of capture')
+    copyFileSync(shots.at(-1), join(evidence, 'sketch-after.png'))
+    assert.ok(greens > 40, `after.png shows the recolored thumb: ${greens} green pixels`)
     console.log('OK: sketch mode')
   } finally { page.close() }
 }

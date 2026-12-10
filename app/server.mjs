@@ -26,8 +26,8 @@ const write = patch => locked(() => {
   const now = read(), change = typeof patch === 'function' ? patch(now) : patch
   if (change) writeWhole(file, JSON.stringify({ ...now, ...change }, null, 2) + '\n')
 })
-function locked(fn) {
-  const lock = join(dir, '.proto', 'session.lock')
+function locked(fn, root = dir) {
+  const lock = join(root, '.proto', 'session.lock')
   mkdirSync(dirname(lock), { recursive: true })
   let mine = false
   for (let i = 0; i < 200 && !mine; i++) {
@@ -36,7 +36,8 @@ function locked(fn) {
       if (!mine) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
     }
   }
-  try { return fn() } finally { if (mine) rmSync(lock, { recursive: true, force: true }) }
+  if (!mine) throw Object.assign(new Error('The session is busy. Try again.'), { status: 503 })
+  try { return fn() } finally { rmSync(lock, { recursive: true, force: true }) }
 }
 
 // Newest change to any prototype file; the session's own start time if there are none.
@@ -395,43 +396,51 @@ const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'co
 // the stage it was drawn at, and each item: an element moved or resized (move), another copy of one
 // (copy, of the item it copies), or one hidden (hide). Boxes are CSS px from the variant root's top
 // left. Recolors map a color the element had to the one the user chose. Items with the same `set` were
-// saved as one group by the user (Ctrl+G): they belong together. False when it isn't that.
+// saved as one group by the user (Ctrl+G): they belong together.
 const HEX = /^#[0-9a-f]{6}$/
-const SKETCH_ID = /^s\d{1,4}$/
+const SKETCH_ID = /^s\d{1,15}$/
 export const sketchOf = s => {
-  if (!s || typeof s !== 'object' || Array.isArray(s)) return false
+  const invalid = (reason, id) => { throw new Error(`sketch${id ? ` item ${id}` : ''}: ${reason}`) }
   const px = x => Number.isInteger(x) && x > 0 && x <= 10000
-  if (!s.stage || !px(s.stage.w) || !px(s.stage.h)) return false
-  if (!Array.isArray(s.items) || !s.items.length || s.items.length > 200) return false
-  const sized = b => { const r = box(b); return r && r.w >= 1 && r.h >= 1 && Math.abs(r.x) <= 20000 && Math.abs(r.y) <= 20000 && r.w <= 20000 && r.h <= 20000 ? r : null }
-  const ids = new Set(), items = []
-  for (const it of s.items) {
-    if (!it || typeof it !== 'object' || !SKETCH_ID.test(it.id) || ids.has(it.id) || !['move', 'copy', 'hide'].includes(it.kind)) return false
-    ids.add(it.id)
+  if (!s?.stage || !px(s.stage.w) || !px(s.stage.h)) invalid('stage width and height must be integers from 1 to 10000')
+  if (!Array.isArray(s.items) || !s.items.length || s.items.length > 200) invalid('expected 1 to 200 items')
+  const sized = (b, min = 1) => b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h)
+    && Math.abs(b.x) <= 20000 && Math.abs(b.y) <= 20000 && b.w >= min && b.h >= min && b.w <= 20000 && b.h <= 20000
+  const byId = new Map()
+  for (const [index, it] of s.items.entries()) {
+    if (typeof it?.id !== 'string' || !SKETCH_ID.test(it.id)) invalid('invalid id', `#${index + 1}`)
+    const { id, kind, z } = it
+    if (byId.has(id)) invalid('duplicate id', id)
+    if (!['move', 'copy', 'hide'].includes(kind)) invalid('kind must be move, copy or hide', id)
     const el = element(it.el)
-    if (!el?.selector || !el.rect) return false
-    // A moved or copied element is drawn scaled from its own size: it needs one.
-    if (it.kind !== 'hide' && (el.rect.w < 1 || el.rect.h < 1)) return false
-    const to = it.kind === 'hide' ? null : sized(it.to)
-    if (it.kind !== 'hide' && !to) return false
-    if (it.kind === 'copy' && (typeof it.of !== 'string' || !SKETCH_ID.test(it.of))) return false
-    const colors = Array.isArray(it.colors) ? it.colors : []
-    if (colors.length > 64 || colors.some(c => !c || !HEX.test(c.from) || !HEX.test(c.to))) return false
-    items.push({
-      id: it.id, kind: it.kind, el,
-      ...(to ? { to } : {}),
-      ...(it.kind === 'copy' ? { of: it.of } : {}),
-      ...(it.kind !== 'hide' && typeof it.in === 'string' && SKETCH_ID.test(it.in) && it.in !== it.id ? { in: it.in } : {}),
-      ...(Number.isInteger(it.z) && it.z >= 0 && it.z <= 1000 ? { z: it.z } : {}),
-      ...(it.kind !== 'hide' && typeof it.set === 'string' && /^g\d{1,4}$/.test(it.set) ? { set: it.set } : {}),
+    if (!el?.selector) invalid('missing el.selector', id)
+    if (!sized(it.el.rect, kind === 'hide' ? 0 : 1)) invalid('el.rect is missing, too small or out of range', id)
+    if (kind !== 'hide' && !sized(it.to)) invalid('to is missing, too small or out of range', id)
+    if (!Number.isInteger(z) || z < 0 || z > 1000) invalid('z must be an integer from 0 to 1000', id)
+    if (kind === 'copy' && (typeof it.of !== 'string' || !SKETCH_ID.test(it.of))) invalid('invalid copy source', id)
+    if (kind === 'copy' && it.of === id) invalid('cannot copy itself', id)
+    if (it.in !== undefined && (kind === 'hide' || typeof it.in !== 'string' || !SKETCH_ID.test(it.in))) invalid('invalid group reference', id)
+    const colors = it.colors ?? []
+    if (!Array.isArray(colors) || colors.length > 64 || colors.some(c => !c || !HEX.test(c.from) || !HEX.test(c.to))) invalid('invalid colors', id)
+    byId.set(id, {
+      id, kind, el, z,
+      ...(kind !== 'hide' ? { to: box(it.to) } : {}),
+      ...(kind === 'copy' ? { of: it.of } : {}),
+      ...(it.in ? { in: it.in } : {}),
+      ...(kind !== 'hide' && typeof it.set === 'string' && /^g\d{1,15}$/.test(it.set) ? { set: it.set } : {}),
       ...(colors.length ? { colors: colors.map(c => ({ from: c.from, to: c.to })) } : {}),
     })
   }
-  // A copy names an item of this sketch (the element it copies is in its own el too).
-  if (items.some(it => it.kind === 'copy' && !ids.has(it.of))) return false
-  // A part is in a moved group of this sketch.
-  if (items.some(it => it.in && !items.some(g => g.id === it.in && g.kind !== 'hide'))) return false
-  return { stage: { w: s.stage.w, h: s.stage.h }, items }
+  for (const it of byId.values()) {
+    if (it.kind === 'copy' && !byId.has(it.of)) invalid('copy source is missing', it.id)
+    if (it.in && (!byId.has(it.in) || byId.get(it.in).kind === 'hide')) invalid('group is missing or hidden', it.id)
+    const seen = new Set([it.id])
+    for (let parent = it.in; parent; parent = byId.get(parent)?.in) {
+      if (seen.has(parent)) invalid('group cycle', it.id)
+      seen.add(parent)
+    }
+  }
+  return { stage: { w: s.stage.w, h: s.stage.h }, items: [...byId.values()] }
 }
 
 /**
@@ -448,11 +457,6 @@ export function receive(data, root = dir, { check = false } = {}) {
   if (!comments.length) throw Object.assign(new Error('no comments'), { status: 400 })
   const bad = (i, why) => Object.assign(new Error(`comment ${i + 1}${why}`), { status: 400 })
   const at = new Date().toISOString()
-  // Unique among the batches there are: two sends in one second that drew the same suffix would
-  // share a folder, and the second could never be taken.
-  let id
-  do id = `${at.replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(2).toString('hex')}`
-  while (['new', 'taken', '.incoming'].some(sub => existsSync(join(inbox, sub, id))))
   const files = []
   const list = comments.map((c, i) => {
     if (typeof c?.text !== 'string') throw bad(i, ' has no text')
@@ -500,8 +504,7 @@ export function receive(data, root = dir, { check = false } = {}) {
     let sketch
     if (c.action === 'sketch') {
       if (c.target !== undefined || c.point !== undefined || c.region !== undefined) throw bad(i, ': a sketch is of a whole variant')
-      sketch = sketchOf(c.sketch)
-      if (!sketch) throw bad(i, ': sketch is { stage: { w, h }, items: [{ id, kind: move, copy or hide, el, to, of, z, colors }] }, up to 200 items')
+      try { sketch = sketchOf(c.sketch) } catch (error) { throw bad(i, `: ${error.message}`) }
     } else if (c.sketch !== undefined) throw bad(i, ': only a sketch action carries a sketch')
     const images = (Array.isArray(c.images) ? c.images : []).map(img => {
       const m = String(img?.dataUrl ?? img).match(/^data:image\/(png|jpeg|webp);base64,(.+)$/)
@@ -539,26 +542,8 @@ export function receive(data, root = dir, { check = false } = {}) {
   // check: only whether the batch would be taken, with nothing written (Send checks before it marks
   // comments sent on the host).
   if (check) { validatePolish(); return { batch: null, comments: list } }
-  // Optional generation is one request per variant/capability until answered or withdrawn.
-  // Read disk (not the UI's cached status): retries, reloads and two tabs cannot enqueue it twice.
-  const optional = list.filter(c => ['try-it', 'copy-options', 'unslop', 'sketch'].includes(c.action))
-  if (optional.length) {
-    if (list.length !== 1) throw bad(0, ': request one optional capability at a time')
-    const wanted = optional[0]
-    // One on highlighted words (it has an element) is about those words, so it is never the variant's request again.
-    if (!wanted.target) for (const sub of ['new', 'taken']) {
-      for (const folder of readdirSyncSafe(join(inbox, sub))) {
-        const previous = readJson(join(inbox, sub, folder, 'batch.json'), null)
-        // A previous one on highlighted words (including a legacy targeted Unslop) is not this variant's request.
-        if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !partOf(c) && !c.done && !c.withdrawn)) {
-          // A sketch carries the user's work: answering with the waiting one would drop it.
-          if (wanted.action === 'sketch') throw Object.assign(bad(0, ': a sketch of this variant is already waiting'), { status: 409 })
-          return { batch: previous, moved: false }
-        }
-      }
-    }
-  }
-  validatePolish()
+  const wanted = list.find(c => ['try-it', 'copy-options', 'unslop', 'sketch'].includes(c.action))
+  if (wanted && list.length !== 1) throw bad(0, ': request one optional capability at a time')
   // A pick is made before the batch is seen, so the agent reads about one already made, and it is
   // done when it has no note; a note stays pending until the agent handles it. A failed pick says why (marked:
   // meta.ts has it, only the working variant didn't move), and so does an unpick that changed nothing.
@@ -590,26 +575,52 @@ export function receive(data, root = dir, { check = false } = {}) {
       if (e?.marked) c.marked = true
     }
   }
-  const batch = {
-    id, at,
-    viewport: data.viewport && { w: +data.viewport.w || 0, h: +data.viewport.h || 0, phone: !!data.viewport.phone },
-    theme: data.theme === 'dark' ? 'dark' : 'light',
-    // The design's storage is the owner's page's; a batch from a link has none.
-    ...(() => { const st = !list.some(c => c.from) && storageOf(data.storage); return st ? { storage: st } : {} })(),
-    comments: list,
-    ...(list.every(c => c.done) ? { done: true } : {}),
+  const storage = !list.some(c => c.from) && storageOf(data.storage)
+  const publish = () => {
+    // A request is unique per variant and capability until answered or withdrawn.
+    if (wanted) {
+      // One on highlighted words (it has an element) is about those words, so it is never the variant's request again.
+      if (!wanted.target) for (const sub of ['new', 'taken']) {
+        for (const folder of readdirSyncSafe(join(inbox, sub))) {
+          const previous = readJson(join(inbox, sub, folder, 'batch.json'), null)
+          // A previous one on highlighted words (including a legacy targeted Unslop) is not this variant's request.
+          if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !partOf(c) && !c.done && !c.withdrawn)) {
+            // A sketch carries the user's work: answering with the waiting one would drop it.
+            if (wanted.action === 'sketch') throw Object.assign(bad(0, ': a sketch of this variant is already waiting'), { status: 409 })
+            return { batch: previous, moved: false }
+          }
+        }
+      }
+    }
+    validatePolish()
+    // Unique among the batches there are: two sends in one second that drew the same suffix would
+    // share a folder, and the second could never be taken.
+    let id
+    do id = `${at.replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(2).toString('hex')}`
+    while (['new', 'taken', '.incoming'].some(sub => existsSync(join(inbox, sub, id))))
+    const batch = {
+      id, at,
+      viewport: data.viewport && { w: +data.viewport.w || 0, h: +data.viewport.h || 0, phone: !!data.viewport.phone },
+      theme: data.theme === 'dark' ? 'dark' : 'light',
+      // The design's storage is the owner's page's; a batch from a link has none.
+      ...(storage ? { storage } : {}),
+      comments: list,
+      ...(list.every(c => c.done) ? { done: true } : {}),
+    }
+    // The conversation working on its first comment's prototype takes it (app/listener.mjs).
+    const owner = batchOwner(root, batch)
+    if (owner) batch.owner = owner
+    const folder = join(inbox, '.incoming', id)
+    mkdirSync(folder, { recursive: true })
+    for (const [file, bytes] of files) writeFileSync(join(folder, file), bytes)
+    writeFileSync(join(folder, 'batch.json'), JSON.stringify(batch, null, 2) + '\n')
+    // Complete before anyone can see it: a waiter only ever finds a whole batch in new/.
+    mkdirSync(join(inbox, 'new'), { recursive: true })
+    moveDir(folder, join(inbox, 'new', id))
+    return { batch, moved }
   }
-  // The conversation working on its first comment's prototype takes it (app/listener.mjs).
-  const owner = batchOwner(root, batch)
-  if (owner) batch.owner = owner
-  const folder = join(inbox, '.incoming', id)
-  mkdirSync(folder, { recursive: true })
-  for (const [file, bytes] of files) writeFileSync(join(folder, file), bytes)
-  writeFileSync(join(folder, 'batch.json'), JSON.stringify(batch, null, 2) + '\n')
-  // Complete before anyone can see it: a waiter only ever finds a whole batch in new/.
-  mkdirSync(join(inbox, 'new'), { recursive: true })
-  moveDir(folder, join(inbox, 'new', id))
-  return { batch, moved }
+  // Hold the session lock across both the disk check and publication.
+  return wanted ? locked(publish, root) : publish()
 }
 
 const INTAKE_FILE_MAX = 20 * 1024 * 1024

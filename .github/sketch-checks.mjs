@@ -2,12 +2,13 @@
 // `proto sketch` taking it, which shares its copy with `proto polish`.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { Worker } from 'node:worker_threads'
 import { receive, sketchOf } from '../app/server.mjs'
 
 const repo = fileURLToPath(new URL('..', import.meta.url))
@@ -56,19 +57,22 @@ test('the payload carries what changed, and what a copy needs; drafts restore on
   assert.deepEqual(p.stage, { w: 1024, h: 758 })
   assert.deepEqual(p.items.map(i => i.id), ['s1', 's3'], 'the unmoved meter is left out; the unmoved knob stays for its copy')
   assert.deepEqual(sketchOf(p).items.map(i => i.kind), ['move', 'copy'])
-  const draft = M.readDraft(JSON.stringify(withCopy))
-  assert.deepEqual(draft, withCopy)
+  const draft = M.readDraft(JSON.stringify({ ...withCopy, stage: p.stage }))
+  assert.deepEqual(draft, { ...withCopy, stage: p.stage })
   assert.equal(M.readDraft('{"items":[{"id":"x"}],"next":2}'), null)
   assert.equal(M.readDraft('not json'), null)
   // The variant changed: the knob's selector now finds the SHAPE knob. It and its copy are dropped.
-  const { sketch, lost } = M.restore(draft, el => el.tag === 'canvas' ? { tag: 'canvas', text: '' } : { tag: 'div', text: 'SHAPE' })
+  const { sketch, lost } = M.restore(draft, p.stage, el => el.tag === 'canvas' ? { ...el, rect: { ...el.rect, x: 200 } } : { ...el, text: 'SHAPE' })
   assert.equal(lost, 2)
   assert.deepEqual(sketch.items.map(i => i.id), ['s2'])
+  assert.equal(sketch.items[0].el.rect.x, 200, 'the source box is read from the live element')
+  assert.equal(M.restore(draft, { w: 640, h: 758 }, el => el).lost, 3, 'a different stage invalidates the layout')
+  assert.equal(M.restore(M.readDraft(JSON.stringify(withCopy)), p.stage, el => el).lost, 3, 'older drafts have no stage to verify')
 })
 
 test('the server keeps a valid sketch whole and refuses anything else', () => {
   const move = { id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1, colors: [{ from: '#e8b04a', to: '#4ac1e8' }] }
-  const ok = { stage: { w: 1024, h: 758 }, items: [move, { id: 's2', kind: 'copy', of: 's1', el: knob, to: { x: 220, y: 180, w: 84, h: 114 }, z: 2 }, { id: 's3', kind: 'hide', el: meter }] }
+  const ok = { stage: { w: 1024, h: 758 }, items: [move, { id: 's2', kind: 'copy', of: 's1', el: knob, to: { x: 220, y: 180, w: 84, h: 114 }, z: 2 }, { id: 's3', kind: 'hide', el: meter, z: 0 }] }
   const kept = sketchOf(ok)
   assert.deepEqual(kept.items.map(i => [i.id, i.kind, i.to?.w, i.of, i.colors?.[0]?.to]), [['s1', 'move', 84, undefined, '#4ac1e8'], ['s2', 'copy', 84, 's1', undefined], ['s3', 'hide', undefined, undefined, undefined]])
   assert.equal(kept.items[0].el.component, 'Knob')
@@ -81,7 +85,7 @@ test('the server keeps a valid sketch whole and refuses anything else', () => {
     { stage: ok.stage, items: [{ id: 's2', kind: 'copy', of: 's9', el: knob, to: move.to }] },
     { stage: ok.stage, items: Array.from({ length: 201 }, (_, n) => ({ ...move, id: `s${n + 1}` })) },
   ]
-  for (const b of bad) assert.equal(sketchOf(b), false, JSON.stringify(b)?.slice(0, 120))
+  for (const b of bad) assert.throws(() => sketchOf(b), /sketch/i, JSON.stringify(b)?.slice(0, 120))
 })
 
 const cli = (project, session, ...args) => spawnSync(process.execPath, [
@@ -100,10 +104,11 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   put(`${folder}/meta.ts`, 'export default ' + JSON.stringify({ title: 'Synth', session: 'owner', owner: 'owner', picked: 'A', variants: { A: 'Panel' } }))
   const source = 'export default function A() { return <main>Synth</main> }\n'
   put(`${folder}/A.tsx`, source)
-  const sketch = { stage: { w: 1024, h: 758 }, items: [{ id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1 }, { id: 's2', kind: 'hide', el: meter }] }
+  const sketch = { stage: { w: 1024, h: 758 }, items: [{ id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1 }, { id: 's2', kind: 'hide', el: meter, z: 0 }] }
   const ask = { route: 'synth/A', text: 'Build a new variant from my sketch of #1', action: 'sketch', sketch, images: [{ dataUrl: PNG, name: 'before.png' }, { dataUrl: PNG, name: 'after.png' }] }
   const send = (c = ask) => receive({ comments: [c] }, join(root, app)).batch
-  assert.throws(() => send({ ...ask, sketch: { ...sketch, items: [] } }), /sketch is \{ stage/)
+  assert.throws(() => send({ ...ask, sketch: { ...sketch, items: [] } }), /sketch.*items/)
+  assert.throws(() => send({ ...ask, sketch: { ...sketch, items: [{ ...sketch.items[0], z: -1 }] } }), e => e.status === 400 && /s1.*z/.test(e.message))
   assert.throws(() => send({ ...ask, target: { selector: 'main' } }), /whole variant/)
   assert.throws(() => send({ ...ask, action: 'build' }), /only a sketch action carries a sketch/)
   const sent = send()
@@ -121,6 +126,9 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   const dir = join(root, app, '.proto/sketches', `${sent.id}-1`)
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'sketch.json'), 'utf8')).items.length, 2)
   assert.ok(existsSync(join(dir, 'before.png')) && existsSync(join(dir, 'after.png')))
+  const originals = join(root, app, '.proto/inbox/taken', sent.id)
+  assert.equal(statSync(join(dir, 'before.png')).ino, statSync(join(originals, '1.png')).ino, 'the handoff shares inbox image storage')
+  assert.equal(statSync(join(dir, 'after.png')).ino, statSync(join(originals, '2.png')).ino)
   const meta = () => JSON.parse(read(`${folder}/meta.ts`).split('export default ')[1])
   assert.equal(meta().variants.B, 'Panel · Sketch')
   assert.equal(read(`${folder}/B.tsx`), source)
@@ -131,9 +139,17 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   // Cancelled: the untouched copy goes; an edited one stays.
   assert.match(okRun(cli(root, 'second', 'sketch', 'synth/B', '--discard')), new RegExp(`discarded synth/B\\. Close the request: proto reply ${ref}`))
   assert.equal(existsSync(join(root, folder, 'B.tsx')), false)
+  assert.equal(existsSync(dir), false, 'discard removes the handoff directory')
+  assert.ok(existsSync(join(originals, '1.png')), 'discard preserves the inbox attachment')
+  rmSync(join(originals, '1.png'))
+  rmSync(join(originals, '2.png'))
+  const noImages = cli(root, 'second', 'sketch', 'synth/A', '--request', ref)
+  okRun(noImages)
+  assert.match(noImages.stderr, /missing before\.png[\s\S]*missing after\.png/i)
   assert.match(okRun(cli(root, 'second', 'sketch', 'synth/A', '--request', ref)), /copy synth\/B/)
   put(`${folder}/B.tsx`, source.replace('Synth', 'Sketched'))
   assert.match(cli(root, 'second', 'sketch', 'synth/B', '--discard').stderr, /has been edited/)
+  assert.ok(existsSync(dir), 'refusing discard preserves the handoff')
   assert.match(cli(root, 'second', 'sketch', 'synth/A', '--discard').stderr, /not a polish copy \(proto polish\) or sketch copy/)
   okRun(cli(root, 'second', 'reply', ref, 'Built from your sketch', '--until', 'synth/B'))
   okRun(cli(root, 'second', 'done', 'synth/B'))
@@ -162,7 +178,7 @@ test('showing a copied element again keeps it for its copies; a second sketch is
   const ask = { route: 'synth/A', text: 'Sketch', action: 'sketch', sketch: sent }
   receive({ comments: [ask] }, app)
   assert.throws(() => receive({ comments: [ask] }, app), e => e.status === 409 && /already waiting/.test(e.message))
-  assert.equal(sketchOf({ stage: { w: 10, h: 10 }, items: [{ ...sent.items[0], el: { ...knob, rect: { x: 0, y: 0, w: 0, h: 10 } } }] }), false, 'a moved element needs a size')
+  assert.throws(() => sketchOf({ ...sent, items: [{ ...sent.items[0], el: { ...knob, rect: { x: 0, y: 0, w: 0, h: 10 } } }] }), /s1.*el\.rect/)
 })
 
 test('a part taken out of a moved group starts where the group shows it', () => {
@@ -203,8 +219,8 @@ test('a part dropped back on its group moves and scales with it, and the request
   assert.deepEqual(M.remove(s, g).items.find(i => i.id === p), { id: p, kind: 'hide', el: s.items.find(i => i.id === p).el, z: s.items.find(i => i.id === p).z, in: g })
   // The server refuses a part of a group that is not a moved item of the same sketch.
   const one = sent.items.find(i => i.id === p)
-  assert.equal(sketchOf({ stage: { w: 1000, h: 800 }, items: [one] }), false)
-  assert.equal(sketchOf({ stage: { w: 1000, h: 800 }, items: [{ ...one, in: one.id }] }).items[0].in, undefined, 'a part is not in itself')
+  assert.throws(() => sketchOf({ stage: { w: 1000, h: 800 }, items: [one] }), /s2.*group/)
+  assert.throws(() => sketchOf({ stage: { w: 1000, h: 800 }, items: [{ ...one, in: one.id }] }), /s2.*cycle/)
 })
 
 test('hiding or copying a group takes the parts put back in it along', () => {
@@ -307,4 +323,128 @@ test('lifting an element after parts of it keeps them drawn over it, and the one
   const moved = M.place(adopted, p, { x: 0, y: 40, w: 300, h: 200 })
   assert.equal(moved.items.find(i => i.id === a).to.y, 60)
   assert.equal(M.adopt(s, p, () => false), s, 'nothing inside it: nothing changes')
+})
+
+const stage = { w: 800, h: 600 }
+const nested = () => {
+  let s = M.empty()
+  for (const [n, x] of [10, 20, 30].entries()) {
+    ;[s] = M.lift(s, { ...knob, selector: `#nested-${n}`, rect: { x, y: x, w: 100 - n * 20, h: 100 - n * 20 } })
+  }
+  return M.attach(M.attach(s, 's3', 's2'), 's2', 's1')
+}
+
+test('moving and resizing a nested group transforms its grandchild exactly once', () => {
+  const moved = M.place(nested(), 's1', { x: 50, y: 60, w: 200, h: 150 })
+  assert.deepEqual(moved.items[2].to, { x: 90, y: 90, w: 120, h: 90 })
+})
+
+test('duplicating a nested group remaps both levels of containment', () => {
+  const [copied] = M.duplicate(nested(), 's1')
+  assert.deepEqual(copied.items.slice(3).map(i => [i.id, i.in, i.of, i.to.x]), [
+    ['s4', undefined, 's1', 26], ['s5', 's4', 's2', 36], ['s6', 's5', 's3', 46],
+  ])
+})
+
+test('lifting a hidden descendant detaches it from the hidden group', () => {
+  const [s] = M.lift(M.remove(nested(), 's1'), nested().items[1].el)
+  assert.equal(s.items[1].in, undefined)
+  assert.ok(sketchOf(M.payload(s, stage)))
+})
+
+test('the validator identifies invalid source geometry, order, copy and group references', () => {
+  const items = nested().items
+  for (const [patch, message] of [
+    [{ el: { ...items[0].el, rect: { x: 20001, y: 0, w: 12, h: 12 } } }, /s1.*el\.rect/],
+    [{ z: 1.5 }, /s1.*z/],
+    [{ z: 1001 }, /s1.*z/],
+    [{ z: undefined }, /s1.*z/],
+    [{ kind: 'copy', of: 's1' }, /s1.*copy itself/],
+    [{ in: 's3' }, /s1.*cycle/],
+  ]) assert.throws(() => sketchOf({ stage, items: [{ ...items[0], ...patch }, ...items.slice(1)] }), message)
+})
+
+test('seeded edits produce payloads accepted by the server', () => {
+  for (let seed = 1; seed <= 64; seed++) {
+    let n = seed, s = nested()
+    const pick = limit => (n = (Math.imul(n, 1664525) + 1013904223) >>> 0) % limit
+    const els = s.items.map(i => i.el)
+    for (let step = 0; step < 80; step++) {
+      const it = s.items[pick(s.items.length)]
+      const el = els[pick(els.length)]
+      switch (pick(11)) {
+        case 0: [s] = M.lift(s, el); break
+        case 1: if (it?.to) s = M.place(s, it.id, { ...it.to, x: pick(500), y: pick(400) }); break
+        case 2: if (it && s.items.length < 50) [s] = M.duplicate(s, it.id); break
+        case 3: if (it) s = M.remove(s, it.id); break
+        case 4: if (it) s = M.unhide(s, it.id); break
+        case 5: if (it) s = M.recolor(s, it.id, '#e8b04a', '#4ac1e8'); break
+        case 6: if (it) s = M.order(s, it.id, 1); break
+        case 7: [s] = M.hide(s, el); break
+        case 8: if (it) s = M.attach(s, it.id, s.items[pick(s.items.length)].id); break
+        case 9: if (it) s = M.attach(s, it.id); break
+        case 10: s = M.group(s, s.items.slice(-3).map(i => i.id)); break
+      }
+      const p = M.payload(s, stage)
+      if (p.items.length) assert.doesNotThrow(() => sketchOf(p), `seed ${seed}, edit ${step}`)
+    }
+  }
+})
+
+test('two overlapping submissions for a variant publish only one sketch', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'proto-sketch-race-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const variants = join(root, 'src/protos/synth')
+  mkdirSync(variants, { recursive: true })
+  writeFileSync(join(variants, 'A.tsx'), 'export default () => null')
+  const box = { x: 10, y: 20, w: 30, h: 40 }
+  const sketch = { stage, items: [{ id: 's1', kind: 'move', el: knob, to: box, z: 1 }] }
+  const comment = { route: 'synth/A', action: 'sketch', text: 'A layout', sketch }
+  const barrier = new SharedArrayBuffer(4)
+  const worker = new Worker(`
+    const { parentPort, workerData: { barrier, comment, root, server } } = require('node:worker_threads')
+    const control = new Int32Array(barrier)
+    import(server).then(({ receive }) => {
+      // Pause the first request while it constructs its batch, then submit from another worker.
+      const data = { comments: [comment], get storage() {
+        parentPort.postMessage('ready')
+        if (Atomics.wait(control, 0, 0, 5000) === 'timed-out') throw new Error('second submission did not finish')
+        return null
+      } }
+      try { receive(data, root); parentPort.postMessage(200) }
+      catch (error) { parentPort.postMessage(error.status ?? error.message) }
+    })
+  `, { eval: true, workerData: { barrier, comment, root, server: new URL('../app/server.mjs', import.meta.url).href } })
+  t.after(() => worker.terminate())
+  const status = await new Promise((resolve, reject) => {
+    worker.on('error', reject)
+    worker.on('message', message => {
+      if (message !== 'ready') { resolve(message); return }
+      try { assert.ok(receive({ comments: [comment] }, root).batch) } catch (error) { reject(error) }
+      finally {
+        const control = new Int32Array(barrier)
+        Atomics.store(control, 0, 1)
+        Atomics.notify(control, 0)
+      }
+    })
+  })
+  assert.equal(status, 409)
+})
+
+test('sketch translations preserve the shared comment action and use singular labels', async () => {
+  const { default: sketch } = await import('../app/shell/i18n/he/sketch.ts')
+  const { default: comments } = await import('../app/shell/i18n/he/comments.ts')
+  const { default: tree } = await import('../app/shell/i18n/he/tree.ts')
+  assert.equal(({ ...comments, ...tree, ...sketch }).Edit, 'ערוך')
+  assert.ok(!Object.hasOwn(sketch, '{n} selected'))
+  assert.equal(sketch['Edit sketch'], 'ערוך את הסקיצה')
+  assert.equal(sketch['1 hidden'], 'מוסתר אחד')
+  assert.equal(sketch['Group of 1'], 'קבוצה של פריט אחד')
+  assert.equal(sketch['Hide (Delete)'], `${tree.Hide} (Delete)`)
+})
+
+test('the Sketch design has one numbered entry per decision', () => {
+  const spec = readFileSync(join(repo, 'docs/superpowers/specs/2026-12-10-sketch-mode-design.md'), 'utf8')
+  const decisions = spec.split('## Decisions\n')[1].split('\n## ')[0]
+  assert.deepEqual([...decisions.matchAll(/^(\d+)\. /gm)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6])
 })

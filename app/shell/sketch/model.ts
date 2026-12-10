@@ -8,7 +8,8 @@
 // - hide: an element taken away (its space stays, as in a picture with a part cut out).
 // Every box is in CSS px from the variant root's top left, as comment rects are (comments/dom.ts).
 
-export type Box = { x: number; y: number; w: number; h: number }
+export type Size = { w: number; h: number }
+export type Box = Size & { x: number; y: number }
 /** The element an item is made from, as comment targets describe it (comments/dom.ts `describe`). */
 export type El = { selector: string; src?: string; component?: string; tag: string; text: string; rect: Box; shoot?: string; within?: string }
 export type Recolor = { from: string; to: string }
@@ -55,7 +56,11 @@ export function inside(group: Item, r: Box): Box {
 export function lift(s: Sketch, el: El, group?: Item | null): [Sketch, string] {
   const at = group?.to ? round(inside(group, el.rect)) : { ...el.rect }
   const had = itemOf(s, el.selector)
-  if (had) return had.kind === 'hide' ? [{ ...s, items: s.items.map(i => i === had ? { ...i, kind: 'move' as const, to: at, z: top(s) + 1 } : i) }, had.id] : [s, had.id]
+  if (had?.kind === 'hide') {
+    const { in: _, ...item } = had
+    return [{ ...s, items: s.items.map(i => i === had ? { ...item, el, kind: 'move', to: at, z: top(s) + 1 } : i) }, had.id]
+  }
+  if (had) return [s, had.id]
   const id = newId(s)
   return [{ items: [...s.items, { id, kind: 'move', el, to: at, z: top(s) + 1 }], next: s.next + 1 }, id]
 }
@@ -88,14 +93,34 @@ export function adopt(s: Sketch, id: string, holds: (other: Item) => boolean): S
 /** Puts an item at a box (moved, resized or both). Parts put back in it move and scale with it. */
 export function place(s: Sketch, id: string, to: Box): Sketch {
   const was = s.items.find(i => i.id === id)?.to
-  const sx = was ? to.w / (was.w || 1) : 1, sy = was ? to.h / (was.h || 1) : 1
-  return {
-    ...s, items: s.items.map(i => {
-      if (i.id === id && i.kind !== 'hide') return { ...i, to: round(to) }
-      if (was && i.in === id && i.to) return { ...i, to: round({ x: to.x + (i.to.x - was.x) * sx, y: to.y + (i.to.y - was.y) * sy, w: i.to.w * sx, h: i.to.h * sy }) }
-      return i
-    }),
+  if (!was) return s
+  to = round(to)
+  const sx = to.w / was.w, sy = to.h / was.h
+  const members = new Set(subtree(s, id).map(i => i.id))
+  return { ...s, items: s.items.map(i => {
+    const b = i.to
+    if (!b || !members.has(i.id)) return i
+    if (i.id === id) return { ...i, to }
+    return { ...i, to: round({ x: to.x + (b.x - was.x) * sx, y: to.y + (b.y - was.y) * sy, w: b.w * sx, h: b.h * sy }) }
+  }) }
+}
+
+/** The group and every descendant, regardless of drawing order. */
+function subtree(s: Sketch, id: string): Item[] {
+  const children = new Map<string, Item[]>()
+  for (const i of s.items) if (i.in) {
+    const parts = children.get(i.in) ?? []
+    parts.push(i)
+    children.set(i.in, parts)
   }
+  const root = s.items.find(i => i.id === id)
+  const out: Item[] = []
+  const visit = (i: Item) => {
+    out.push(i)
+    for (const child of children.get(i.id) ?? []) visit(child)
+  }
+  if (root) visit(root)
+  return out
 }
 
 /**
@@ -175,6 +200,7 @@ export function ungroup(s: Sketch, ids: string[]): Sketch {
 /** Puts a part back in a moved group (drawn over it), or takes it out again (`group` undefined). */
 export function attach(s: Sketch, id: string, group?: string): Sketch {
   const g = group ? s.items.find(i => i.id === group && i.kind !== 'hide') : undefined
+  if (g && (g.id === id || !roots(s, [g.id, id]).includes(g.id))) return s
   return {
     ...s, items: s.items.map(i => {
       if (i.id !== id || i.kind === 'hide' || i.in === g?.id) return i
@@ -186,17 +212,21 @@ export function attach(s: Sketch, id: string, group?: string): Sketch {
 
 /** Another copy of an item, offset so both show. */
 export function duplicate(s: Sketch, id: string, offset = 16): [Sketch, string | null] {
-  const from = s.items.find(i => i.id === id)
+  const [from, ...parts] = subtree(s, id)
   if (!from?.to) return [s, null]
-  const copy = (it: Item, n: number, z: number, group?: string): Item => ({
-    id: `s${n}`, kind: 'copy', el: it.el, to: { ...it.to!, x: it.to!.x + offset, y: it.to!.y + offset },
-    of: it.kind === 'copy' ? it.of! : it.id, z, ...(group ? { in: group } : {}), ...(it.colors ? { colors: it.colors } : {}),
+  const shown = [from, ...parts.filter(p => p.to).sort((a, b) => a.z - b.z)]
+  const ids = new Map(shown.map((p, n) => [p.id, `s${s.next + n}`]))
+  const z = top(s) + 1
+  const made = shown.map((it, n): Item => {
+    const b = it.to!
+    const group = it.in && ids.get(it.in)
+    return {
+      id: ids.get(it.id)!, kind: 'copy', el: it.el, to: { ...b, x: b.x + offset, y: b.y + offset },
+      of: it.kind === 'copy' ? it.of : it.id, z: z + n,
+      ...(group ? { in: group } : {}), ...(it.colors ? { colors: it.colors } : {}),
+    }
   })
-  const nid = newId(s), z = top(s) + 1
-  // The parts put back in a group come with its copy, in the same places on it.
-  const parts = s.items.filter(i => i.in === id && i.kind !== 'hide' && i.to).sort((a, b) => a.z - b.z)
-  const made = [copy(from, s.next, z), ...parts.map((p, n) => copy(p, s.next + 1 + n, z + 1 + n, nid))]
-  return [{ items: [...s.items, ...made], next: s.next + made.length }, nid]
+  return [{ items: [...s.items, ...made], next: s.next + made.length }, made[0].id]
 }
 
 /**
@@ -210,7 +240,11 @@ export function remove(s: Sketch, id: string): Sketch {
   // keep `in`, so showing the group again shows them too.
   const parts = s.items.filter(i => i.in === id && i.kind !== 'hide')
   let next = parts.reduce((n, p) => remove(n, p.id), s)
-  if (it.kind === 'copy') return { ...next, items: next.items.filter(i => i.id !== id) }
+  if (it.kind === 'copy') return { ...next, items: next.items.filter(i => i.id !== id).map(i => {
+    if (i.in !== id) return i
+    const { in: _, ...rest } = i
+    return rest
+  }) }
   next = { ...next, items: next.items.map(i => i.id === id ? { id: i.id, kind: 'hide' as const, el: i.el, z: i.z, ...(i.in ? { in: i.in } : {}) } : i) }
   return { ...next, items: next.items.map(i => parts.some(p => p.id === i.id) && i.kind === 'hide' ? { ...i, in: id } : i) }
 }
@@ -230,9 +264,7 @@ export function unhide(s: Sketch, id: string): Sketch {
   // A group's hidden parts come back with it.
   for (const p of s.items.filter(i => i.in === id && i.kind === 'hide')) s = unhide(s, p.id)
   // A copy still names it: it comes back lifted where it was, so the copy has its original.
-  if (s.items.some(i => i.kind === 'copy' && i.of === id)) {
-    return { ...s, items: s.items.map(i => i === it ? { ...i, kind: 'move' as const, to: { ...it.el.rect }, z: top(s) + 1 } : i) }
-  }
+  if (s.items.some(i => i.kind === 'copy' && i.of === id)) return lift(s, it.el)[0]
   return { ...s, items: s.items.filter(i => i !== it) }
 }
 
@@ -260,7 +292,7 @@ export function recolor(s: Sketch, id: string, from: string, to: string): Sketch
 }
 
 /** Whether a sketch changes anything: an item moved, resized, copied, hidden, recolored or saved in a group. */
-export const changed = (s: Sketch) => s.items.some(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !same(i.to!, i.el.rect))
+export const changed = (s: Sketch) => s.items.some(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !!i.in || !same(i.to!, i.el.rect))
 const same = (a: Box, b: Box) => Math.round(a.x) === Math.round(b.x) && Math.round(a.y) === Math.round(b.y) && Math.round(a.w) === Math.round(b.w) && Math.round(a.h) === Math.round(b.h)
 
 /** Undo and redo over whole sketches (they are small). */
@@ -271,16 +303,18 @@ export const undo = (h: History): History => h.past.length ? { past: h.past.slic
 export const redo = (h: History): History => h.future.length ? { past: [...h.past, h.now], now: h.future[0], future: h.future.slice(1) } : h
 
 /** What is sent: the stage it was drawn on and the items that change something, in order. */
-export function payload(s: Sketch, stage: { w: number; h: number }) {
-  const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id || c.in === i.id))
+export function payload(s: Sketch, stage: Size) {
+  const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !!i.in || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id || c.in === i.id))
+  const visible = new Set(items.filter(i => i.kind !== 'hide').map(i => i.id))
+  const order = top(s) > 1000 ? new Map([...items].sort((a, b) => a.z - b.z).map((i, n) => [i.id, n + 1])) : null
   return {
     stage: { w: Math.max(1, Math.round(stage.w)), h: Math.max(1, Math.round(stage.h)) },
     items: items.map(i => ({
       id: i.id, kind: i.kind, el: i.el,
       ...(i.to ? { to: round(i.to) } : {}),
       ...(i.of ? { of: i.of } : {}),
-      ...(i.in && i.kind !== 'hide' && items.some(g => g.id === i.in) ? { in: i.in } : {}),
-      z: i.z,
+      ...(i.in && i.kind !== 'hide' && visible.has(i.in) ? { in: i.in } : {}),
+      z: order?.get(i.id) ?? i.z,
       ...(i.set && i.kind !== 'hide' ? { set: i.set } : {}),
       ...(i.colors?.length ? { colors: i.colors } : {}),
     })),
@@ -289,14 +323,24 @@ export function payload(s: Sketch, stage: { w: number; h: number }) {
 
 /** The draft as kept in the browser, and read back (anything malformed is dropped). */
 export const draftKey = (session: string, route: string) => `proto-sketch:${session}:${route}`
-export function readDraft(raw: string | null): Sketch | null {
+type Draft = Sketch & { stage?: Size }
+export function readDraft(raw: string | null): Draft | null {
   try {
     const d = JSON.parse(raw ?? 'null')
     if (!d || !Array.isArray(d.items) || !Number.isInteger(d.next)) return null
     const box = (b: unknown): b is Box => !!b && typeof b === 'object' && ['x', 'y', 'w', 'h'].every(k => Number.isFinite((b as Record<string, number>)[k]))
-    const items = (d.items as Item[]).filter(i => i && /^s\d{1,4}$/.test(i.id) && ['move', 'copy', 'hide'].includes(i.kind) && i.el && typeof i.el.selector === 'string' && box(i.el.rect) && (i.kind === 'hide' || box(i.to)))
-      .map(i => i.set === undefined || /^g\d{1,4}$/.test(i.set) ? i : (({ set: _, ...rest }) => rest)(i))
-    return items.length ? tidy({ items, next: d.next }) : null
+    const items = (d.items as Item[]).slice(0, 200).filter(i => i && /^s\d{1,15}$/.test(i.id) && ['move', 'copy', 'hide'].includes(i.kind) && i.el && typeof i.el.selector === 'string' && box(i.el.rect) && (i.kind === 'hide' || box(i.to)))
+      .map(i => i.set === undefined || /^g\d{1,15}$/.test(i.set) ? i : (({ set: _, ...rest }) => rest)(i))
+    if (!items.length || new Set(items.map(i => i.id)).size !== items.length) return null
+    for (const i of items) {
+      const seen = new Set([i.id])
+      for (let parent = i.in; parent; parent = items.find(g => g.id === parent)?.in) {
+        if (seen.has(parent)) return null
+        seen.add(parent)
+      }
+    }
+    const stage = d.stage
+    return { ...tidy({ items, next: d.next }), ...(stage && Number.isInteger(stage.w) && Number.isInteger(stage.h) ? { stage } : {}) }
   } catch { return null }
 }
 
@@ -305,9 +349,22 @@ export function readDraft(raw: string | null): Sketch | null {
  * selector finds now, or null): an edit to the variant can put another element at the same place.
  * Copies go with the item they were copied from.
  */
-export function restore(s: Sketch, found: (el: El) => { tag: string; text: string } | null): { sketch: Sketch; lost: number } {
-  const ok = new Set(s.items.filter(i => { const f = found(i.el); return !!f && f.tag === i.el.tag && f.text === i.el.text }).map(i => i.id))
-  const items = s.items.filter(i => ok.has(i.id) && (i.kind !== 'copy' || ok.has(i.of!)))
-    .map(i => i.in && !ok.has(i.in) ? (({ in: _, ...rest }) => rest)(i) : i)
-  return { sketch: tidy({ ...s, items }), lost: s.items.length - items.length }
+export function restore(d: Draft, stage: Size, found: (el: El) => El | null): { sketch: Sketch; lost: number } {
+  if (d.stage?.w !== stage.w || d.stage.h !== stage.h) return { sketch: empty(), lost: d.items.length }
+  const byId = new Map<string, Item>()
+  for (const i of d.items) {
+    const el = found(i.el)
+    if (el && el.tag === i.el.tag && el.text === i.el.text) byId.set(i.id, { ...i, el })
+  }
+  for (const i of byId.values()) {
+    const source = i.of && byId.get(i.of)
+    if (i.kind === 'copy' && (!source || source.kind === 'copy')) byId.delete(i.id)
+  }
+  const items = [...byId.values()].map(i => {
+    const parent = i.in && byId.get(i.in)
+    if (!i.in || (parent && (i.kind === 'hide' || parent.kind !== 'hide'))) return i
+    const { in: _, ...rest } = i
+    return rest
+  })
+  return { sketch: tidy({ items, next: d.next }), lost: d.items.length - items.length }
 }

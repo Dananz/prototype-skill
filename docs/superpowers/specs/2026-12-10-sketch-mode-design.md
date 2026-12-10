@@ -36,8 +36,6 @@ into a clean, aligned, pixel-exact variant.
    agent's job is precision, not redesign.
 5. **Explicit only.** The mode starts from a button. Nothing sketches or rebuilds unasked, in line
    with the AGENTS.md rule for optional actions.
-6. **Desktop first.** v1 edits on the desktop canvas. Phone views show a sketch but do not edit it.
-
 6. **Desktop first.** v1 edits on the desktop canvas (the device views included). The menu row is
    not offered on a phone-sized page.
 

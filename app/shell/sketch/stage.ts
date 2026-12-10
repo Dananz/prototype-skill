@@ -84,11 +84,14 @@ export function inkRect(e: Element): R | null {
 }
 
 /** An element of the design, as an item's element: what it is and where it is written, and the box of what it draws. */
-export function elOf(mount: HTMLElement, el: HTMLElement): El {
+export function elOf(mount: HTMLElement, el: HTMLElement): El | null {
+  const b = el.getBoundingClientRect()
+  if (!b.width || !b.height) return null
   const t = describe(mount, el)
   // The described box is the element's own; the item's box is what it draws, in the same px.
-  const b = el.getBoundingClientRect(), ink = inkRect(el), k = b.width ? t.rect.w / b.width : 1
-  const rect = ink && b.width ? { x: Math.round(t.rect.x + (ink.left - b.left) * k), y: Math.round(t.rect.y + (ink.top - b.top) * k), w: Math.max(1, Math.round(ink.width * k)), h: Math.max(1, Math.round(ink.height * k)) } : t.rect
+  const ink = inkRect(el), k = 1 / zoomOf(mount)
+  const rect = ink ? { x: Math.round(t.rect.x + (ink.left - b.left) * k), y: Math.round(t.rect.y + (ink.top - b.top) * k), w: Math.max(1, Math.round(ink.width * k)), h: Math.max(1, Math.round(ink.height * k)) } : t.rect
+  if (rect.w < 1 || rect.h < 1 || rect.w > 20000 || rect.h > 20000 || Math.abs(rect.x) > 20000 || Math.abs(rect.y) > 20000) return null
   return { selector: t.selector, ...(t.src ? { src: t.src } : {}), ...(t.component ? { component: t.component } : {}), tag: t.tag, text: t.text, rect, ...(t.shoot ? { shoot: t.shoot } : {}), ...(t.within ? { within: t.within } : {}) }
 }
 export const findEl = (mount: HTMLElement, el: El) => find(mount, el)
@@ -344,13 +347,24 @@ function paint(clone: HTMLElement, orig: Element, colors: Recolor[], scope: stri
   if (css) { const s = clone.ownerDocument.createElement('style'); s.textContent = css; clone.appendChild(s) }
 }
 
+/** Clone the cached styles and canvas pixels before applying a different palette. */
+function copyPicture(source: HTMLElement): HTMLElement {
+  const copy = source.cloneNode(true) as HTMLElement
+  const canvases = (root: HTMLElement) => root.tagName === 'CANVAS' ? [root as HTMLCanvasElement] : [...root.querySelectorAll('canvas')]
+  const originals = canvases(source)
+  canvases(copy).forEach((canvas, i) => {
+    try { canvas.getContext('2d')?.drawImage(originals[i], 0, 0) } catch { /* a canvas with no drawable pixels */ }
+  })
+  return copy
+}
+
 /**
  * Shows a sketch on the design: hides what it lifted or took away and draws its pictures. Pictures
  * are made once per item and element and kept while their element stays the same node; only their
  * box, order and colors change as the user edits.
  */
 export function createStage() {
-  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[]; at: { dx: number; dy: number; fw: number; fh: number; iw: number } }>()
+  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; pristine: HTMLElement; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[]; at: { dx: number; dy: number; fw: number; fh: number; iw: number } }>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
   let at: HTMLElement | null = null
@@ -378,21 +392,26 @@ export function createStage() {
         keep.add(it.id)
         const colors = JSON.stringify(it.colors ?? [])
         let c = cache.get(it.id)
-        if (!c || c.node !== node || c.colors !== colors) {
+        if (!c || c.node !== node) {
           // A picture is taken of the element as it shows, not hidden.
           const was = node.hasAttribute(HIDDEN)
           if (was) node.removeAttribute(HIDDEN)
-          const clone = picture(node)
+          const pristine = picture(node)
           if (was) node.setAttribute(HIDDEN, '')
-          paint(clone, node, it.colors ?? [], it.id)
           // The picture is the box of what the element draws; the element sits in it at its offset.
           const pic = mount.ownerDocument.createElement('div')
-          pic.appendChild(clone)
           c?.pic.remove()
           // Where the element sits in the box of what it draws: measured once, with the picture.
           const full = node.getBoundingClientRect(), ink = inkRect(node) ?? full
-          c = { node, pic, clone, colors, kind: it.kind, blank: [], at: { dx: full.left - ink.left, dy: full.top - ink.top, fw: full.width, fh: full.height, iw: ink.width } }
+          c = { node, pic, pristine, clone: pristine, colors: '', kind: it.kind, blank: [], at: { dx: full.left - ink.left, dy: full.top - ink.top, fw: full.width, fh: full.height, iw: ink.width } }
           cache.set(it.id, c)
+        }
+        if (c.colors !== colors) {
+          c.clone = copyPicture(c.pristine)
+          paint(c.clone, node, it.colors ?? [], it.id)
+          c.pic.replaceChildren(c.clone)
+          c.colors = colors
+          c.blank = []
         }
         const b = it.to!, r = it.el.rect
         const a = c.at, k = a.iw ? r.w / a.iw : 1
