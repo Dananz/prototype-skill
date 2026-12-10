@@ -60,6 +60,31 @@ export function lift(s: Sketch, el: El, group?: Item | null): [Sketch, string] {
   return [{ items: [...s.items, { id, kind: 'move', el, to: at, z: top(s) + 1 }], next: s.next + 1 }, id]
 }
 
+/**
+ * After an element is lifted: what was lifted from inside it before (`holds`) stays drawn over it,
+ * and what still sits on it becomes its part (it moves with it). Without this the newer picture
+ * covers them, and a picture of the element leaves their spots empty.
+ */
+export function adopt(s: Sketch, id: string, holds: (other: Item) => boolean): Sketch {
+  const it = s.items.find(i => i.id === id)
+  if (!it?.to) return s
+  const kids = s.items.filter(i => i.id !== id && i.kind !== 'hide' && i.to && !i.in && holds(i))
+  if (!kids.length) return s
+  // The element goes just under the lowest of them; the rest keep their order.
+  const low = Math.min(...kids.map(k => k.z))
+  const shown = s.items.filter(i => i.kind !== 'hide' && i.id !== id).sort((a, b) => a.z - b.z)
+  const at = shown.findIndex(i => i.z >= low)
+  shown.splice(at < 0 ? shown.length : at, 0, it)
+  const z = new Map(shown.map((i, n) => [i.id, n + 1]))
+  let next: Sketch = { ...s, items: s.items.map(i => z.has(i.id) ? { ...i, z: z.get(i.id)! } : i) }
+  const b = it.to
+  for (const k of kids) {
+    const c = { x: k.to!.x + k.to!.w / 2, y: k.to!.y + k.to!.h / 2 }
+    if (c.x >= b.x && c.x <= b.x + b.w && c.y >= b.y && c.y <= b.y + b.h) next = attach(next, k.id, id)
+  }
+  return next
+}
+
 /** Puts an item at a box (moved, resized or both). Parts put back in it move and scale with it. */
 export function place(s: Sketch, id: string, to: Box): Sketch {
   const was = s.items.find(i => i.id === id)?.to

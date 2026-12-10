@@ -285,3 +285,26 @@ test('several items saved as a group (Ctrl+G) stay together, copy as a new group
   assert.deepEqual(M.ungroup(g, [b]).items.map(i => i.set), [undefined, undefined])
   assert.deepEqual(M.readDraft(JSON.stringify(g)).items.map(i => i.set), [set, set])
 })
+
+test('lifting an element after parts of it keeps them drawn over it, and the ones still on it move with it', () => {
+  const panel = { selector: ':scope > div > section:nth-child(1)', tag: 'section', text: 'OSC', rect: { x: 0, y: 0, w: 300, h: 200 } }
+  const k1 = { ...knob, selector: ':scope > div > section:nth-child(1) > div:nth-child(1)', rect: { x: 20, y: 20, w: 50, h: 50 } }
+  const k2 = { ...knob, selector: ':scope > div > section:nth-child(1) > div:nth-child(2)', rect: { x: 100, y: 20, w: 50, h: 50 } }
+  let s = M.empty(), a, b, p
+  ;[s, a] = M.lift(s, k1)
+  ;[s, b] = M.lift(s, k2)
+  s = M.place(s, b, { x: 600, y: 20, w: 50, h: 50 }) // dragged off the panel
+  s = M.group(s, [a, b])
+  ;[s, p] = M.lift(s, panel)
+  const inPanel = o => o.el.selector.startsWith(panel.selector + ' >')
+  const adopted = M.adopt(s, p, inPanel)
+  const z = id => adopted.items.find(i => i.id === id).z
+  assert.ok(z(p) < z(a) && z(p) < z(b), 'the panel goes under the parts lifted from it: ' + JSON.stringify(adopted.items.map(i => [i.id, i.z])))
+  assert.equal(adopted.items.find(i => i.id === a).in, p, 'the knob still on it is its part')
+  assert.equal(adopted.items.find(i => i.id === b).in, undefined, 'the knob dragged off it stays apart')
+  assert.deepEqual(adopted.items.map(i => i.set), s.items.map(i => i.set), 'the saved group is kept')
+  // Moving the panel moves the knob on it.
+  const moved = M.place(adopted, p, { x: 0, y: 40, w: 300, h: 200 })
+  assert.equal(moved.items.find(i => i.id === a).to.y, 60)
+  assert.equal(M.adopt(s, p, () => false), s, 'nothing inside it: nothing changes')
+})

@@ -13,7 +13,7 @@ import { climb } from '../comments/dom'
 import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
-import { attach, commit, changed, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Sketch } from './model'
+import { adopt, attach, commit, changed, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Sketch } from './model'
 import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
 
 
@@ -151,7 +151,8 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     /** The moved group a selected part is shown in, if it still is one. */
     /** The moved group the selection is a part of: a part picked inside it, or one put back in it. */
     groupOf(sel: Sel): Item | null {
-      const id = !sel || isMany(sel) ? undefined : 'el' in sel ? sel.inside : state.h.now.items.find(i => i.id === sel.item)?.in
+      // A part picked among several has no `inside` kept: the group drawing it is found again.
+      const id = !sel || isMany(sel) ? undefined : 'el' in sel ? sel.inside ?? api.holder(sel.el)?.id : state.h.now.items.find(i => i.id === sel.item)?.in
       return id ? state.h.now.items.find(i => i.id === id && i.kind !== 'hide') ?? null : null
     },
     /** The item for the selection, lifting a selected element first (one undo step with what follows). */
@@ -159,7 +160,7 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       const s = state.sel
       if (!s || isMany(s)) return [h, null]
       if ('item' in s) return [h, s.item]
-      const [next, id] = lift(h.now, s.el, api.groupOf(s))
+      const [next, id] = api.lift(h.now, s.el, api.groupOf(s))
       return [{ ...h, now: next }, id]
     },
     /**
@@ -180,8 +181,37 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       if (!isMany(s)) return null
       if (now.items.length + s.els.length > 200) { set({ error: t('A sketch holds up to 200 parts.') }); return null }
       const ids = [...s.items]
-      for (const el of s.els) { const [n, id] = lift(now, el); now = n; ids.push(id) }
+      for (const el of s.els) {
+        // A part of a moved group starts where the group's picture shows it, and stays in the group.
+        const g = api.holder(el, now)
+        const [n, id] = api.lift(now, el, g)
+        now = g ? attach(n, id, g.id) : n
+        ids.push(id)
+      }
       return [now, ids]
+    },
+    /**
+     * Lifts an element (see the model's `lift`); what was lifted from inside it before stays drawn
+     * over it, and moves with it where it still sits on it (`adopt`).
+     */
+    lift(now: Sketch, el: El, group?: Item | null): [Sketch, string] {
+      const fresh = !now.items.some(i => i.kind !== 'copy' && i.kind !== 'hide' && i.el.selector === el.selector)
+      const [next, id] = lift(now, el, group)
+      const m = mount(), node = fresh && m ? findEl(m, el) : null
+      if (!node) return [next, id]
+      return [adopt(next, id, o => { const n = findEl(m!, o.el); return !!n && n !== node && node.contains(n) }), id]
+    },
+    /** The moved group an element is drawn in, if any: the innermost lifted element holding it. */
+    holder(el: El, now: Sketch = state.h.now): Item | null {
+      const m = mount(), node = m && findEl(m, el)
+      if (!node) return null
+      let best: Item | null = null, bestNode: HTMLElement | null = null
+      for (const it of now.items) {
+        if (it.kind !== 'move' || !it.to) continue
+        const n = findEl(m!, it.el)
+        if (n && n !== node && n.contains(node) && (!bestNode || bestNode.contains(n))) { best = it; bestNode = n }
+      }
+      return best
     },
     /** Selects several (or one, or none). */
     pick(list: One[]) { set({ sel: selOf(list), error: '' }) },
@@ -401,11 +431,15 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       const mod = e.metaKey || e.ctrlKey
       const step = e.shiftKey ? 10 : 1
       const go = (f: () => void) => { e.preventDefault(); e.stopPropagation(); f() }
+      // A letter with Ctrl is matched by the key's place too: in another layout (Hebrew, say) G types
+      // another letter, and the browser's own Ctrl+G (find) would take it. A Latin layout's own letter
+      // wins (AZERTY's Z is where QWERTY has W).
+      const letter = (l: string) => /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() === l : e.code === `Key${l.toUpperCase()}`
       if (e.key === 'Escape') return go(() => api.escape())
-      if (mod && e.key.toLowerCase() === 'z') return go(() => e.shiftKey ? api.redo() : api.undo())
-      if (mod && e.key.toLowerCase() === 'y') return go(() => api.redo())
-      if (mod && e.key.toLowerCase() === 'd') return go(() => api.duplicate())
-      if (mod && e.key.toLowerCase() === 'g') return go(() => e.shiftKey ? api.ungroup() : api.group())
+      if (mod && letter('z')) return go(() => e.shiftKey ? api.redo() : api.undo())
+      if (mod && letter('y')) return go(() => api.redo())
+      if (mod && letter('d')) return go(() => api.duplicate())
+      if (mod && letter('g')) return go(() => e.shiftKey ? api.ungroup() : api.group())
       if (!api.get().sel) return
       if (e.key === 'ArrowLeft') return go(() => api.nudge(-step, 0))
       if (e.key === 'ArrowRight') return go(() => api.nudge(step, 0))
@@ -482,7 +516,11 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   // Where each of several selected parts is, on the layer.
   const manyBoxes: Box[] = isMany(s.sel) ? [
     ...s.sel.items.flatMap(id => { const it = s.h.now.items.find(i => i.id === id); return it?.to ? [local(toPage(m, it.to))] : [] }),
-    ...s.sel.els.flatMap(el => { const n = findEl(m, el); return n ? [local(pageBoxOfEl(n))] : [] }),
+    ...s.sel.els.flatMap(el => {
+      // A part of a moved group is where the group's picture shows it, not where the design has it.
+      const g = api.holder(el), n = findEl(m, el)
+      return g ? [local(toPage(m, inside(g, el.rect)))] : n ? [local(pageBoxOfEl(n))] : []
+    }),
   ] : []
   // What a plain click on `hit` selects: a part put back in a group is the group (see `down`).
   const oneOf = (hit: { item: Item } | { node: HTMLElement }): One => {
@@ -596,8 +634,9 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       }
     }
     if ('item' in hit) {
-      // A part put back in a group is the group again, unless the group is the one being worked in.
-      const g = hit.item.in && !(e.ctrlKey || e.metaKey) && api.groupOf(api.get().sel)?.id !== hit.item.in ? s.h.now.items.find(i => i.id === hit.item.in) : undefined
+      // A part put back in a group is the group again, unless the group is the one being worked in or
+      // the part is in a saved group (Ctrl+G), which was asked for by name.
+      const g = hit.item.in && !hit.item.set && !(e.ctrlKey || e.metaKey) && api.groupOf(api.get().sel)?.id !== hit.item.in ? s.h.now.items.find(i => i.id === hit.item.in) : undefined
       const it = g?.to ? g : hit.item
       // One of a saved group selects the whole group (Ctrl+click: that one alone), and a drag moves it.
       const mates = e.ctrlKey || e.metaKey ? [it.id] : setOf(s.h.now, it.id)
@@ -651,7 +690,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       d.moved = true
       // The first move lifts a design element off the design: the drag is one undo step with it.
       if (!d.id && d.el) {
-        const [now, id] = lift(api.get().h.now, d.el, d.inside)
+        const [now, id] = api.lift(api.get().h.now, d.el, d.inside)
         api.liveNow(now)
         api.select({ item: id })
         d.id = id; d.from = { ...now.items.find(i => i.id === id)!.to! }

@@ -238,7 +238,8 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     // Ctrl+click picks one alone, and Ctrl+Shift+G breaks the group up.
     await page.key('Escape')
     await page.drag([title.x - 12, title.y - 12], [osc4.x + osc4.w + 6, osc4.y + osc4.h + 6])
-    await page.key('g', ['Control'])
+    // Ctrl+G as a Hebrew layout sends it (G types 'ע'): still a group, and not the browser's find.
+    assert.equal(await run(`return !window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ע', code: 'KeyG', ctrlKey: true, bubbles: true, cancelable: true }))`), true, 'Ctrl+G is taken in any layout')
     const sets = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => i.set ?? null)`)
     const [set] = await sets()
     assert.ok(set && (await sets()).every(x => x === set), JSON.stringify(await sets()))
@@ -269,6 +270,19 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`[...document.querySelectorAll('[data-sketch-bar] button')].find(b => b.textContent === 'Done').click()`)
     await run(`document.querySelector('[data-sketch-edit]').click(); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     assert.equal((await sketch()).length, 2, 'Edit opens it again as it was')
+    await run(`document.__prototypeComments.sketch.cancel()`)
+    // Knobs grouped first, then their panel moved: the panel goes under them, and carries them along.
+    await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+    await page.mouse('mousePressed', row.x - 4, row.y - 4, { clickCount: 1, buttons: 1, modifiers: 8 })
+    for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', row.x - 4 + (row.w + 8) * i / 6, row.y - 4 + (row.h + 8) * i / 6, { buttons: 1, modifiers: 8 })
+    await page.mouse('mouseReleased', row.x + row.w + 4, row.y + row.h + 4, { clickCount: 1, modifiers: 8 })
+    await page.key('g', ['Control'])
+    await page.key('Escape')
+    await page.drag([osc4.x + 6, osc4.y + 6], [osc4.x + 106, osc4.y + 66])
+    const nest = await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ tag: i.el.tag, z: i.z, in: i.in ?? null, set: i.set ?? null, dx: i.to.x - i.el.rect.x, dy: i.to.y - i.el.rect.y }))`)
+    const sec = nest.find(i => i.tag === 'section'), knobs = nest.filter(i => i !== sec)
+    assert.ok(sec && knobs.length === 2 && knobs.every(k => k.z > sec.z && k.set && k.dx === sec.dx && k.dy === sec.dy && k.dy > 20), 'the panel moved under its grouped knobs and took them along: ' + JSON.stringify(nest))
+    await shot('18-group-in-moved-panel')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.
