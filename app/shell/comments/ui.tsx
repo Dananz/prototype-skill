@@ -12,6 +12,10 @@ import { variantLabel, variantRef } from '../variants'
 
 const PATHS: Record<string, string> = {
   ...SIZE_PATHS,
+  // Sketch mode (sketch/): a pencil over a square.
+  sketch: 'M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3zM14.5 7.5l3 3M4 4h7M4 4v6',
+  // Sketch's saved groups: two parts in a frame (group), and apart (ungroup).
+  group: 'M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4M7 7h6v6H7zM11 11h6v6h-6z', ungroup: 'M4 4h7v7H4zM13 13h7v7h-7z',
   chev: 'M6 9l6 6 6-6', right: 'M9 6l6 6-6 6', left: 'M15 6l-6 6 6 6',
   check: 'M5 12l5 5 9-10', x: 'M6 6l12 12M18 6 6 18',
   help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.4 9.6a2.6 2.6 0 1 1 3.7 2.3c-.7.4-1.1.9-1.1 1.7M12 16.9v.1',
@@ -179,6 +183,7 @@ export const ACTION: Record<Action, { say: (v: string) => string; icon: string }
   'try-it': { say: v => `Needs explanation: ${v}`, icon: 'help' },
   'copy-options': { say: v => `Generate copy options for ${v}`, icon: 'text' },
   unslop: { say: v => `Unslop ${v} into a new variant`, icon: 'eraser' },
+  sketch: { say: v => `Build a new variant from my sketch of ${v}`, icon: 'sketch' },
   copy: { say: v => `Copy for ${v}`, icon: 'text' },
   'share-fix': { say: v => `Fix before sharing ${v}`, icon: 'warning' },
   'share-repair': { say: v => `Repair the published prototype for ${v}`, icon: 'build' },
@@ -203,6 +208,7 @@ export const aboutOf = (i: Item) => i.action === 'more-variants'
   : i.action === 'try-it' ? t('Needs explanation: {v}', { v: variantRef(null, i.variant) })
   : i.action === 'copy-options' ? t('Generate copy options for {v}', { v: variantRef(null, i.variant) })
   : i.action === 'unslop' ? (i.polishLabel && i.polishLabel !== 'Unslop' ? t('Polish {v} with {skill}', { v: variantRef(null, i.variant), skill: i.polishLabel }) : t('Unslop {v} into a new variant', { v: variantRef(null, i.variant) }))
+  : i.action === 'sketch' ? t('Build a new variant from my sketch of {v}', { v: variantRef(null, i.variant) })
   : i.action === 'copy' ? t('Copy for {v}', { v: variantRef(null, i.variant) })
   : i.action === 'share-fix' ? t('Fix before sharing {v}', { v: variantRef(null, i.variant) })
   : i.action === 'share-repair' ? t('Repair the published prototype for {v}', { v: variantRef(null, i.variant) })

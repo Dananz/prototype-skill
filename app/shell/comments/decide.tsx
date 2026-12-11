@@ -38,13 +38,13 @@ export type Tiles = { fav: boolean; comments: number; onFav: () => void; onComme
 export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, commentLabel, tiles }: { subject: Subject; sheet?: boolean; onDone?: () => void; onComment?: () => void; rows?: MenuRow[]; lead?: MenuRow[]; commentLabel?: string; tiles?: Tiles }) {
   const labelComment = commentLabel ?? t('Comment on this')
   const agent = useAgentName()
-  const { store, act } = useCtx()
+  const { store, act, sketch, host } = useCtx()
   const state = useStore(store)
   const polish = state.inbox?.polish ?? { id: 'unslop', key: 'prototype:unslop', label: 'Unslop', warning: undefined }
   const isUnslop = polish.key === 'prototype:unslop'
   const polishLabel = isUnslop ? t('Unslop into a new variant') : t('Polish with {skill} into a new variant', { skill: polish.label })
   const listening = !!state.inbox?.listening
-  const pending = (a: Ask) => state.inbox?.batches.some(b => b.comments.some(c => c.route === `${subject.proto}/${subject.variant}` && c.action === a && !c.scoped && !c.done && !c.withdrawn))
+  const pending = (a: Ask | 'sketch') => state.inbox?.batches.some(b => b.comments.some(c => c.route === `${subject.proto}/${subject.variant}` && c.action === a && !c.scoped && !c.done && !c.withdrawn))
   const sending = useRef(false)
   const [ask, setAsk] = useState<Ask | null>(null)
   // The card's choice (the menu on a wide page): picked, it starts with nothing chosen.
@@ -191,12 +191,25 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       {pending('unslop') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>
     {polish.warning && <p className="px-2 pb-1 text-xs text-zinc-500">{polish.warning}</p>}
+    {!sheet && <button role="menuitem" data-request-extra="sketch" disabled={busy || !!pending('sketch')}
+      onClick={() => {
+        // Sketch acts on the variant on screen: go there first when the menu is about another one.
+        const go = () => sketch.start(subject.proto, subject.variant)
+        const here = state.place && state.place.proto === subject.proto && state.place.variant === subject.variant
+        if (here) go(); else { host.go(subject.proto, subject.variant); requestAnimationFrame(() => requestAnimationFrame(go)) }
+        onDone?.()
+      }}
+      title={t('Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant', { agent })}
+      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
+      <Icon name="sketch" className="size-4" /><span className="flex-1">{sketch.hasDraft(subject.proto, subject.variant) ? t('Continue sketch') : t('Sketch a new layout')}</span>
+      {pending('sketch') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
+    </button>}
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
       onClick={() => void openBrief()}
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
       <Icon name="text" className="size-4" /><span className="flex-1">{t('Decision brief')}</span>
     </button>
-    {(['try-it', 'copy-options', 'unslop'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
+    {(['try-it', 'copy-options', 'unslop', 'sketch'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
   </div>
 
   // The choices: a menu down the side of a wide page, three quiet buttons across a phone's sheet.

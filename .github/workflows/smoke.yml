@@ -37,6 +37,8 @@ jobs:
         run: |
           node scripts/refresh-skills.mjs --check
           node --test .github/skill-checks.mjs
+      - name: Sketch mode
+        run: node --test .github/sketch-checks.mjs
       - name: Agent compatibility
         run: node --test .github/agent-checks.mjs
       - name: Listener lifecycle

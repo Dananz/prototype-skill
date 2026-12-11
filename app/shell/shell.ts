@@ -118,7 +118,9 @@ export type CommentBatch = {
     /** A follow-up: the sent comment (its batch, and its number in it) whose reply this answers. */
     re?: { batch: string; n: number }
     /** The tweaks changed from their defaults on its variant when it was written. */
-    tweaks?: { id: string; label: string; value: string | boolean; was: string | boolean }[] }[]
+    tweaks?: { id: string; label: string; value: string | boolean; was: string | boolean }[]
+    /** A layout sketched in Sketch mode (sketch/): its stage and items (app/server.mjs sketchOf). */
+    sketch?: ReturnType<typeof import('./sketch/model').payload> }[]
   viewport?: { w: number; h: number; phone?: boolean }
   /** The design's own localStorage when it was sent (comments/dom.ts designStorage), for `proto shoot --pin`. */
   storage?: Record<string, string>
@@ -2653,7 +2655,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       case 'comment': if (arg === 'tap') { comments.copy.off(); return comments.tap() } return toggleComment()
       // The phone's Try it key: the sheet up, or down. Brought back from away, the spot goes out.
       case 'try': { const to = trySheet === 'open' ? 'closed' : 'open'; trySheet = to; setTry(null); return setTrySheet(to) }
-      case 'copymode': return comments.copy.toggle()
+      case 'copymode': comments.sketch.stop(); return comments.copy.toggle()
       case 'round': return comments.options.round.toggle()
       case 'motion': st.motion = !st.motion; return render()
       case 'states': st.states = true; return render()
@@ -4097,6 +4099,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Starting to comment opens the Comments tab beside the design, where the new one lands. Only
   // where the panel docks: narrower, it would cover what you're about to click on.
   function toggleComment() {
+    comments.sketch.stop()
     comments.copy.off()
     comments.act.toggle()
     if (comments.counts().picking && railOn() && wideMq.matches) openRail()
@@ -4488,7 +4491,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       const res = await transport.sendBatch({ theme: st.dark ? 'dark' : 'light', ...batch })
       const body: { error?: string; sent: string; moved?: boolean; results?: Sent['results'] } & Status = await res.json().catch(() => ({}))
       if (!res.ok) {
-        if (res.status === 409 && batch.comments.some(c => c.action === 'unslop')) await refreshStatus()
+        if (res.status === 409 && batch.comments.some(c => c.action === 'unslop' || c.action === 'sketch')) await refreshStatus()
         throw new Error(body.error || `the server answered ${res.status}`)
       }
       // The answer says where the working variant is now. A move session.json hasn't brought yet is

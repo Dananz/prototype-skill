@@ -54,6 +54,9 @@
 //   proto skill <id> | --for <workflow> [--use <id>] [--print] | --list
 //   proto polish <slug>/<variant> [--use <id> | --request <batch>/<n>]
 //   proto polish <slug>/<copy> --discard   remove an untouched polish copy (declined, or nothing to change)
+//   proto sketch <slug>/<variant> --request <batch>/<n>   copy a variant for the layout the user sketched in the page;
+//             writes the sketch and its before/after pictures to .proto/sketches (references/sketch.md)
+//   proto sketch <slug>/<copy> --discard   remove an untouched sketch copy
 //   proto inbox --listen <config.json> | --unlisten   one persistent wakeup subscription (url, id, threadId)
 //   proto inbox --status   check the listener without taking pending comments
 //   proto inbox --reconcile [--json]   lifecycle status and exact host task action, no comments taken
@@ -115,7 +118,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process'
 import { adoptListener, clearDeliveredError, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
 import { selectSkill, skillCatalog } from '../app/skills.mjs'
 import { createHash, randomBytes } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -2073,6 +2076,7 @@ const ACTIONS = {
   build: 'build this variant into the codebase',
   'try-it': 'add useHints for this variant only: useful demo values, steps and scenarios; preserve the working design; reply --done after checking it',
   unslop: 'run the selected polish skill on a new variant: read references/polish.md for the queued workflow',
+  sketch: 'build a new variant from the layout the user sketched: read references/sketch.md, then run proto sketch <slug>/<letter> --request <batch>/<n>',
   'copy-options': 'add useCopy for this variant only: headline and primary text by default, or the requested lines; keep current words first, add 2 to 4 alternatives; reply --done after checking fit. On an element with quoted words (highlighted in the page): options for those words only, as one useCopy line on that element (data-copy)',
   copy: 'make this the line\'s text in the variant: put it first in that line\'s useCopy options',
   option: 'chosen on the design from a useTweaks control marked on this element (data-tweak): set the chosen value as the initial state and defaultValue, keep its useTweaks control, alternatives and data-tweak ID, and set settled: true; an undo asks to put back the value it had before. One proto reply <batch> "…" --done for the batch',
@@ -3130,9 +3134,23 @@ function skillCmd() {
   if (flags.print) console.log(readFileSync(skill.path, 'utf8').trimEnd())
 }
 
-async function polish() {
+// proto polish and proto sketch both make a new variant from a copy of one: polish runs a polish skill
+// on it, sketch builds the layout the user sketched in the page. They share the copy, its ownership,
+// its reuse on a retry of the same request, and --discard while it is untouched.
+const DERIVED = {
+  polish: { action: 'unslop', what: 'polish request', usage: 'proto polish needs the source variant: <slug>/<number>' },
+  sketch: { action: 'sketch', what: 'sketch request', usage: 'proto sketch needs the sketched variant and its request: <slug>/<number> --request <batch>/<n>' },
+}
+const polish = () => derived('polish')
+const sketchCmd = () => derived('sketch')
+const DERIVED_REF = /^[\w-]{1,60}\/[1-9]\d*$/
+const sketchDir = (dir, ref) => join(dir, '.proto', 'sketches', ref.replace('/', '-'))
+async function derived(kind) {
+  const { action, what, usage } = DERIVED[kind]
   const route = args[0] || ''
-  if (!/^[a-z0-9][a-z0-9-]*\/[A-Z]{1,2}$/.test(route)) die('proto polish needs the source variant: <slug>/<number>')
+  if (!/^[a-z0-9][a-z0-9-]*\/[A-Z]{1,2}$/.test(route)) die(usage)
+  if (kind === 'sketch' && flags.use !== undefined) die('a sketch is built by Prototype itself; --use is for proto polish')
+  if (kind === 'sketch' && !flags.discard && flags.request === undefined) die(usage)
   if (flags.request !== undefined && flags.use !== undefined) die('a queued polish request already has its skill selected')
   const dir = sessionDir(), session = need(dir), [slug, source] = route.split('/')
   const folder = join(dir, 'src', 'protos', slug)
@@ -3140,21 +3158,27 @@ async function polish() {
   const extensionOf = id => VARIANT_EXTENSIONS.find(ext => existsSync(variantFile(id, ext)))
   if (flags.discard) return discardPolish({ dir, slug, copy: source, folder, variantFile, extensionOf })
   const ref = flags.request
-  if (ref !== undefined && !/^[\w-]{1,60}\/[1-9]\d*$/.test(String(ref))) die('--request needs the full batch ID and comment number')
+  if (ref !== undefined && !DERIVED_REF.test(String(ref))) die('--request needs the full batch ID and comment number')
   const request = () => {
     if (!ref) return null
     const [batch, n] = ref.split('/')
     const file = join(inboxDir(dir), 'taken', batch, 'batch.json')
     const comment = readJson(file, null)?.comments?.find(c => c.n === Number(n))
-    if (comment?.action !== 'unslop' || comment.route !== route || comment.done || comment.withdrawn) throw new Error(`${ref} is not an open polish request for ${route}`)
+    if (comment?.action !== action || comment.route !== route || comment.done || comment.withdrawn) throw new Error(`${ref} is not an open ${what} for ${route}`)
     if (comment.target || comment.point || comment.region) throw new Error(`${ref} is a legacy targeted polish request. Ask the user to use the whole-variant action.`)
     return comment
   }
-  let skill, copyPath
+  let skill, copyPath, handoff
+  const ready = file => {
+    if (kind === 'sketch') handoff = sketchFiles(dir, ref)
+    return file
+  }
   try {
     const queued = request()
     // Requests from before skill selection was introduced are explicitly Unslop.
-    skill = resolvedSkill({ workflow: 'polish', choice: queued ? queued.polishSkill ?? 'prototype:unslop' : flags.use })
+    skill = kind === 'sketch'
+      ? { key: 'prototype:sketch', label: 'Sketch', path: join(SKILL, 'references', 'sketch.md') }
+      : resolvedSkill({ workflow: 'polish', choice: queued ? queued.polishSkill ?? 'prototype:unslop' : flags.use })
     copyPath = locked(dir, () => {
       const active = request()
       const meta = readMeta(dir, slug)
@@ -3169,7 +3193,7 @@ async function polish() {
           meta.owner = sessionId()
           writeWhole(join(folder, 'meta.ts'), withMeta(readFileSync(join(folder, 'meta.ts'), 'utf8'), meta), scratchOf(dir))
         }
-        return variantFile(previous, previousExt)
+        return ready(variantFile(previous, previousExt))
       }
       const onDisk = readdirSync(folder).filter(file => VARIANT_EXTENSIONS.includes(file.split('.').pop())).map(file => file.split('.')[0])
       const last = Math.max(0, ...Object.keys(variants).map(numberOf), ...onDisk.map(numberOf))
@@ -3192,16 +3216,66 @@ async function polish() {
         writeJson(sessionFile(dir), state, scratchOf(dir))
         throw error
       }
-      return file
+      return ready(file)
     })
   } catch (error) { die(error.message) }
   const letter = basename(copyPath).split('.')[0]
   console.log(`copy ${slug}/${letter}: ${copyPath}`)
-  console.log(`skill ${skill.key}: ${skill.path}`)
+  console.log(`${kind === 'sketch' ? 'workflow' : 'skill'} ${skill.key}: ${skill.path}`)
   if (session.url) console.log(linkFor(session.url, `${slug}/${letter}`))
+  if (handoff) {
+    console.log(`sketch ${handoff.out}`)
+    for (const line of sketchLines(handoff.sketch)) console.log(`  ${line}`)
+  }
+}
+
+// The sketch a request carries, written where the agent reads it: sketch.json, and the page's pictures
+// of the variant before and after (before.png, after.png), in .proto/sketches/<batch>-<n>/. Then each
+// item in words, so the agent reads the arrangement before opening the pictures.
+function sketchFiles(dir, ref) {
+  const [batch, n] = ref.split('/')
+  const from = join(inboxDir(dir), 'taken', batch)
+  const comment = readJson(join(from, 'batch.json'), null)?.comments?.find(c => c.n === Number(n))
+  if (!comment?.sketch) die(`${ref} carries no sketch`)
+  const out = sketchDir(dir, ref)
+  mkdirSync(out, { recursive: true })
+  writeJson(join(out, 'sketch.json'), { route: comment.route, note: comment.text, ...comment.sketch }, scratchOf(dir))
+  for (const name of ['before.png', 'after.png']) {
+    const image = comment.images?.find(img => img.name === name && /^\d+\.png$/.test(img.file))
+    const file = join(out, name)
+    // Each handoff name links to the inbox attachment and keeps it readable if the inbox is pruned.
+    rmSync(file, { force: true })
+    try {
+      if (!image) throw new Error('no PNG attachment')
+      linkSync(join(from, image.file), file)
+    } catch (error) {
+      console.warn(`Sketch ${ref}: missing ${name} (${error.code || error.message})`)
+    }
+  }
+  return { out, sketch: comment.sketch }
+}
+
+/** Each item of a sketch in words: what it is, where it is written, and what the user did to it. */
+function sketchLines(sketch) {
+  const name = el => `${el.component ? `<${el.component}>` : `<${el.tag}>`}${el.text ? ` "${el.text.slice(0, 40)}"` : ''}${el.src ? ` at ${el.src}` : ''}`
+  const at = b => `${b.x},${b.y} ${b.w}x${b.h}`
+  const colorsOf = it => it.colors?.length ? `; colors ${it.colors.map(c => `${c.from} -> ${c.to}`).join(', ')}` : ''
+  const lines = [`stage ${sketch.stage.w}x${sketch.stage.h} (CSS px from the variant root's top left)`]
+  for (const it of sketch.items) {
+    if (it.kind === 'hide') { lines.push(`${it.id} hide ${name(it.el)} (was at ${at(it.el.rect)})`); continue }
+    if (it.kind === 'copy') { lines.push(`${it.id} another ${name(it.el)}, copied from ${it.of}, at ${at(it.to)}${it.in ? `, part of ${it.in}'s group (moves with it)` : ''}${colorsOf(it)}`); continue }
+    const r = it.el.rect, dx = it.to.x - r.x, dy = it.to.y - r.y
+    const sign = v => `${v >= 0 ? '+' : ''}${v}`
+    const moved = dx || dy ? `moved ${sign(dx)},${sign(dy)}` : 'not moved'
+    const sized = it.to.w !== r.w || it.to.h !== r.h ? `, resized ${r.w}x${r.h} -> ${it.to.w}x${it.to.h} (${Math.round(it.to.w / r.w * 100)}%)` : ''
+    const group = it.in ? `, part of ${it.in}'s group (moves with it)` : ''
+    lines.push(`${it.id} ${name(it.el)} ${moved}${sized}: ${at(r)} -> ${at(it.to)}${group}${colorsOf(it)}`)
+  }
+  return lines
 }
 
 // proto polish <slug>/<copy> --discard: the user declined the audit, or it found nothing to change.
+// proto sketch <slug>/<copy> --discard: the same, for a sketch's copy (made by the same code).
 // The copy goes only while it is still the untouched provisional copy of its source.
 function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
   let ref
@@ -3209,7 +3283,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
     ref = locked(dir, () => {
       const meta = readMeta(dir, slug)
       const from = meta?.polishFrom?.[copy]
-      if (!from) throw new Error(`${slug}/${copy} is not a polish copy made by proto polish`)
+      if (!from) throw new Error(`${slug}/${copy} is not a polish copy (proto polish) or sketch copy (proto sketch)`)
       if (meta.picked === copy) throw new Error(`${slug}/${copy} is picked; pick another variant first`)
       const ext = extensionOf(copy), sourceExt = extensionOf(from)
       if (!ext) throw new Error(`no variant ${slug}/${copy}`)
@@ -3230,6 +3304,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
         delete building[`${slug}/${copy}`]
         writeJson(sessionFile(dir), { ...state, building }, scratchOf(dir))
       }
+      if (request && DERIVED_REF.test(request)) rmSync(sketchDir(dir, request), { recursive: true, force: true })
       return request
     })
   } catch (error) { die(error.message) }
@@ -3237,7 +3312,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
 }
 
 const commands = {
-  up, add, skill: skillCmd, polish, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(false), ls,
+  up, add, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(false), ls,
   stop: async () => { await stop(); console.log('stopped (files kept; proto up restarts it on the same link)') },
   // --project is the project's folder on every command, so the whole app is --all.
   rm: () => flags.all ? removeApp(sessionDir()) : rmMine(),
