@@ -88,6 +88,13 @@ export function elOf(mount: HTMLElement, el: HTMLElement): El | null {
   const b = el.getBoundingClientRect()
   if (!b.width || !b.height) return null
   const t = describe(mount, el)
+  // Its text as the design shows it: what the sketch hides (a lifted part, all of a moved group) has
+  // no innerText, and a draft restored with nothing hidden would no longer match it.
+  if (el.closest(`[${HIDDEN}]`) || el.querySelector(`[${HIDDEN}]`)) {
+    const off = [...mount.querySelectorAll<HTMLElement>(`[${HIDDEN}]`)]
+    for (const n of off) n.removeAttribute(HIDDEN)
+    try { t.text = describe(mount, el).text } finally { for (const n of off) n.setAttribute(HIDDEN, '') }
+  }
   // The described box is the element's own; the item's box is what it draws, in the same px.
   const ink = inkRect(el), k = 1 / zoomOf(mount)
   const rect = ink ? { x: Math.round(t.rect.x + (ink.left - b.left) * k), y: Math.round(t.rect.y + (ink.top - b.top) * k), w: Math.max(1, Math.round(ink.width * k)), h: Math.max(1, Math.round(ink.height * k)) } : t.rect
@@ -314,12 +321,14 @@ export function colorsOf(mount: HTMLElement, el: El): string[] {
   return [...count].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 24)
 }
 
+type Memo = Map<Element, { acc: string | null; parts: ReturnType<typeof partsOf> }>
+
 /**
  * Recolors a picture: every color in every inline (computed) style, gradients and shadows
  * included; the accent of native controls; ::before/::after and slider parts, by a rule scoped to
  * the picture; and canvases, by tint. \`orig\` is the element the picture was made from.
  */
-function paint(clone: HTMLElement, orig: Element, colors: Recolor[], scope: string) {
+function paint(clone: HTMLElement, orig: Element, colors: Recolor[], scope: string, memo: Memo = new Map()) {
   if (!colors.length) return
   const map = new Map(colors.map(c => [c.from, c.to]))
   const swap = (v: string) => v.replace(RGB, m => { const h = toHex(m); return h && map.has(h) ? map.get(h)! : m })
@@ -331,9 +340,12 @@ function paint(clone: HTMLElement, orig: Element, colors: Recolor[], scope: stri
       const p = st[i], v = st.getPropertyValue(p), next = swap(v)
       if (next !== v) st.setProperty(p, next)
     }
-    const acc = accentOf(o, win.getComputedStyle(o))
+    // What the design element has does not change while it is recolored: read once per picture.
+    let got = memo.get(o)
+    if (!got) memo.set(o, got = { acc: accentOf(o, win.getComputedStyle(o)), parts: partsOf(o) })
+    const acc = got.acc
     if (acc && map.has(acc)) st.setProperty('accent-color', map.get(acc)!)
-    const parts = partsOf(o).map(([ps, props]) => [ps, props.map(([p, v]) => [p, swap(v)]).filter(([, v], i) => v !== props[i][1])] as const).filter(([, props]) => props.length)
+    const parts = got.parts.map(([ps, props]) => [ps, props.map(([p, v]) => [p, swap(v)]).filter(([, v], i) => v !== props[i][1])] as const).filter(([, props]) => props.length)
     if (parts.length) {
       const id = `${scope}-${n++}`
       c.setAttribute('data-sketch-part', id)
@@ -364,7 +376,7 @@ function copyPicture(source: HTMLElement): HTMLElement {
  * box, order and colors change as the user edits.
  */
 export function createStage() {
-  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; pristine: HTMLElement; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[]; at: { dx: number; dy: number; fw: number; fh: number; iw: number } }>()
+  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; pristine: HTMLElement; memo: Memo; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[]; at: { dx: number; dy: number; fw: number; fh: number; iw: number } }>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
   let at: HTMLElement | null = null
@@ -403,12 +415,12 @@ export function createStage() {
           c?.pic.remove()
           // Where the element sits in the box of what it draws: measured once, with the picture.
           const full = node.getBoundingClientRect(), ink = inkRect(node) ?? full
-          c = { node, pic, pristine, clone: pristine, colors: '', kind: it.kind, blank: [], at: { dx: full.left - ink.left, dy: full.top - ink.top, fw: full.width, fh: full.height, iw: ink.width } }
+          c = { node, pic, pristine, memo: new Map(), clone: pristine, colors: '', kind: it.kind, blank: [], at: { dx: full.left - ink.left, dy: full.top - ink.top, fw: full.width, fh: full.height, iw: ink.width } }
           cache.set(it.id, c)
         }
         if (c.colors !== colors) {
           c.clone = copyPicture(c.pristine)
-          paint(c.clone, node, it.colors ?? [], it.id)
+          paint(c.clone, node, it.colors ?? [], it.id, c.memo)
           c.pic.replaceChildren(c.clone)
           c.colors = colors
           c.blank = []
@@ -511,7 +523,8 @@ export function partAt(mount: HTMLElement, group: Item, x: number, y: number, sk
   for (const e of node.querySelectorAll('*')) {
     const h = designAt(mount, e)
     // Parts already taken out (or hidden) are holes in the group's picture; the group itself is not.
-    if (!h || h === node || !node.contains(h) || [...skip].some(s => s !== node && s.contains(h))) continue
+    // Only what was taken out of this group counts: a lifted group around it holds every part of it.
+    if (!h || h === node || !node.contains(h) || [...skip].some(s => s !== node && node.contains(s) && s.contains(h))) continue
     const q = inkRect(h) ?? h.getBoundingClientRect()
     if (q.width && q.height && px >= q.left && px <= q.right && py >= q.top && py <= q.bottom) best = h
   }

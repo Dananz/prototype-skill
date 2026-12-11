@@ -448,3 +448,19 @@ test('the Sketch design has one numbered entry per decision', () => {
   const decisions = spec.split('## Decisions\n')[1].split('\n## ')[0]
   assert.deepEqual([...decisions.matchAll(/^(\d+)\. /gm)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6])
 })
+
+test('send backward or bring forward moves a group with its parts, and never puts a part under its group', () => {
+  const panel = { selector: ':scope > div > section:nth-child(1)', tag: 'section', text: 'OSC', rect: { x: 0, y: 0, w: 300, h: 200 } }
+  const other = { selector: ':scope > div > section:nth-child(2)', tag: 'section', text: 'ENV', rect: { x: 400, y: 0, w: 300, h: 200 } }
+  let s = M.empty(), o, g, p
+  ;[s, o] = M.lift(s, other)
+  ;[s, g] = M.lift(s, panel)
+  ;[s, p] = M.lift(s, knob)
+  s = M.attach(s, p, g)
+  const zs = t => Object.fromEntries(t.items.map(i => [i.id, i.z]))
+  assert.equal(M.order(s, p, -1), s, 'a part does not go under its own group')
+  const back = zs(M.order(s, g, -1))
+  assert.ok(back[g] < back[p] && back[p] < back[o], 'the group goes back with its part: ' + JSON.stringify(back))
+  const fwd = zs(M.order(M.order(s, g, -1), g, 1))
+  assert.ok(fwd[o] < fwd[g] && fwd[g] < fwd[p], 'and forward again: ' + JSON.stringify(fwd))
+})

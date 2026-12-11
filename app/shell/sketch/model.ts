@@ -268,13 +268,23 @@ export function unhide(s: Sketch, id: string): Sketch {
   return { ...s, items: s.items.filter(i => i !== it) }
 }
 
-/** One step forward or back among the pictures. */
+/**
+ * One step forward or back among the pictures. A group moves with its parts, and a part never goes
+ * under its own group (its background would cover it).
+ */
 export function order(s: Sketch, id: string, dir: 1 | -1): Sketch {
   const shown = s.items.filter(i => i.kind !== 'hide').sort((a, b) => a.z - b.z)
-  const at = shown.findIndex(i => i.id === id), to = at + dir
-  if (at < 0 || to < 0 || to >= shown.length) return s
-  ;[shown[at], shown[to]] = [shown[to], shown[at]]
-  const z = new Map(shown.map((i, n) => [i.id, n + 1]))
+  const it = shown.find(i => i.id === id)
+  if (!it) return s
+  const block = new Set(subtree(s, id).filter(i => i.kind !== 'hide').map(i => i.id))
+  block.add(id)
+  const moving = shown.filter(i => block.has(i.id)), rest = shown.filter(i => !block.has(i.id))
+  const was = rest.filter(i => i.z < it.z).length
+  const floor = it.in ? rest.findIndex(i => i.id === it.in) + 1 : 0
+  const at = Math.max(floor, Math.min(rest.length, was + dir))
+  if (at === was) return s
+  const list = [...rest.slice(0, at), ...moving, ...rest.slice(at)]
+  const z = new Map(list.map((i, n) => [i.id, n + 1]))
   return { ...s, items: s.items.map(i => z.has(i.id) ? { ...i, z: z.get(i.id)! } : i) }
 }
 

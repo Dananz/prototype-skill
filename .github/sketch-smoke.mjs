@@ -351,6 +351,15 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     const sec = nest.find(i => i.tag === 'section'), knobs = nest.filter(i => i !== sec)
     assert.ok(sec && knobs.length === 2 && knobs.every(k => k.z > sec.z && k.set && k.dx === sec.dx && k.dy === sec.dy && k.dy > 20), 'the panel moved under its grouped knobs and took them along: ' + JSON.stringify(nest))
     await shot('18-group-in-moved-panel')
+    // Ctrl+click on a label goes into a knob lifted on the lifted panel: the panel around it is no hole.
+    const kid = await run(`return document.__prototypeComments.sketch.get().h.now.items.find(i => i.el.tag !== 'section').id`)
+    const kp6 = await run(`const r = document.__prototypeComments.mount().querySelector('[data-sketch-item="${kid}"]').getBoundingClientRect(), f = document.querySelector('[data-view] iframe'), o = f.getBoundingClientRect(), k = o.width / f.offsetWidth; return { x: o.left + (r.left + r.width / 2) * k, y: o.top + (r.top + r.height * 0.88) * k }`)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, kp6.x, kp6.y, { clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0, modifiers: 2 })
+    assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? s.inside : JSON.stringify(s)`), kid, 'a part of a knob on a moved panel can be picked')
+    await page.key('Escape'); await page.key('Escape')
+    // The panel was lifted while its knobs were hidden by the sketch: its draft still matches the design.
+    await run(`const k = document.__prototypeComments.sketch; k.stop(); k.start('sketchy', 'A'); await wait(() => k.get().h.now.items.length)`)
+    assert.deepEqual(await run(`const s = document.__prototypeComments.sketch.get(); return [s.h.now.items.length, s.lost]`), [3, 0], 'nothing is dropped when the sketch opens again')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.
@@ -384,6 +393,21 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.ok((await swatches()).includes('#3fbf7f') && (await swatches()).includes('#e05a4a'), 'both gradient stops: ' + await swatches())
     await recolor('#3fbf7f', '#4060ff')
     assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /64, 96, 255/)
+    // A second color is painted on the picture kept unpainted: the first change stays.
+    await recolor('#e05a4a', '#000000')
+    assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /64, 96, 255.*0, 0, 0|0, 0, 0.*64, 96, 255/)
+    // Many picker inputs in one frame are drawn once, with the last color.
+    await run(`const k = document.__prototypeComments.sketch; for (const c of ['#111111', '#222222', '#333333']) k.recolorLive('#3fbf7f', c); k.recolorEnd()`)
+    assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /51, 51, 51/)
+    assert.equal(await run(`const s = document.querySelector('[data-sketch-colors]'); return s.scrollWidth <= s.clientWidth + 1`), true, 'the colors never scroll in the bar')
+    // An element with many colors shows the first few in the bar and the rest under +n.
+    await run(`const k = document.__prototypeComments.sketch, m = document.__prototypeComments.mount(), r = m.firstElementChild.getBoundingClientRect(); k.select({ el: { selector: ':scope > div:nth-child(1)', tag: 'div', text: '', rect: { x: 0, y: 0, w: Math.round(r.width), h: Math.round(r.height) } } }); await wait(() => document.querySelector('[data-sketch-more]'))`)
+    const few = await run(`return [document.querySelectorAll('[data-sketch-colors] > [data-sketch-color]').length, document.querySelector('[data-sketch-more]').textContent]`)
+    assert.equal(few[0], 6, 'six colors in the bar: ' + few)
+    await run(`document.querySelector('[data-sketch-more]').click(); await wait(() => document.querySelector('[data-sketch-more-colors]'))`)
+    assert.equal(await run(`return '+' + document.querySelectorAll('[data-sketch-more-colors] [data-sketch-color]').length`), few[1], 'the rest open under the bar')
+    await shot('19-more-colors')
+    await run(`document.__prototypeComments.sketch.select(null)`)
     const fd = await boxOf('.fad')
     await page.press(fd.x + 4, fd.y + fd.h / 2)
     assert.ok((await swatches()).includes('#e8b04a'), "the slider's own color: " + await swatches())
