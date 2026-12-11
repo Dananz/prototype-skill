@@ -325,42 +325,54 @@ export function colorsOf(mount: HTMLElement, el: El): string[] {
   return [...count].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 24)
 }
 
-type Memo = Map<Element, { acc: string | null; parts: ReturnType<typeof partsOf> }>
+type Memo = Map<Element, { acc: string | null; accent: string; parts: ReturnType<typeof partsOf>; colored: [string, string][] }>
 
 /**
- * Recolors a picture: every color in every inline (computed) style, gradients and shadows
+ * Recolors a picture in place: every color in every inline (computed) style, gradients and shadows
  * included; the accent of native controls; ::before/::after and slider parts, by a rule scoped to
- * the picture; and canvases, by tint. \`orig\` is the element the picture was made from.
+ * the picture; and canvases, by tint. `orig` is the element the picture was made from, `pristine`
+ * the picture as it was made. Each color is set from the value the picture was made with, so a new
+ * palette replaces the last one without copying the picture again (a big one costs a frame).
  */
-function paint(clone: HTMLElement, orig: Element, colors: Recolor[], scope: string, memo: Memo = new Map()) {
-  if (!colors.length) return
+function paint(clone: HTMLElement, orig: Element, pristine: HTMLElement, colors: Recolor[], scope: string, memo: Memo) {
+  if (!colors.length && !memo.size) return
   const map = new Map(colors.map(c => [c.from, c.to]))
-  const swap = (v: string) => v.replace(RGB, m => { const h = toHex(m); return h && map.has(h) ? map.get(h)! : m })
+  const swap = (v: string) => map.size ? v.replace(RGB, m => { const h = toHex(m); return h && map.has(h) ? map.get(h)! : m }) : v
   const win = orig.ownerDocument.defaultView!
   let n = 0, css = ''
-  const walk = (o: Element, c: Element) => {
+  clone.querySelector(':scope > style[data-sketch-parts]')?.remove()
+  const walk = (o: Element, c: Element, p: Element) => {
     const st = (c as HTMLElement).style
-    for (let i = 0; i < st.length; i++) {
-      const p = st[i], v = st.getPropertyValue(p), next = swap(v)
-      if (next !== v) st.setProperty(p, next)
-    }
-    // What the design element has does not change while it is recolored: read once per picture.
+    // What the design element has does not change while it is recolored: read once per picture,
+    // with the few of its copied styles that hold a color (a picture copies hundreds per element).
     let got = memo.get(o)
-    if (!got) memo.set(o, got = { acc: accentOf(o, win.getComputedStyle(o)), parts: partsOf(o) })
+    if (!got) {
+      const colored: [string, string][] = []
+      for (let i = 0; i < st.length; i++) { const q = st[i], v = st.getPropertyValue(q); RGB.lastIndex = 0; if (RGB.test(v)) colored.push([q, v]) }
+      memo.set(o, got = { acc: accentOf(o, win.getComputedStyle(o)), accent: st.getPropertyValue('accent-color'), parts: partsOf(o), colored })
+    }
+    for (const [q, v] of got.colored) { const next = swap(v); if (st.getPropertyValue(q) !== next) st.setProperty(q, next) }
     const acc = got.acc
     if (acc && map.has(acc)) st.setProperty('accent-color', map.get(acc)!)
-    const parts = got.parts.map(([ps, props]) => [ps, props.map(([p, v]) => [p, swap(v)]).filter(([, v], i) => v !== props[i][1])] as const).filter(([, props]) => props.length)
+    else if (acc && st.getPropertyValue('accent-color') !== got.accent) st.setProperty('accent-color', got.accent)
+    c.removeAttribute('data-sketch-part')
+    const parts = got.parts.map(([ps, props]) => [ps, props.map(([q, v]) => [q, swap(v)]).filter(([, v], i) => v !== props[i][1])] as const).filter(([, props]) => props.length)
     if (parts.length) {
       const id = `${scope}-${n++}`
       c.setAttribute('data-sketch-part', id)
-      for (const [ps, props] of parts) css += `[data-sketch-part="${id}"]${ps}{${props.map(([p, v]) => `${p}:${v} !important`).join(';')}}`
+      for (const [ps, props] of parts) css += `[data-sketch-part="${id}"]${ps}{${props.map(([q, v]) => `${q}:${v} !important`).join(';')}}`
     }
-    if (o.tagName.toLowerCase() === 'canvas') tint(c as HTMLCanvasElement, colors)
-    for (let i = 0; i < o.children.length; i++) if (c.children[i]) walk(o.children[i], c.children[i])
+    if (o.tagName.toLowerCase() === 'canvas') {
+      // A canvas is tinted from the pixels the picture was made with.
+      const cc = c as HTMLCanvasElement, ctx = cc.getContext('2d')
+      try { if (ctx) { ctx.clearRect(0, 0, cc.width, cc.height); ctx.drawImage(p as HTMLCanvasElement, 0, 0) } } catch { /* no drawable pixels */ }
+      if (colors.length) tint(cc, colors)
+    }
+    for (let i = 0; i < o.children.length; i++) if (c.children[i] && p.children[i]) walk(o.children[i], c.children[i], p.children[i])
   }
-  walk(orig, clone)
+  walk(orig, clone, pristine)
   // After the copy's own children, so the paths into it (twin) stay as they are.
-  if (css) { const s = clone.ownerDocument.createElement('style'); s.textContent = css; clone.appendChild(s) }
+  if (css) { const el = clone.ownerDocument.createElement('style'); el.setAttribute('data-sketch-parts', ''); el.textContent = css; clone.appendChild(el) }
 }
 
 /** Clone the cached styles and canvas pixels before applying a different palette. */
@@ -425,11 +437,10 @@ export function createStage() {
           cache.set(it.id, c)
         }
         if (c.colors !== colors) {
-          c.clone = copyPicture(c.pristine)
-          paint(c.clone, node, it.colors ?? [], it.id, c.memo)
-          c.pic.replaceChildren(c.clone)
+          // Copied once from the picture as it was made; recolored in place after that.
+          if (c.clone === c.pristine) { c.clone = copyPicture(c.pristine); c.pic.replaceChildren(c.clone); c.blank = [] }
+          paint(c.clone, node, c.pristine, it.colors ?? [], it.id, c.memo)
           c.colors = colors
-          c.blank = []
         }
         const b = it.to!, r = it.el.rect
         const a = c.at, k = a.iw ? r.w / a.iw : 1
