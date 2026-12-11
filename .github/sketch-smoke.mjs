@@ -36,7 +36,7 @@ export default function Panel() {
     <h1 style={{ margin: 0, fontSize: 22 }}>NOVA</h1>
     <div style={{ marginTop: 24, display: 'flex', gap: 24 }}>
       <section className="osc" style={{ background: '#151922', borderRadius: 12, padding: 20, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', gap: 20 }}><Knob label="PITCH" /><Knob label="DETUNE" /></div>
+        <div style={{ display: 'flex', gap: 20, marginTop: 8 }}><Knob label="PITCH" /><Knob label="DETUNE" /></div>
       </section>
       <section style={{ background: '#151922', borderRadius: 12, padding: 20 }}><Meter /></section>
     </div>
@@ -191,6 +191,10 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await page.drag([osc.x + 6, osc.y + 6], [osc.x + 6, osc.y + 306])
     items = await sketch()
     assert.deepEqual(items.map(i => i.kind), ['move'], JSON.stringify(items))
+    // The group's picture lays its parts out as the design does: a part's margin is kept in it.
+    assert.equal(await run(`const m = document.__prototypeComments.mount(), at = (a, b) => { const p = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return [p.x - q.x, p.y - q.y].map(Math.round).join() }
+      const pic = m.ownerDocument.querySelector('[data-sketch-item="s1"]'), osc = m.querySelector('.osc')
+      return at(pic.querySelector('.knob'), pic.firstElementChild) === at(osc.querySelector('.knob'), osc) || at(pic.querySelector('.knob'), pic.firstElementChild) + ' vs ' + at(osc.querySelector('.knob'), osc)`), true, 'a part sits in the group picture where it sits in the design')
     const g = { x: osc.x, y: osc.y + 300 }, dx = dial.x + dial.w / 2 - osc.x, dy = dial.y + dial.h / 2 - osc.y
     for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, g.x + dx, g.y + dy, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 })
     assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; await wait(() => document.querySelector('[data-sketch-group]')); return s && 'el' in s ? s.inside : 'none'`), items[0].id)

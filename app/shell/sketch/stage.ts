@@ -19,7 +19,11 @@ const HIDDEN = 'data-sketch-hidden'
 const LAYER = 'data-sketch-layer'
 const SHEET = 'data-sketch-sheet'
 /** Properties a picture never copies: they would hide it, or place it as the original was placed. */
-const SKIP = new Set(['visibility', 'position', 'inset', 'top', 'left', 'right', 'bottom', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'translate', 'scale', 'rotate', 'transform', 'transform-origin', 'z-index', 'pointer-events', 'transition', 'animation', 'animation-name'])
+// Not copied into a picture: what would hide it or play again in it.
+const SKIP = new Set(['visibility', 'pointer-events', 'transition', 'animation', 'animation-name'])
+// Not copied for the pictured element itself: where it sits in the page (the picture places it).
+// Its parts keep theirs, or a title's margin is lost and what is under it draws higher.
+const PLACE = new Set(['position', 'inset', 'top', 'left', 'right', 'bottom', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'translate', 'scale', 'rotate', 'transform', 'transform-origin', 'z-index'])
 const COLOR_PROPS = ['color', 'background-color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'fill', 'stroke', 'outline-color'] as const
 
 /** The variant's root: what every box is measured from. */
@@ -162,7 +166,7 @@ function picture(el: HTMLElement): HTMLElement {
     let css = ''
     for (let i = 0; i < cs.length; i++) {
       const p = cs[i]
-      if (!SKIP.has(p)) css += `${p}:${cs.getPropertyValue(p)};`
+      if (!SKIP.has(p) && !(o === el && PLACE.has(p))) css += `${p}:${cs.getPropertyValue(p)};`
     }
     ;(c as HTMLElement).style.cssText = css
     c.removeAttribute('id'); c.removeAttribute(HIDDEN); c.removeAttribute('data-shoot')
