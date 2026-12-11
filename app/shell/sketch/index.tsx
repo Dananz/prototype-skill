@@ -13,8 +13,8 @@ import { climb } from '../comments/dom'
 import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
-import { adopt, attach, commit, changed, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
-import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
+import { adopt, attach, commit, changed, cut, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
+import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
 
 
 /**
@@ -221,6 +221,9 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
      * over it, and moves with it where it still sits on it (`adopt`).
      */
     lift(now: Sketch, el: El, group?: Item | null): [Sketch, string] {
+      // A part of a copy is another copy, of the part; the design's element stays where it is.
+      const part = group?.kind === 'copy' ? cut(now, el, group) : null
+      if (part) return part
       const fresh = !now.items.some(i => i.kind !== 'copy' && i.kind !== 'hide' && i.el.selector === el.selector)
       const [next, id] = lift(now, el, group)
       const m = mount(), node = fresh && m ? findEl(m, el) : null
@@ -592,7 +595,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   // The group a part is chosen in: Ctrl+click goes in (a double-click too, `dbl`), and a click stays
   // in while a part of it is selected.
   const enter = (it: Item, e: { ctrlKey: boolean; metaKey: boolean }) =>
-    it.kind === 'move' && (e.ctrlKey || e.metaKey || api.groupOf(api.get().sel)?.id === it.id)
+    it.kind !== 'hide' && (e.ctrlKey || e.metaKey || api.groupOf(api.get().sel)?.id === it.id)
   // A double-click on a moved group goes in, to the part under the pointer. (A pointerdown carries no
   // click count in Chrome, so this is the dblclick that follows the second click.)
   const dbl = (e: { clientX: number; clientY: number }) => {
@@ -600,8 +603,11 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     const it = itemAtPoint(api.get().h.now.items, m, e.clientX, e.clientY)
     // A part put back in its group (or a copy's) is its own picture: going in selects it.
     if (it?.in) { api.select({ item: it.id }); return }
-    if (it?.kind !== 'move') return
-    const part = partAt(m, it, e.clientX, e.clientY, taken())
+    if (!it || it.kind === 'hide') return
+    // One of a saved group (Ctrl+G) selected as the whole group: a double-click picks that one.
+    const sel = api.get().sel
+    if (it.set && setOf(api.get().h.now, it.id).length > 1 && !(sel && !isMany(sel) && 'item' in sel && sel.item === it.id)) { api.select({ item: it.id }); return }
+    const part = partAt(m, it, e.clientX, e.clientY, holes(it))
     const el = part && elOf(m, part)
     if (el) api.select({ el, inside: it.id })
   }
@@ -681,6 +687,8 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   }
   // The design nodes of lifted or hidden items: their spots in a group's picture are empty.
   const taken = () => new Set(s.h.now.items.filter(i => i.kind !== 'copy').map(i => findEl(m, i.el)).filter(Boolean) as Element[])
+  // What a group's picture draws empty: a moved group, what was lifted off the design; a copy, its own holes.
+  const holes = (it: Item) => it.kind === 'copy' ? holesOf(api.get().h.now.items, m, it) : taken()
   // The moved group a dragged part would go back in: one whose element holds the part's, under its centre.
   const dropOf = (id: string, not: Set<string> = new Set()): Item | null => {
     const now = api.get().h.now.items, it = now.find(i => i.id === id)
@@ -725,7 +733,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     }
     if ('item' in hit && enter(hit.item, e)) {
       // A part of a moved group: chosen where the group's picture shows it.
-      const part = partAt(m, hit.item, e.clientX, e.clientY, taken())
+      const part = partAt(m, hit.item, e.clientX, e.clientY, holes(hit.item))
       const el = part && elOf(m, part)
       if (el) {
         api.select({ el, inside: hit.item.id })
@@ -766,7 +774,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
         const p = hoverPoint.current
         if (!p || api.get().sending || api.get().sent) return
         const hit = under(p.x, p.y)
-        const part = hit && 'item' in hit && hit.item.kind === 'move' && (group?.id === hit.item.id || p.inside) ? partAt(m, hit.item, p.x, p.y, taken()) : null
+        const part = hit && 'item' in hit && hit.item.kind !== 'hide' && (group?.id === hit.item.id || p.inside) ? partAt(m, hit.item, p.x, p.y, holes(hit.item)) : null
         const el = part && elOf(m, part)
         setHover(hit ? local('item' in hit ? toPage(m, el ? inside(hit.item, el.rect) : around(hit.item)) : pageBoxOfEl(hit.node)) : null)
       })

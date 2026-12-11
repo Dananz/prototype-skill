@@ -236,6 +236,28 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.deepEqual([pc.to.x - gc.to.x, pc.to.y - gc.to.y], [items[1].to.x - items[0].to.x, items[1].to.y - items[0].to.y])
     assert.equal(await run(`const m = document.__prototypeComments.mount(); return m.querySelector('[data-sketch-item="${gc.id}"]').querySelectorAll('[style*="visibility: hidden"]').length > 0`), true, "the copy's picture leaves the part's spot to the copied part")
     await shot('11b-group-copied')
+    // The copy can be gone into, like its group: a part taken out of it is another copy, and the copy
+    // keeps the part's spot empty when it is dragged away and when it is deleted.
+    const dbl = async (x, y) => { for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, x, y, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 }) }
+    const cb = await boxOf(`[data-sketch-item="${gc.id}"]`)
+    await page.drag([cb.x + cb.w - 8, cb.y + 8], [cb.x + cb.w - 8 + 420, cb.y + 8])
+    const cd = await boxOf(`[data-sketch-item="${gc.id}"] .knob:nth-child(2) svg`)
+    await dbl(cd.x + cd.w / 2, cd.y + cd.h / 2)
+    assert.deepEqual(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? [s.inside, s.el.text] : JSON.stringify(s)`), [gc.id, 'DETUNE'], 'a double-click goes into a copied group')
+    await page.drag([cd.x + cd.w / 2, cd.y + cd.h / 2], [cd.x + cd.w / 2, cd.y + cd.h / 2 + 220])
+    const holes = () => run(`const k = document.__prototypeComments.sketch.get(), m = document.__prototypeComments.mount(), c = k.h.now.items.find(i => i.id === ${JSON.stringify(gc.id)})
+      return [(c.holes ?? []).map(h => h.text).join(), m.querySelector('[data-sketch-item="${gc.id}"]').querySelectorAll('[style*="visibility: hidden"]').length]`)
+    items = await sketch()
+    const cut = items.find(i => i.kind === 'copy' && i.text === 'DETUNE')
+    assert.ok(cut && !cut.in && cut.to.y > cb.y, 'the part taken out of the copy is its own copy, dropped outside: ' + JSON.stringify(items))
+    const [names, empty] = await holes()
+    assert.equal(names, 'DETUNE', 'the copy names the part taken out')
+    assert.ok(empty >= 2, 'the copy draws both parts taken out of it empty')
+    await shot('11c-copy-part-out')
+    assert.ok(await run(`return await wait(() => { const s = document.__prototypeComments.sketch.get().sel; return s && s.item === ${JSON.stringify(cut.id)} }, 2000)`), 'the dropped part is selected')
+    await page.key('Delete')
+    assert.equal((await sketch()).some(i => i.id === cut.id), false, 'Delete takes the part away')
+    assert.deepEqual(await holes(), [names, empty], 'deleted, the part is still gone from the copy')
     // Hiding the group hides its part; showing it again shows both.
     await run(`document.__prototypeComments.sketch.select({ item: ${JSON.stringify(items[0].id)} })`)
     await page.key('Delete')
@@ -355,6 +377,12 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     const sec = nest.find(i => i.tag === 'section'), knobs = nest.filter(i => i !== sec)
     assert.ok(sec && knobs.length === 2 && knobs.every(k => k.z > sec.z && k.set && k.dx === sec.dx && k.dy === sec.dy && k.dy > 20), 'the panel moved under its grouped knobs and took them along: ' + JSON.stringify(nest))
     await shot('18-group-in-moved-panel')
+    // A double-click on one of a saved group picks that one.
+    const kid1 = await run(`return document.__prototypeComments.sketch.get().h.now.items.find(i => i.el.tag !== 'section').id`)
+    const kd = await boxOf(`[data-sketch-item="${kid1}"] svg`)
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, kd.x + kd.w / 2, kd.y + kd.h / 2, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 })
+    assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: kid1 }, 'a double-click picks one of a saved group')
+    await page.key('Escape')
     // Ctrl+click on a label goes into a knob lifted on the lifted panel: the panel around it is no hole.
     const kid = await run(`return document.__prototypeComments.sketch.get().h.now.items.find(i => i.el.tag !== 'section').id`)
     const kp6 = await run(`const r = document.__prototypeComments.mount().querySelector('[data-sketch-item="${kid}"]').getBoundingClientRect(), f = document.querySelector('[data-view] iframe'), o = f.getBoundingClientRect(), k = o.width / f.offsetWidth; return { x: o.left + (r.left + r.width / 2) * k, y: o.top + (r.top + r.height * 0.88) * k }`)

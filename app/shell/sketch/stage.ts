@@ -400,6 +400,8 @@ export function createStage() {
       // The nodes of the parts put back in each group: the group's copies draw them apart, too.
       const partsIn = new Map<string, HTMLElement[]>()
       for (const it of s.items) { const n = it.in && it.kind !== 'hide' ? findEl(mount, it.el) : null; if (n) partsIn.set(it.in!, [...partsIn.get(it.in!) ?? [], n]) }
+      // A copy's parts taken out of it stay empty in it, wherever they went.
+      for (const it of s.items) if (it.kind === 'copy') for (const h of it.holes ?? []) { const n = findEl(mount, h); if (n) partsIn.set(it.id, [...partsIn.get(it.id) ?? [], n]) }
       for (const it of [...s.items].sort((a, b) => a.z - b.z)) {
         const node = findEl(mount, it.el)
         if (!node) continue
@@ -535,6 +537,15 @@ export function partAt(mount: HTMLElement, group: Item, x: number, y: number, sk
   return best
 }
 
+/**
+ * What a copy draws empty: its parts taken out (`holes`) and those put back in it, which are drawn
+ * apart. A copy is a picture of the element as it was, so what was lifted off the design is still in it.
+ */
+export function holesOf(items: Item[], mount: HTMLElement, copy: Item): Set<Element> {
+  const els = [...copy.holes ?? [], ...items.filter(i => i.in === copy.id && i.kind !== 'hide').map(i => i.el)]
+  return new Set(els.map(e => findEl(mount, e)).filter(Boolean) as Element[])
+}
+
 /** The element of the design under a page point (not a picture, not the root), if any. */
 export function designAt(mount: HTMLElement, el: Element | null): HTMLElement | null {
   let e = el
@@ -573,7 +584,7 @@ export const itemAtPoint = (items: Item[], mount: HTMLElement, x: number, y: num
     if (!node) return it
     const ink = inkRect(node) ?? node.getBoundingClientRect()
     const px = ink.left + (x - b.x) / b.w * ink.width, py = ink.top + (y - b.y) / b.h * ink.height
-    const skip = it.kind === 'copy' ? new Set<Element>() : new Set([...taken].filter(n => n !== node))
+    const skip = it.kind === 'copy' ? holesOf(items, mount, it) : new Set([...taken].filter(n => n !== node))
     if (paintsAt(node, px, py, skip)) return it
   }
   return null

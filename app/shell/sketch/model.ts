@@ -25,6 +25,8 @@ export type Item = {
   z: number
   /** A part taken out of a moved group and put back in it: it moves and scales with that group. */
   in?: string
+  /** A copy's parts taken out of it (see `cut`): the copy draws their spots empty. */
+  holes?: El[]
   /** A saved group (Ctrl+G): items with the same `set` are selected, moved, copied and hidden together. */
   set?: string
   colors?: Recolor[]
@@ -63,6 +65,20 @@ export function lift(s: Sketch, el: El, group?: Item | null): [Sketch, string] {
   if (had) return [s, had.id]
   const id = newId(s)
   return [{ items: [...s.items, { id, kind: 'move', el, to: at, z: top(s) + 1 }], next: s.next + 1 }, id]
+}
+
+/**
+ * Takes a part out of a copy: another copy, of the part, where the copy shows it, in the copy (it
+ * moves with it). The copy keeps its spot empty, even once the part is dragged away or deleted. Its
+ * source is the copy's, so it is kept and sent as long as the copy is.
+ */
+export function cut(s: Sketch, el: El, copy: Item): [Sketch, string] | null {
+  if (copy.kind !== 'copy' || !copy.to || !copy.of) return null
+  const id = newId(s)
+  const item: Item = { id, kind: 'copy', el, to: round(inside(copy, el.rect)), of: copy.of, z: top(s) + 1, in: copy.id, ...(copy.colors ? { colors: copy.colors } : {}) }
+  const has = copy.holes?.some(h => h.selector === el.selector)
+  const items = has ? s.items : s.items.map(i => i.id === copy.id ? { ...i, holes: [...i.holes ?? [], el] } : i)
+  return [{ items: [...items, item], next: s.next + 1 }, id]
 }
 
 /**
@@ -223,7 +239,7 @@ export function duplicate(s: Sketch, id: string, offset = 16): [Sketch, string |
     return {
       id: ids.get(it.id)!, kind: 'copy', el: it.el, to: { ...b, x: b.x + offset, y: b.y + offset },
       of: it.kind === 'copy' ? it.of : it.id, z: z + n,
-      ...(group ? { in: group } : {}), ...(it.colors ? { colors: it.colors } : {}),
+      ...(group ? { in: group } : {}), ...(it.colors ? { colors: it.colors } : {}), ...(it.holes ? { holes: it.holes } : {}),
     }
   })
   return [{ items: [...s.items, ...made], next: s.next + made.length }, made[0].id]
@@ -327,6 +343,7 @@ export function payload(s: Sketch, stage: Size) {
       z: order?.get(i.id) ?? i.z,
       ...(i.set && i.kind !== 'hide' ? { set: i.set } : {}),
       ...(i.colors?.length ? { colors: i.colors } : {}),
+      ...(i.holes?.length && i.kind === 'copy' ? { holes: i.holes } : {}),
     })),
   }
 }
@@ -341,6 +358,7 @@ export function readDraft(raw: string | null): Draft | null {
     const box = (b: unknown): b is Box => !!b && typeof b === 'object' && ['x', 'y', 'w', 'h'].every(k => Number.isFinite((b as Record<string, number>)[k]))
     const items = (d.items as Item[]).slice(0, 200).filter(i => i && /^s\d{1,15}$/.test(i.id) && ['move', 'copy', 'hide'].includes(i.kind) && i.el && typeof i.el.selector === 'string' && box(i.el.rect) && (i.kind === 'hide' || box(i.to)))
       .map(i => i.set === undefined || /^g\d{1,15}$/.test(i.set) ? i : (({ set: _, ...rest }) => rest)(i))
+      .map(i => i.holes === undefined || (i.kind === 'copy' && Array.isArray(i.holes) && i.holes.every(h => h && typeof h.selector === 'string' && box(h.rect))) ? i : (({ holes: _, ...rest }) => rest)(i))
     if (!items.length || new Set(items.map(i => i.id)).size !== items.length) return null
     for (const i of items) {
       const seen = new Set([i.id])
@@ -364,7 +382,11 @@ export function restore(d: Draft, stage: Size, found: (el: El) => El | null): { 
   const byId = new Map<string, Item>()
   for (const i of d.items) {
     const el = found(i.el)
-    if (el && el.tag === i.el.tag && el.text === i.el.text) byId.set(i.id, { ...i, el })
+    if (!el || el.tag !== i.el.tag || el.text !== i.el.text) continue
+    // A hole whose part is gone from the design is dropped: the copy draws all it still has.
+    const holes = i.holes?.map(h => { const f = found(h); return f && f.tag === h.tag && f.text === h.text ? f : null }).filter(Boolean) as El[] | undefined
+    const { holes: _, ...rest } = i
+    byId.set(i.id, { ...rest, el, ...(holes?.length ? { holes } : {}) })
   }
   for (const i of byId.values()) {
     const source = i.of && byId.get(i.of)

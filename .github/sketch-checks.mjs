@@ -104,7 +104,8 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   put(`${folder}/meta.ts`, 'export default ' + JSON.stringify({ title: 'Synth', session: 'owner', owner: 'owner', picked: 'A', variants: { A: 'Panel' } }))
   const source = 'export default function A() { return <main>Synth</main> }\n'
   put(`${folder}/A.tsx`, source)
-  const sketch = { stage: { w: 1024, h: 758 }, items: [{ id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1 }, { id: 's2', kind: 'hide', el: meter, z: 0 }] }
+  const dial = { selector: `${knob.selector} > svg:nth-child(1)`, tag: 'svg', text: '', rect: { x: 52, y: 143, w: 56, h: 56 } }
+  const sketch = { stage: { w: 1024, h: 758 }, items: [{ id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1 }, { id: 's2', kind: 'hide', el: meter, z: 0 }, { id: 's3', kind: 'copy', el: knob, to: { x: 300, y: 180, w: 84, h: 114 }, of: 's1', z: 2, holes: [dial] }] }
   const ask = { route: 'synth/A', text: 'Build a new variant from my sketch of #1', action: 'sketch', sketch, images: [{ dataUrl: PNG, name: 'before.png' }, { dataUrl: PNG, name: 'after.png' }] }
   const send = (c = ask) => receive({ comments: [c] }, join(root, app)).batch
   assert.throws(() => send({ ...ask, sketch: { ...sketch, items: [] } }), /sketch.*items/)
@@ -112,7 +113,8 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   assert.throws(() => send({ ...ask, target: { selector: 'main' } }), /whole variant/)
   assert.throws(() => send({ ...ask, action: 'build' }), /only a sketch action carries a sketch/)
   const sent = send()
-  assert.deepEqual(sent.comments[0].sketch.items.map(i => i.id), ['s1', 's2'], 'the sketch is kept in the batch')
+  assert.deepEqual(sent.comments[0].sketch.items.map(i => i.id), ['s1', 's2', 's3'], 'the sketch is kept in the batch')
+  assert.equal(sent.comments[0].sketch.items[2].holes[0].selector, dial.selector, "a copy's holes are kept")
   assert.throws(() => send(), e => e.status === 409, 'a second sketch of the same variant is refused while the first waits')
   const ref = `${sent.id}/1`
   assert.match(okRun(cli(root, 'first', 'inbox', '--ask')), /action: sketch \(build a new variant from the layout the user sketched: read references\/sketch\.md/)
@@ -123,8 +125,9 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   assert.match(out, /copy synth\/B.*\nworkflow prototype:sketch: .*references[\\/]sketch\.md/)
   assert.match(out, /s1 <Knob> "PITCH" at synth\/A\.tsx:7 moved \+68,\+37, resized 56x76 -> 84x114 \(150%\)/)
   assert.match(out, /s2 hide <canvas> \(was at 300,150 18x120\)/)
+  assert.match(out, /s3 another <Knob> "PITCH" at synth\/A\.tsx:7, copied from s1, at 300,180 84x114, without <svg> \(taken out of it\)/)
   const dir = join(root, app, '.proto/sketches', `${sent.id}-1`)
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'sketch.json'), 'utf8')).items.length, 2)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'sketch.json'), 'utf8')).items.length, 3)
   assert.ok(existsSync(join(dir, 'before.png')) && existsSync(join(dir, 'after.png')))
   const originals = join(root, app, '.proto/inbox/taken', sent.id)
   assert.equal(statSync(join(dir, 'before.png')).ino, statSync(join(originals, '1.png')).ino, 'the handoff shares inbox image storage')
@@ -463,4 +466,39 @@ test('send backward or bring forward moves a group with its parts, and never put
   assert.ok(back[g] < back[p] && back[p] < back[o], 'the group goes back with its part: ' + JSON.stringify(back))
   const fwd = zs(M.order(M.order(s, g, -1), g, 1))
   assert.ok(fwd[o] < fwd[g] && fwd[g] < fwd[p], 'and forward again: ' + JSON.stringify(fwd))
+})
+
+test('a part taken out of a copy is another copy, and the copy keeps its spot empty', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  const fader = { selector: ':scope > div > section:nth-child(3) > input:nth-child(4)', tag: 'input', text: '', rect: { x: 350, y: 120, w: 20, h: 60 } }
+  let s = M.empty(), g, c, p
+  ;[s, g] = M.lift(s, panel)
+  ;[s, c] = M.duplicate(s, g)
+  s = M.place(s, c, { x: 500, y: 300, w: 400, h: 200 })
+  ;[s, p] = M.cut(s, fader, s.items.find(i => i.id === c))
+  const part = s.items.find(i => i.id === p)
+  // Where the copy shows it (doubled), copied from the copy's source, in the copy, drawn over it.
+  assert.deepEqual([part.kind, part.of, part.in, part.to], ['copy', g, c, { x: 800, y: 340, w: 40, h: 120 }])
+  assert.ok(part.z > s.items.find(i => i.id === c).z)
+  assert.deepEqual(s.items.find(i => i.id === c).holes, [fader])
+  assert.equal(s.items.filter(i => i.kind !== 'copy').length, 1, 'the design element itself is not lifted')
+  // Taking the same part out again does not add a second hole.
+  assert.equal(M.cut(s, fader, s.items.find(i => i.id === c))[0].items.find(i => i.id === c).holes.length, 1)
+  assert.equal(M.cut(s, fader, s.items.find(i => i.id === g)), null, 'only a copy is cut')
+  // Dragged away or deleted, the part leaves its hole behind.
+  assert.deepEqual(M.attach(s, p).items.find(i => i.id === c).holes, [fader])
+  const gone = M.remove(s, p)
+  assert.deepEqual([gone.items.some(i => i.id === p), gone.items.find(i => i.id === c).holes], [false, [fader]])
+  // A copy of the copy has the same hole; the request and the server keep it; a draft reads it back.
+  const [twice, c2] = M.duplicate(gone, c)
+  assert.deepEqual(twice.items.find(i => i.id === c2).holes, [fader])
+  const kept = sketchOf(M.payload(s, { w: 1000, h: 800 }))
+  assert.deepEqual(kept.items.find(i => i.id === c).holes.map(h => h.selector), [fader.selector])
+  assert.equal(kept.items.find(i => i.id === p).in, c)
+  assert.throws(() => sketchOf({ stage: { w: 1000, h: 800 }, items: [{ id: 's1', kind: 'move', el: panel, to: panel.rect, z: 1, holes: [fader] }] }), /s1.*holes/)
+  const draft = M.readDraft(JSON.stringify({ ...s, stage: { w: 1000, h: 800 } }))
+  assert.deepEqual(draft.items.find(i => i.id === c).holes, [fader])
+  // Restored on a design without that part, the hole is dropped and the copy draws all it has.
+  const back = M.restore(draft, { w: 1000, h: 800 }, el => el.selector === fader.selector ? null : el)
+  assert.equal(back.sketch.items.find(i => i.id === c).holes, undefined)
 })
