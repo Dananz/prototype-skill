@@ -18,7 +18,9 @@ function elementMount(mount: HTMLElement, el: HTMLElement) {
   return mount.hasAttribute('data-comment-compare') && inner && mount.contains(inner) ? inner : mount
 }
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
-const textOf = (el: HTMLElement) => squash(el.innerText ?? '')
+// An SVG part has no innerText: its text is that of its <text>s (not its <title>, a tooltip).
+const svgText = (e: Element): string => [...e.childNodes].map(n => n.nodeType === 3 ? n.textContent : n.nodeType === 1 && !['title', 'desc', 'style', 'script'].includes((n as Element).tagName.toLowerCase()) ? ` ${svgText(n as Element)} ` : '').join('')
+const textOf = (el: HTMLElement) => squash(el.innerText ?? svgText(el))
 
 /** The mount's origin: the variant's own root, which scrolls with the content. */
 const originOf = (mount: HTMLElement) => (mount.firstElementChild as HTMLElement | null) ?? mount

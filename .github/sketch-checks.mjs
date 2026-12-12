@@ -14,6 +14,7 @@ import { receive, sketchOf } from '../app/server.mjs'
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const code = stripTypeScriptTypes(readFileSync(join(repo, 'app/shell/sketch/model.ts'), 'utf8'))
 const M = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
+const G = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(readFileSync(join(repo, 'app/shell/sketch/guides.ts'), 'utf8').replace(/^import type .*$/m, ''))).toString('base64')}`)
 
 const knob = { selector: ':scope > div:nth-child(1) > section:nth-child(2) > div:nth-child(2) > div:nth-child(1)', src: 'synth/A.tsx:7', component: 'Knob', tag: 'div', text: 'PITCH', rect: { x: 52, y: 143, w: 56, h: 76 } }
 const meter = { selector: ':scope > div:nth-child(1) > canvas:nth-child(3)', tag: 'canvas', text: '', rect: { x: 300, y: 150, w: 18, h: 120 } }
@@ -104,7 +105,8 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   put(`${folder}/meta.ts`, 'export default ' + JSON.stringify({ title: 'Synth', session: 'owner', owner: 'owner', picked: 'A', variants: { A: 'Panel' } }))
   const source = 'export default function A() { return <main>Synth</main> }\n'
   put(`${folder}/A.tsx`, source)
-  const sketch = { stage: { w: 1024, h: 758 }, items: [{ id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1 }, { id: 's2', kind: 'hide', el: meter, z: 0 }] }
+  const dial = { selector: `${knob.selector} > svg:nth-child(1)`, tag: 'svg', text: '', rect: { x: 52, y: 143, w: 56, h: 56 } }
+  const sketch = { stage: { w: 1024, h: 758 }, items: [{ id: 's1', kind: 'move', el: knob, to: { x: 120, y: 180, w: 84, h: 114 }, z: 1 }, { id: 's2', kind: 'hide', el: meter, z: 0 }, { id: 's3', kind: 'copy', el: knob, to: { x: 300, y: 180, w: 84, h: 114 }, of: 's1', z: 2, holes: [dial] }] }
   const ask = { route: 'synth/A', text: 'Build a new variant from my sketch of #1', action: 'sketch', sketch, images: [{ dataUrl: PNG, name: 'before.png' }, { dataUrl: PNG, name: 'after.png' }] }
   const send = (c = ask) => receive({ comments: [c] }, join(root, app)).batch
   assert.throws(() => send({ ...ask, sketch: { ...sketch, items: [] } }), /sketch.*items/)
@@ -112,7 +114,8 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   assert.throws(() => send({ ...ask, target: { selector: 'main' } }), /whole variant/)
   assert.throws(() => send({ ...ask, action: 'build' }), /only a sketch action carries a sketch/)
   const sent = send()
-  assert.deepEqual(sent.comments[0].sketch.items.map(i => i.id), ['s1', 's2'], 'the sketch is kept in the batch')
+  assert.deepEqual(sent.comments[0].sketch.items.map(i => i.id), ['s1', 's2', 's3'], 'the sketch is kept in the batch')
+  assert.equal(sent.comments[0].sketch.items[2].holes[0].selector, dial.selector, "a copy's holes are kept")
   assert.throws(() => send(), e => e.status === 409, 'a second sketch of the same variant is refused while the first waits')
   const ref = `${sent.id}/1`
   assert.match(okRun(cli(root, 'first', 'inbox', '--ask')), /action: sketch \(build a new variant from the layout the user sketched: read references\/sketch\.md/)
@@ -123,8 +126,9 @@ test('a sketch request is one per variant, and proto sketch copies, lists, hands
   assert.match(out, /copy synth\/B.*\nworkflow prototype:sketch: .*references[\\/]sketch\.md/)
   assert.match(out, /s1 <Knob> "PITCH" at synth\/A\.tsx:7 moved \+68,\+37, resized 56x76 -> 84x114 \(150%\)/)
   assert.match(out, /s2 hide <canvas> \(was at 300,150 18x120\)/)
+  assert.match(out, /s3 another <Knob> "PITCH" at synth\/A\.tsx:7, copied from s1, at 300,180 84x114, without <svg> \(taken out of it\)/)
   const dir = join(root, app, '.proto/sketches', `${sent.id}-1`)
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'sketch.json'), 'utf8')).items.length, 2)
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'sketch.json'), 'utf8')).items.length, 3)
   assert.ok(existsSync(join(dir, 'before.png')) && existsSync(join(dir, 'after.png')))
   const originals = join(root, app, '.proto/inbox/taken', sent.id)
   assert.equal(statSync(join(dir, 'before.png')).ino, statSync(join(originals, '1.png')).ino, 'the handoff shares inbox image storage')
@@ -447,4 +451,87 @@ test('the Sketch design has one numbered entry per decision', () => {
   const spec = readFileSync(join(repo, 'docs/superpowers/specs/2026-12-10-sketch-mode-design.md'), 'utf8')
   const decisions = spec.split('## Decisions\n')[1].split('\n## ')[0]
   assert.deepEqual([...decisions.matchAll(/^(\d+)\. /gm)].map(m => Number(m[1])), [1, 2, 3, 4, 5, 6])
+})
+
+test('send backward or bring forward moves a group with its parts, and never puts a part under its group', () => {
+  const panel = { selector: ':scope > div > section:nth-child(1)', tag: 'section', text: 'OSC', rect: { x: 0, y: 0, w: 300, h: 200 } }
+  const other = { selector: ':scope > div > section:nth-child(2)', tag: 'section', text: 'ENV', rect: { x: 400, y: 0, w: 300, h: 200 } }
+  let s = M.empty(), o, g, p
+  ;[s, o] = M.lift(s, other)
+  ;[s, g] = M.lift(s, panel)
+  ;[s, p] = M.lift(s, knob)
+  s = M.attach(s, p, g)
+  const zs = t => Object.fromEntries(t.items.map(i => [i.id, i.z]))
+  assert.equal(M.order(s, p, -1), s, 'a part does not go under its own group')
+  const back = zs(M.order(s, g, -1))
+  assert.ok(back[g] < back[p] && back[p] < back[o], 'the group goes back with its part: ' + JSON.stringify(back))
+  const fwd = zs(M.order(M.order(s, g, -1), g, 1))
+  assert.ok(fwd[o] < fwd[g] && fwd[g] < fwd[p], 'and forward again: ' + JSON.stringify(fwd))
+})
+
+test('a part taken out of a copy is another copy, and the copy keeps its spot empty', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  const fader = { selector: ':scope > div > section:nth-child(3) > input:nth-child(4)', tag: 'input', text: '', rect: { x: 350, y: 120, w: 20, h: 60 } }
+  let s = M.empty(), g, c, p
+  ;[s, g] = M.lift(s, panel)
+  ;[s, c] = M.duplicate(s, g)
+  s = M.place(s, c, { x: 500, y: 300, w: 400, h: 200 })
+  ;[s, p] = M.cut(s, fader, s.items.find(i => i.id === c))
+  const part = s.items.find(i => i.id === p)
+  // Where the copy shows it (doubled), copied from the copy's source, in the copy, drawn over it.
+  assert.deepEqual([part.kind, part.of, part.in, part.to], ['copy', g, c, { x: 800, y: 340, w: 40, h: 120 }])
+  assert.ok(part.z > s.items.find(i => i.id === c).z)
+  assert.deepEqual(s.items.find(i => i.id === c).holes, [fader])
+  assert.equal(s.items.filter(i => i.kind !== 'copy').length, 1, 'the design element itself is not lifted')
+  // Taking the same part out again does not add a second hole.
+  assert.equal(M.cut(s, fader, s.items.find(i => i.id === c))[0].items.find(i => i.id === c).holes.length, 1)
+  assert.equal(M.cut(s, fader, s.items.find(i => i.id === g)), null, 'only a copy is cut')
+  // Dragged away or deleted, the part leaves its hole behind.
+  assert.deepEqual(M.attach(s, p).items.find(i => i.id === c).holes, [fader])
+  const gone = M.remove(s, p)
+  assert.deepEqual([gone.items.some(i => i.id === p), gone.items.find(i => i.id === c).holes], [false, [fader]])
+  // A copy of the copy has the same hole; the request and the server keep it; a draft reads it back.
+  const [twice, c2] = M.duplicate(gone, c)
+  assert.deepEqual(twice.items.find(i => i.id === c2).holes, [fader])
+  const kept = sketchOf(M.payload(s, { w: 1000, h: 800 }))
+  assert.deepEqual(kept.items.find(i => i.id === c).holes.map(h => h.selector), [fader.selector])
+  assert.equal(kept.items.find(i => i.id === p).in, c)
+  assert.throws(() => sketchOf({ stage: { w: 1000, h: 800 }, items: [{ id: 's1', kind: 'move', el: panel, to: panel.rect, z: 1, holes: [fader] }] }), /s1.*holes/)
+  const draft = M.readDraft(JSON.stringify({ ...s, stage: { w: 1000, h: 800 } }))
+  assert.deepEqual(draft.items.find(i => i.id === c).holes, [fader])
+  // Restored on a design without that part, the hole is dropped and the copy draws all it has.
+  const back = M.restore(draft, { w: 1000, h: 800 }, el => el.selector === fader.selector ? null : el)
+  assert.equal(back.sketch.items.find(i => i.id === c).holes, undefined)
+})
+
+test('smart guides snap a dragged box to edges, centers and equal gaps, and say where', () => {
+  const a = { x: 0, y: 0, w: 100, h: 50 }, b = { x: 200, y: 0, w: 100, h: 50 }
+  // Near the top of the others: it snaps the last 3 px and one line runs across all three.
+  let s = G.snapMove({ x: 400, y: 3, w: 100, h: 50 }, [a, b], 6)
+  assert.deepEqual([s.dx, s.dy], [0, -3])
+  assert.deepEqual(s.guides.filter(g => g.axis === 'y' && g.at === 0), [{ axis: 'y', at: 0, from: 0, to: 500 }])
+  // Too far: no snap, no line.
+  s = G.snapMove({ x: 400, y: 9, w: 100, h: 50 }, [a, b], 6)
+  assert.deepEqual([s.dx, s.dy, s.guides.length], [0, 0, 0])
+  // Centers: a narrow box under the first one lines its center up with it.
+  s = G.snapMove({ x: 37, y: 100, w: 20, h: 20 }, [a], 6)
+  assert.equal(s.dx, 3)
+  assert.ok(s.guides.some(g => g.axis === 'x' && g.at === 50))
+  // Between two in a row: equal gaps on both sides, shown as two gaps.
+  s = G.snapMove({ x: 223, y: 10, w: 50, h: 30 }, [{ x: 100, y: 0, w: 100, h: 50 }, { x: 300, y: 0, w: 100, h: 50 }], 6)
+  assert.equal(s.dx, 2, 'centered between its neighbors')
+  assert.deepEqual(s.gaps.map(g => [g.axis, g.from, g.to]), [['x', 200, 225], ['x', 275, 300]])
+  // Repeating the row's gap: two knobs 20 apart, a third dropped about 20 after the second.
+  s = G.snapMove({ x: 246, y: 0, w: 100, h: 50 }, [{ x: 0, y: 0, w: 100, h: 50 }, { x: 120, y: 0, w: 100, h: 50 }], 6)
+  assert.equal(s.dx, -6)
+  assert.deepEqual(s.gaps.map(g => [g.from, g.to]), [[100, 120], [220, 240]])
+  // Snapping on both axes: the gap between the two fixed boxes stays on them, the box's own gap moves with it.
+  s = G.snapMove({ x: 246, y: 3, w: 100, h: 50 }, [{ x: 0, y: 0, w: 100, h: 50 }, { x: 120, y: 0, w: 100, h: 50 }], 6)
+  assert.deepEqual([s.dx, s.dy], [-6, -3])
+  assert.deepEqual(s.gaps.map(g => g.at), [25, 25])
+  // Resizing moves only the dragged side, to another box's edge.
+  const r = G.snapEdges({ x: 0, y: 100, w: 196, h: 40 }, { x: 'end' }, [b], 6)
+  assert.deepEqual(r.box, { x: 0, y: 100, w: 200, h: 40 })
+  assert.deepEqual(r.guides, [{ axis: 'x', at: 200, from: 0, to: 140 }])
+  assert.deepEqual(G.snapEdges({ x: 205, y: 100, w: 50, h: 40 }, { x: 'start' }, [b], 6).box, { x: 200, y: 100, w: 55, h: 40 })
 })

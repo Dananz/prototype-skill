@@ -27,6 +27,7 @@ export default {
   'Bring forward (])': 'הבא קדימה (])',
   'Change color {c}': 'שנה את הצבע {c}',
   'Change this color': 'שנה את הצבע הזה',
+  'More colors': 'עוד צבעים',
   'Show the last hidden part again': 'הצג שוב את החלק האחרון שהוסתר',
   'Reset': 'איפוס',
   'A sketch of this variant is already waiting. Delete it in Comments to send another.': 'סקיצה של הגרסה הזו כבר ממתינה. מחק אותה בתגובות כדי לשלוח אחרת.',
