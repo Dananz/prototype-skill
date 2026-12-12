@@ -738,25 +738,31 @@ export function partAt(mount: HTMLElement, group: Item, x: number, y: number, sk
   // The point as a point on the group's own element, where it is in the design.
   const px = r.left + (x - b.x) / b.w * r.width, py = r.top + (y - b.y) / b.h * r.height
   const on = (h: Element) => { const q = inkRect(h) ?? h.getBoundingClientRect(); return !!q.width && !!q.height && px >= q.left && px <= q.right && py >= q.top && py <= q.bottom }
+  // Parts already taken out (or hidden) are holes in the group's picture; the group itself is not.
+  // Only what was taken out of this group counts: a lifted group around it holds every part of it.
+  const holed = (h: Element) => [...skip].some(s => s !== node && node.contains(s) && s.contains(h))
   const found = new Set<HTMLElement>()
   for (const e of node.querySelectorAll('*')) {
-    // In a drawing, its parts (svgPart) and the drawing itself; elsewhere, what a click picks.
-    const h = e.namespaceURI === SVG ? svgPart(e) : designAt(mount, e)
-    // Parts already taken out (or hidden) are holes in the group's picture; the group itself is not.
-    // Only what was taken out of this group counts: a lifted group around it holds every part of it.
-    if (!h || h === node || found.has(h) || !node.contains(h) || [...skip].some(s => s !== node && node.contains(s) && s.contains(h))) continue
+    // In a drawing, its parts (svgPart: within the group, when the group is a drawing or a part of
+    // one) and the drawing itself; elsewhere, what a click picks.
+    const h: HTMLElement | null = e.namespaceURI === SVG ? svgPart(e, node.namespaceURI === SVG ? node : outerSvg(e)) : designAt(mount, e)
+    if (!h || h === node || found.has(h) || !node.contains(h) || holed(h)) continue
     if (on(h)) found.add(h)
   }
   const all = [...found]
   // A part picked deeper in a drawing than a click reaches is still under the point, if it is there.
-  if (sel && sel !== node && node.contains(sel) && (found.has(sel as HTMLElement) || (sel.namespaceURI === SVG && on(sel)))) {
-    if (!deeper) return sel as HTMLElement
-    // One level in: of what is in `sel` there, the outermost, and of those the one drawn on top. In a
-    // part of a drawing, its own parts (svgPart, within it).
-    const inner = sel.namespaceURI === SVG
-      ? [...new Set([...sel.querySelectorAll('*')].map(e => svgPart(e, sel)))].filter(h => h !== sel && on(h))
-      : all.filter(h => h !== sel && sel.contains(h))
-    return inner.filter(h => !inner.some(o => o !== h && o.contains(h))).at(-1) ?? sel as HTMLElement
+  const picked = sel && sel !== node && node.contains(sel) && (found.has(sel as HTMLElement) || (sel.namespaceURI === SVG && on(sel))) ? sel as HTMLElement : null
+  if (picked && !deeper) return picked
+  // One level in (from the part picked, or from a group that is a drawing or a part of one, where
+  // nothing is what a click picks): of what is in it there, the outermost, and of those the one drawn
+  // on top. In a drawing, its own parts (svgPart, within it).
+  const at = picked ?? (deeper && node.namespaceURI === SVG ? node : null)
+  if (at) {
+    const inner = at.namespaceURI === SVG
+      ? [...new Set([...at.querySelectorAll('*')].map(e => svgPart(e, at)))].filter(h => h !== at && on(h) && !holed(h))
+      : all.filter(h => h !== at && at.contains(h))
+    const top = inner.filter(h => !inner.some(o => o !== h && o.contains(h))).at(-1)
+    if (top || picked) return top ?? picked
   }
   return all.filter(h => h.namespaceURI !== SVG).at(-1) ?? all[0] ?? null
 }

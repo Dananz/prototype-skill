@@ -485,6 +485,51 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => i.el.tag)`), ['text'], 'a drag moves the part picked')
       await shot('21-drawing-part')
       await run(`document.__prototypeComments.sketch.cancel()`)
+      const restart = () => run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+      const mid = b => [b.x + b.w / 2, b.y + b.h / 2]
+      // Moved, a drawing is still gone into one level at a time: the flag in it, then its label.
+      await restart()
+      await dblAt(...mid(fd))
+      await page.drag(mid(fd), [mid(fd)[0], mid(fd)[1] + 60])
+      let fm = await boxOf('[data-sketch-item="s1"] .flag')
+      await dblAt(...mid(fm))
+      assert.deepEqual(await picked(), ['g', 's1'], 'a double-click on a moved drawing picks its part there')
+      await dblAt(...mid(fm))
+      assert.deepEqual(await picked(), ['text', 's1'], 'and the next one a part of that part')
+      await run(`document.__prototypeComments.sketch.cancel()`)
+      // A moved part of a drawing is gone into too.
+      await restart()
+      await dblAt(...mid(fd)); await dblAt(...mid(fd))
+      await page.drag(mid(fd), [mid(fd)[0], mid(fd)[1] + 60])
+      fm = await boxOf('[data-sketch-item="s1"]')
+      await dblAt(...mid(fm))
+      assert.deepEqual(await picked(), ['text', 's1'], 'a double-click on a moved part of a drawing picks the part in it')
+      await run(`document.__prototypeComments.sketch.cancel()`)
+      // A part moved within its moved group (it stays in it) is gone into once it is selected.
+      await restart()
+      await page.drag(gap, [gap[0] - 200, gap[1] + 200])
+      fm = await boxOf('[data-sketch-item="s1"] .flag')
+      await dblAt(...mid(fm))
+      const once = await picked()
+      await dblAt(...mid(fm))
+      assert.deepEqual([once, await picked()], [['svg', 's1'], ['g', 's1']], 'two double-clicks reach the flag in the moved row')
+      await page.drag(mid(fm), [mid(fm)[0] + 6, mid(fm)[1]])
+      assert.equal(await run(`return JSON.stringify(document.__prototypeComments.sketch.get().h.now.items.map(i => [i.el.tag, i.in ?? null]))`), '[["div",null],["g","s1"]]', 'the flag stayed in its row: ' + await run(`const st = await import('/shell/sketch/stage.ts'), c = document.__prototypeComments, m = c.mount(), [a, b] = c.sketch.get().h.now.items, na = st.findEl(m, a.el), nb = st.findEl(m, b.el); return JSON.stringify([a.to, b.to, !!na, !!nb, na && nb && na.contains(nb), b.el.selector, c.sketch.get().h.past.length])`))
+      await dblAt(mid(fm)[0] + 6, mid(fm)[1])
+      assert.deepEqual(await picked(), ['text', 's2'], 'a double-click on the selected part in a group goes into it')
+      await run(`document.__prototypeComments.sketch.cancel()`)
+      // A box dragged inside a drawing (Shift: it starts on the design) picks the parts it holds, and
+      // they move together.
+      await restart()
+      const k = pl.w / 160, from = [pl.x + 4 * k, pl.y + 2 * k], to = [pl.x + pl.w - 2 * k, pl.y + 50 * k]
+      await page.mouse('mousePressed', ...from, { clickCount: 1, buttons: 1, modifiers: 8 })
+      for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6, { buttons: 1, modifiers: 8 })
+      await page.mouse('mouseReleased', ...to, { clickCount: 1, modifiers: 8 })
+      assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'els' in s ? s.els.map(e => e.tag).sort().join() : JSON.stringify(s)`), 'circle,g', 'the box picked the dot and the flag')
+      const fl2 = await boxOf('.scope .flag')
+      await page.drag(mid(fl2), [mid(fl2)[0], mid(fl2)[1] + 120])
+      assert.equal(await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => i.el.tag + ':' + (i.to.y - i.el.rect.y > 50)).sort().join()`), 'circle:true,g:true', 'both moved together')
+      await run(`document.__prototypeComments.sketch.cancel()`)
     }
 
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.

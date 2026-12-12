@@ -72,12 +72,18 @@ into a clean, aligned, pixel-exact variant.
      selects the group. Dropped anywhere else, it is on its own. Its parts go with the group:
      hiding the group hides them (showing it shows them again), and a copy of the group comes
      with copies of them in the same places, carried by the copy.
-     A name chip on the selection says what it is (the component, and its text).
+     A name chip on the selection says what it is (the component, and its text). Each further
+     double-click goes one level deeper, also in a moved drawing or a moved part of one (the chart,
+     then a label group in it, then one label), and in a part already put back in its group once
+     that part is selected.
    - **Several at once:** drag a box on the page around the design (or Shift+drag from
      anywhere) to select what is wholly inside it: the outermost elements and pictures in the box,
      never an element together with one of its own parts. A row that only lays out components
      (it draws nothing and holds other components) is not picked itself: its components are, so a
-     box around three knobs selects the three knobs. Shift+click adds or takes out one part.
+     box around three knobs selects the three knobs. A box inside a drawing picks the parts of it
+     the box holds (dots, labels), and a box over part of a moved group picks the parts of it the
+     box holds, where its picture shows them (they stay in the group). Shift+click adds or takes
+     out one part.
      The chip says how many are selected. Dragging any of them moves them all, as one undo step;
      the arrow keys, Ctrl+D and Delete act on all of them. A part put back in a group that is also
      selected moves once, with the group. Each stays its own item in the request. The selection
