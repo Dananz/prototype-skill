@@ -20,7 +20,7 @@ const LAYER = 'data-sketch-layer'
 const SHEET = 'data-sketch-sheet'
 /** Properties a picture never copies: they would hide it, or place it as the original was placed. */
 // Not copied into a picture: what would hide it or play again in it.
-const SKIP = new Set(['visibility', 'pointer-events', 'transition', 'animation', 'animation-name'])
+const SKIP = new Set(['visibility', 'pointer-events'])
 // Not copied for the pictured element itself: where it sits in the page (the picture places it).
 // Its parts keep theirs, or a title's margin is lost and what is under it draws higher.
 const PLACE = new Set(['position', 'inset', 'top', 'left', 'right', 'bottom', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'translate', 'scale', 'rotate', 'transform', 'transform-origin', 'z-index'])
@@ -47,6 +47,28 @@ export function toPage(mount: HTMLElement, b: Box): Box {
 }
 
 type R = { left: number; top: number; right: number; bottom: number; width: number; height: number }
+const SVG = 'http://www.w3.org/2000/svg'
+/** An element drawn inside an <svg> (a shape, a group, its text), not the <svg> box itself. */
+const inSvg = (e: Element) => e.namespaceURI === SVG && e.parentElement?.namespaceURI === SVG
+/** The outermost <svg> an element is drawn in: the one that lays out as a box in the page. */
+export const outerSvg = (e: Element) => { let s = e; while (s.parentElement?.namespaceURI === SVG) s = s.parentElement; return s }
+/**
+ * What a double-click picks in a drawing: the outermost thing around `e` inside `within` (its <svg>,
+ * or a part picked in it) that is a part of it (a dot, a handle and its label), not a background or
+ * curve as big as half of it. Nothing but `within` itself when `e` is only that.
+ */
+export function svgPart(e: Element, within: Element = outerSvg(e)): HTMLElement {
+  // In the <svg>, a part is under half of it (a background or a curve is not); in a part, anything
+  // smaller than all of it is one (its own background is not).
+  const top = within, r = top.getBoundingClientRect(), whole = r.width * r.height * (top === outerSvg(top) ? 0.5 : 0.9)
+  let part: Element = top
+  for (let n: Element | null = e; n && n !== top; n = n.parentElement) {
+    if (['defs', 'clippath', 'mask', 'pattern', 'marker', 'symbol', 'lineargradient', 'radialgradient', 'filter'].includes(n.tagName.toLowerCase())) return top as HTMLElement
+    const q = n.getBoundingClientRect()
+    if (q.width >= 1 && q.height >= 1 && q.width * q.height < whole) part = n
+  }
+  return part as HTMLElement
+}
 const REPLACED = new Set(['img', 'svg', 'canvas', 'video', 'input', 'textarea', 'select', 'button', 'iframe', 'hr', 'picture', 'object', 'embed'])
 // A color that shows: not transparent, and not fully see-through (rgba(…, 0) or color(… / 0)).
 const seen = (c: string) => !!c && c !== 'transparent' && !/,\s*0\)$/.test(c) && !/\/\s*0\)$/.test(c)
@@ -70,6 +92,8 @@ const union = (a: R | null, b: R | null): R | null => !a ? b : !b ? a : (() => {
 export function inkRect(e: Element, shown = false): R | null {
   const own = e.getBoundingClientRect()
   if (!own.width && !own.height) return null
+  // A part of a drawing draws its whole box (a line, a curve, a dot).
+  if (inSvg(e)) return own
   if (drawsBox(e)) return own
   let ink: R | null = null
   for (const n of e.childNodes) {
@@ -158,18 +182,31 @@ const toHex = (v: string): string | null => {
   return `#${[m[1], m[2], m[3]].map(n => (+n).toString(16).padStart(2, '0')).join('')}`
 }
 
+/**
+ * An element's computed style, inline. Where the element itself is placed is the picture's to say
+ * (`root`), transitions would lag behind it as it follows the design, and an animation plays only
+ * when it loops (a spinner, a pulse): one that plays once has played out.
+ */
+function styleOf(o: Element, root: boolean): string {
+  const cs = o.ownerDocument.defaultView!.getComputedStyle(o)
+  const loops = cs.animationName !== 'none' && cs.animationIterationCount.includes('infinite')
+  let css = ''
+  for (let i = 0; i < cs.length; i++) {
+    const p = cs[i]
+    if (SKIP.has(p) || (root && PLACE.has(p)) || p.startsWith('transition') || (!loops && p.startsWith('animation'))) continue
+    css += `${p}:${cs.getPropertyValue(p)};`
+  }
+  return css
+}
+
 /** A picture of `el`: a deep copy with every node's computed style inline, and canvases drawn. */
 function picture(el: HTMLElement): HTMLElement {
   const win = el.ownerDocument.defaultView!
   const copy = el.cloneNode(true) as HTMLElement
+  // A part of a drawing is placed by the drawing (its transform is where it is in it).
+  const own = !inSvg(el)
   const walk = (o: Element, c: Element) => {
-    const cs = win.getComputedStyle(o)
-    let css = ''
-    for (let i = 0; i < cs.length; i++) {
-      const p = cs[i]
-      if (!SKIP.has(p) && !(o === el && PLACE.has(p))) css += `${p}:${cs.getPropertyValue(p)};`
-    }
-    ;(c as HTMLElement).style.cssText = css
+    ;(c as HTMLElement).style.cssText = styleOf(o, own && o === el)
     c.removeAttribute('id'); c.removeAttribute(HIDDEN); c.removeAttribute('data-shoot')
     if (o instanceof win.HTMLCanvasElement) {
       const cc = c as HTMLCanvasElement
@@ -387,26 +424,133 @@ function copyPicture(source: HTMLElement): HTMLElement {
   return copy
 }
 
+type Entry = {
+  id: string; node: HTMLElement; pic: HTMLElement; pristine: HTMLElement; memo: Memo; clone: HTMLElement; colors: string; recolor: Recolor[]; kind: Item['kind']
+  // A part of a drawing is drawn in an <svg> like its own (`wrap`); the picture goes in `holder`.
+  wrap: HTMLElement | null; holder: Element
+  // What it leaves empty (`holes`), and the nodes of the picture left empty for them.
+  holes: Element[]; blank: HTMLElement[]
+  at: { dx: number; dy: number; fw: number; fh: number; iw: number }
+  // The element as it changes: what changed since the last frame, or that it changed shape (`stale`).
+  watch: MutationObserver; changed: Map<Element, Set<string>>; stale: boolean
+}
+const KEEP_OUT = new Set(['style', 'id', 'inert', 'aria-hidden', 'data-shoot', HIDDEN, 'data-sketch-shot'])
+const strip = (e: Element) => { e.removeAttribute('id'); e.removeAttribute(HIDDEN); e.removeAttribute('data-shoot') }
+const canvasesIn = (e: Element) => e.tagName.toLowerCase() === 'canvas' ? [e as HTMLCanvasElement] : [...e.querySelectorAll('canvas')]
+
 /**
  * Shows a sketch on the design: hides what it lifted or took away and draws its pictures. Pictures
  * are made once per item and element and kept while their element stays the same node; only their
- * box, order and colors change as the user edits.
+ * box, order and colors change as the user edits. A picture follows its element as the design runs
+ * (a meter, a curve, a readout): what changes in the element changes in the picture the next frame,
+ * and its canvases are drawn again every frame.
  */
 export function createStage() {
-  const cache = new Map<string, { node: HTMLElement; pic: HTMLElement; pristine: HTMLElement; memo: Memo; clone: HTMLElement; colors: string; kind: Item['kind']; blank: HTMLElement[]; at: { dx: number; dy: number; fw: number; fh: number; iw: number } }>()
+  const cache = new Map<string, Entry>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
   let at: HTMLElement | null = null
+  let last: Sketch | null = null, raf = 0
   const off = (mount: HTMLElement | null) => {
     if (!mount) return
     mount.querySelector(`:scope > [${LAYER}]`)?.remove()
     if (mount.dataset.sketchPosition !== undefined) { mount.style.position = mount.dataset.sketchPosition; delete mount.dataset.sketchPosition }
     mount.ownerDocument.head.querySelector(`style[${SHEET}]`)?.remove()
   }
-  return {
+  const drop = (c: Entry) => { c.watch.disconnect(); c.pic.remove() }
+  const blankOut = (c: Entry) => {
+    for (const b of c.blank) b.style.visibility = ''
+    c.blank = []
+    for (const n of c.holes) {
+      const b = twin(c.node, c.clone, n)
+      if (b) { b.style.visibility = 'hidden'; c.blank.push(b) }
+    }
+  }
+  const schedule = () => { if (!raf && at && cache.size) raf = at.ownerDocument.defaultView!.requestAnimationFrame(tick) }
+  // What changed in an element, in its picture: attributes and text copied, its style read again.
+  const patch = (c: Entry, o: Element, what: Set<string>, restyled: Element[]) => {
+    const root = o === c.node && !inSvg(c.node)
+    for (const pic of c.clone === c.pristine ? [c.pristine] : [c.pristine, c.clone]) {
+      const t = o === c.node ? pic : twin(c.node, pic, o)
+      if (!t || t.tagName !== o.tagName) throw new Error('changed shape')
+      let attrs = false
+      for (const name of what) {
+        if (name === '#all-text') {
+          // Its text set whole (textContent): an element with nothing but text.
+          if (o.childElementCount || t.childElementCount) throw new Error('changed shape')
+          if (t.textContent !== o.textContent) t.textContent = o.textContent
+          continue
+        }
+        if (name === '#text') {
+          const on = o.childNodes, tn = t.childNodes
+          for (let i = 0; i < on.length; i++) if (on[i].nodeType === 3) {
+            if (tn[i]?.nodeType !== 3) throw new Error('changed shape')
+            if (tn[i].nodeValue !== on[i].nodeValue) tn[i].nodeValue = on[i].nodeValue
+          }
+          continue
+        }
+        attrs = true
+        if (KEEP_OUT.has(name)) continue
+        const v = o.getAttribute(name)
+        if (v === null) t.removeAttribute(name); else t.setAttribute(name, v)
+      }
+      if (!attrs) continue
+      // A drawing's attribute (a curve's d, a dot's cx, a fill) is a style of the same name: only
+      // that one is read again (a frame of a moving curve; all of them cost over ten times more).
+      // (Not on a group: what is in it inherits the attribute, a fill or a font size.)
+      const cs = o.namespaceURI === SVG && !o.childElementCount && !what.has('class') && !what.has('style') ? o.ownerDocument.defaultView!.getComputedStyle(o) : null
+      if (cs && [...what].every(n => n[0] === '#' || KEEP_OUT.has(n) || cs.getPropertyValue(n) !== '')) {
+        for (const n of what) if (n[0] !== '#' && !KEEP_OUT.has(n)) (t as HTMLElement).style.setProperty(n, cs.getPropertyValue(n))
+        if (pic === c.pristine) restyled.push(o)
+        continue
+      }
+      // A class or style can change how what is in it looks too.
+      const deep = true
+      const restyle = (a: Element, b: Element, top: boolean) => {
+        ;(b as HTMLElement).style.cssText = styleOf(a, top)
+        if (pic === c.pristine) restyled.push(a)
+        if (deep) for (let i = 0; i < a.children.length; i++) if (b.children[i]) restyle(a.children[i], b.children[i], false)
+      }
+      restyle(o, t, root)
+      if (o.tagName.toLowerCase() === 'input') (t as HTMLInputElement).value = (o as HTMLInputElement).value
+    }
+  }
+  const tick = () => {
+    raf = 0
+    let again = false, rebuild = false
+    for (const c of cache.values()) {
+      if (c.stale) { rebuild = true; continue }
+      if (c.changed.size) {
+        const restyled: Element[] = []
+        try { for (const [o, what] of c.changed) if (c.node.contains(o)) patch(c, o, what, restyled) } catch { c.stale = true; rebuild = true }
+        c.changed.clear()
+        if (c.stale) continue
+        // Recolored again where its style was read again; then what it leaves empty, again.
+        if (c.recolor.length && restyled.length) { for (const o of restyled) c.memo.delete(o); paint(c.clone, c.node, c.pristine, c.recolor, c.id, c.memo) }
+        blankOut(c)
+      }
+      const live = canvasesIn(c.node)
+      if (!live.length) continue
+      again = true
+      const made = canvasesIn(c.pristine), shown = c.clone === c.pristine ? [] : canvasesIn(c.clone)
+      live.forEach((o, i) => {
+        for (const cv of [made[i], shown[i]]) {
+          if (!cv) continue
+          if (cv.width !== o.width || cv.height !== o.height) { cv.width = o.width; cv.height = o.height }
+          const ctx = cv.getContext('2d')
+          try { if (ctx) { ctx.clearRect(0, 0, cv.width, cv.height); ctx.drawImage(o, 0, 0) } } catch { /* no drawable pixels */ }
+          if (cv === shown[i] && c.recolor.length) tint(cv, c.recolor)
+        }
+      })
+    }
+    if (rebuild && at && last) stage.show(at, last)
+    if (again) schedule()
+  }
+  const stage = {
     show(mount: HTMLElement, s: Sketch) {
       if (at && at !== mount) off(at)
       at = mount
+      last = s
       const layer = ensure(mount)
       const nowHidden = new Set<HTMLElement>()
       const keep = new Set<string>()
@@ -423,7 +567,7 @@ export function createStage() {
         keep.add(it.id)
         const colors = JSON.stringify(it.colors ?? [])
         let c = cache.get(it.id)
-        if (!c || c.node !== node) {
+        if (!c || c.node !== node || c.stale) {
           // A picture is taken of the element as it shows, not hidden.
           const was = node.hasAttribute(HIDDEN)
           if (was) node.removeAttribute(HIDDEN)
@@ -431,48 +575,92 @@ export function createStage() {
           if (was) node.setAttribute(HIDDEN, '')
           // The picture is the box of what the element draws; the element sits in it at its offset.
           const pic = mount.ownerDocument.createElement('div')
-          c?.pic.remove()
-          // Where the element sits in the box of what it draws: measured once, with the picture.
-          const full = node.getBoundingClientRect(), ink = inkRect(node) ?? full
-          c = { node, pic, pristine, memo: new Map(), clone: pristine, colors: '', kind: it.kind, blank: [], at: { dx: full.left - ink.left, dy: full.top - ink.top, fw: full.width, fh: full.height, iw: ink.width } }
-          cache.set(it.id, c)
+          if (c) drop(c)
+          // Where the element sits in the box of what it draws: measured once, with the picture. A
+          // part of a drawing sits in a copy of its <svg> (and of the groups it is in), as it does
+          // in the drawing.
+          const ink = inkRect(node) ?? node.getBoundingClientRect()
+          let full = node.getBoundingClientRect(), wrap: HTMLElement | null = null, holder: Element = pic
+          if (inSvg(node)) {
+            const top = outerSvg(node), win = mount.ownerDocument.defaultView!
+            full = top.getBoundingClientRect()
+            wrap = top.cloneNode(false) as HTMLElement
+            strip(wrap)
+            wrap.style.cssText = 'display:block;overflow:visible'
+            pic.appendChild(wrap)
+            holder = wrap
+            const around: Element[] = []
+            for (let n = node.parentElement; n && n !== top; n = n.parentElement) around.unshift(n)
+            for (const n of around) {
+              const g = n.cloneNode(false) as HTMLElement, cs = win.getComputedStyle(n)
+              strip(g)
+              g.style.cssText = ['transform', 'transform-origin', 'transform-box', 'opacity', 'filter', 'clip-path', 'mask'].map(p => `${p}:${cs.getPropertyValue(p)}`).join(';')
+              holder.appendChild(g)
+              holder = g
+            }
+          }
+          const id = it.id
+          const fresh: Entry = {
+            id, node, pic, pristine, memo: new Map(), clone: pristine, colors: '', recolor: [], kind: it.kind, wrap, holder, holes: [], blank: [],
+            at: { dx: full.left - ink.left, dy: full.top - ink.top, fw: full.width, fh: full.height, iw: ink.width },
+            changed: new Map(), stale: false,
+            watch: new (mount.ownerDocument.defaultView as typeof window).MutationObserver(recs => {
+              for (const r of recs) {
+                // Text set whole is text changed; anything else added or taken away changes its shape.
+                if (r.type === 'childList') {
+                  const text = (n: Node) => n.nodeType === 3
+                  if (![...r.addedNodes].every(text) || ![...r.removedNodes].every(text)) { fresh.stale = true; break }
+                  const el = r.target as Element
+                  fresh.changed.set(el, (fresh.changed.get(el) ?? new Set()).add('#all-text'))
+                  continue
+                }
+                const [el, what] = r.type === 'attributes' ? [r.target as Element, r.attributeName!] : [r.target.parentElement, '#text']
+                if (!el || what === HIDDEN || what === 'data-sketch-shot') continue
+                fresh.changed.set(el, (fresh.changed.get(el) ?? new Set()).add(what))
+              }
+              if (fresh.stale || fresh.changed.size) schedule()
+            }),
+          }
+          fresh.watch.observe(node, { subtree: true, attributes: true, characterData: true, childList: true })
+          c = fresh
+          cache.set(id, c)
         }
         if (c.colors !== colors) {
           // Copied once from the picture as it was made; recolored in place after that.
-          if (c.clone === c.pristine) { c.clone = copyPicture(c.pristine); c.pic.replaceChildren(c.clone); c.blank = [] }
-          paint(c.clone, node, c.pristine, it.colors ?? [], it.id, c.memo)
+          if (c.clone === c.pristine) { c.clone = copyPicture(c.pristine); c.holder.replaceChildren(c.clone); c.blank = [] }
+          c.recolor = it.colors ?? []
+          paint(c.clone, node, c.pristine, c.recolor, it.id, c.memo)
           c.colors = colors
         }
         const b = it.to!, r = it.el.rect
         const a = c.at, k = a.iw ? r.w / a.iw : 1
-        Object.assign(c.clone.style, { position: 'absolute', margin: '0', left: `${a.dx * k}px`, top: `${a.dy * k}px`, width: `${a.fw * k}px`, height: `${a.fh * k}px`, boxSizing: 'border-box' })
+        Object.assign((c.wrap ?? c.clone).style, { position: 'absolute', margin: '0', left: `${a.dx * k}px`, top: `${a.dy * k}px`, width: `${a.fw * k}px`, height: `${a.fh * k}px`, boxSizing: 'border-box' })
         Object.assign(c.pic.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${r.w}px`, height: `${r.h}px`, boxSizing: 'border-box', transformOrigin: '0 0', transform: `scale(${b.w / r.w}, ${b.h / r.h})` })
         c.pic.dataset.sketchItem = it.id
         layer.appendChild(c.pic)
       }
-      for (const [id, c] of cache) if (!keep.has(id)) { c.pic.remove(); cache.delete(id) }
+      for (const [id, c] of cache) if (!keep.has(id)) { drop(c); cache.delete(id) }
       // A part taken out of a moved group, or hidden in it, leaves its spot in the group's picture
       // empty. A copy is a picture of the element as it was, so it keeps its parts, except those put
       // back in it: they are drawn apart, where the copy carries them.
       for (const [id, c] of cache) {
-        for (const b of c.blank) b.style.visibility = ''
-        c.blank = []
-        for (const n of c.kind === 'move' ? nowHidden : partsIn.get(id) ?? []) {
-          if (n === c.node || !c.node.contains(n)) continue
-          const b = twin(c.node, c.clone, n)
-          if (b) { b.style.visibility = 'hidden'; c.blank.push(b) }
-        }
+        c.holes = [...c.kind === 'move' ? nowHidden : partsIn.get(id) ?? []].filter(n => n !== c.node && c.node.contains(n))
+        blankOut(c)
       }
       for (const n of hidden) if (!nowHidden.has(n)) n.removeAttribute(HIDDEN)
       for (const n of nowHidden) n.setAttribute(HIDDEN, '')
       hidden = nowHidden
+      schedule()
     },
     /** Takes all of it off the design: the variant is as it was. */
     clear(mount: HTMLElement | null) {
       for (const n of hidden) n.removeAttribute(HIDDEN)
       hidden = new Set()
-      for (const c of cache.values()) c.pic.remove()
+      for (const c of cache.values()) drop(c)
       cache.clear()
+      if (raf && at) at.ownerDocument.defaultView!.cancelAnimationFrame(raf)
+      raf = 0
+      last = null
       off(mount)
       if (at !== mount) off(at)
       at = null
@@ -484,6 +672,7 @@ export function createStage() {
       if (layer) layer.style.display = on ? 'none' : ''
     },
   }
+  return stage
 }
 export type Stage = ReturnType<typeof createStage>
 
@@ -529,24 +718,38 @@ function twin(from: Element, pic: Element, node: Element): HTMLElement | null {
 
 /**
  * The part of a moved group under a page point: the smallest element inside the group's element
- * whose box, as the group's picture draws it, holds the point.
+ * whose box, as the group's picture draws it, holds the point. A drawing (an <svg>) and its parts
+ * are gone into one at a time, from `sel`, the part picked now: `deeper` (a double-click) picks the
+ * next one in it, else `sel` stays picked while the point is on it.
  */
-export function partAt(mount: HTMLElement, group: Item, x: number, y: number, skip: Set<Element> = new Set()): HTMLElement | null {
+export function partAt(mount: HTMLElement, group: Item, x: number, y: number, skip: Set<Element> = new Set(), sel: Element | null = null, deeper = false): HTMLElement | null {
   const node = findEl(mount, group.el)
   if (!node || !group.to) return null
   const b = toPage(mount, group.to), r = inkRect(node) ?? node.getBoundingClientRect()
   // The point as a point on the group's own element, where it is in the design.
   const px = r.left + (x - b.x) / b.w * r.width, py = r.top + (y - b.y) / b.h * r.height
-  let best: HTMLElement | null = null
+  const on = (h: Element) => { const q = inkRect(h) ?? h.getBoundingClientRect(); return !!q.width && !!q.height && px >= q.left && px <= q.right && py >= q.top && py <= q.bottom }
+  const found = new Set<HTMLElement>()
   for (const e of node.querySelectorAll('*')) {
-    const h = designAt(mount, e)
+    // In a drawing, its parts (svgPart) and the drawing itself; elsewhere, what a click picks.
+    const h = e.namespaceURI === SVG ? svgPart(e) : designAt(mount, e)
     // Parts already taken out (or hidden) are holes in the group's picture; the group itself is not.
     // Only what was taken out of this group counts: a lifted group around it holds every part of it.
-    if (!h || h === node || !node.contains(h) || [...skip].some(s => s !== node && node.contains(s) && s.contains(h))) continue
-    const q = inkRect(h) ?? h.getBoundingClientRect()
-    if (q.width && q.height && px >= q.left && px <= q.right && py >= q.top && py <= q.bottom) best = h
+    if (!h || h === node || found.has(h) || !node.contains(h) || [...skip].some(s => s !== node && node.contains(s) && s.contains(h))) continue
+    if (on(h)) found.add(h)
   }
-  return best
+  const all = [...found]
+  // A part picked deeper in a drawing than a click reaches is still under the point, if it is there.
+  if (sel && sel !== node && node.contains(sel) && (found.has(sel as HTMLElement) || (sel.namespaceURI === SVG && on(sel)))) {
+    if (!deeper) return sel as HTMLElement
+    // One level in: of what is in `sel` there, the outermost, and of those the one drawn on top. In a
+    // part of a drawing, its own parts (svgPart, within it).
+    const inner = sel.namespaceURI === SVG
+      ? [...new Set([...sel.querySelectorAll('*')].map(e => svgPart(e, sel)))].filter(h => h !== sel && on(h))
+      : all.filter(h => h !== sel && sel.contains(h))
+    return inner.filter(h => !inner.some(o => o !== h && o.contains(h))).at(-1) ?? sel as HTMLElement
+  }
+  return all.filter(h => h.namespaceURI !== SVG).at(-1) ?? all[0] ?? null
 }
 
 /**
@@ -602,6 +805,7 @@ export function designAt(mount: HTMLElement, el: Element | null): HTMLElement | 
 function paintsAt(e: Element, px: number, py: number, skip: Set<Element>): boolean {
   if (skip.has(e)) return false
   const r = e.getBoundingClientRect(), on = px >= r.left && px <= r.right && py >= r.top && py <= r.bottom
+  if (inSvg(e)) return on
   if (on && drawsBox(e)) return true
   for (const n of e.childNodes) {
     if (n.nodeType === 3 && n.textContent!.trim()) {

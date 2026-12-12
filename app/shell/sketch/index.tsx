@@ -14,7 +14,7 @@ import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
 import { adopt, attach, commit, changed, cut, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
-import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, partAt, rootOf, scaleOf, targetsOf, toPage } from './stage'
+import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, outerSvg, partAt, rootOf, scaleOf, svgPart, targetsOf, toPage } from './stage'
 import { snapEdges, snapMove, type Gap, type Guide } from './guides'
 
 
@@ -586,19 +586,18 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     return { x: o.left + r.left * f, y: o.top + r.top * f, w: r.width * f, h: r.height * f }
   }
   // What is under a page point: a picture of the sketch first, then the design.
+  // The element of the page under a page point, under the sketch's own layer.
+  const rawAt = (x: number, y: number): Element | null => {
+    const v = host.view?.()
+    if (v?.at) return v.at(x, y)?.el ?? null
+    const o = over.current
+    if (o) o.style.pointerEvents = 'none'
+    try { return document.elementFromPoint(x, y) } finally { if (o) o.style.pointerEvents = '' }
+  }
   const under = (x: number, y: number): { item: Item } | { node: HTMLElement; el: El } | null => {
     const it = itemAtPoint(api.get().h.now.items, m, x, y)
     if (it) return { item: it }
-    const v = host.view?.()
-    let el: Element | null = null
-    if (v?.at) el = v.at(x, y)?.el ?? null
-    else {
-      const o = over.current
-      if (o) o.style.pointerEvents = 'none'
-      el = document.elementFromPoint(x, y)
-      if (o) o.style.pointerEvents = ''
-    }
-    const node = designAt(m, el)
+    const node = designAt(m, rawAt(x, y))
     if (!node) return null
     const elOfNode = elOf(m, node)
     return elOfNode ? { node, el: elOfNode } : null
@@ -615,16 +614,29 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     it.kind !== 'hide' && (e.ctrlKey || e.metaKey || api.groupOf(api.get().sel)?.id === it.id)
   // A double-click on a moved group goes in, to the part under the pointer. (A pointerdown carries no
   // click count in Chrome, so this is the dblclick that follows the second click.)
+  // The part picked now in a group, if any: a double-click goes on into it.
+  const pickedIn = (it: Item) => { const sel = api.get().sel; return sel && !isMany(sel) && 'el' in sel && sel.inside === it.id ? findEl(m, sel.el) : null }
   const dbl = (e: { clientX: number; clientY: number }) => {
     if (api.get().sending || api.get().sent) return
     const it = itemAtPoint(api.get().h.now.items, m, e.clientX, e.clientY)
+    // In a drawing on the design (an <svg>, which a click picks with what it is in), a double-click
+    // picks the drawing alone, and then the part of it under the pointer, and on into that part.
+    if (!it) {
+      const raw = rawAt(e.clientX, e.clientY)
+      if (!raw || raw.namespaceURI !== 'http://www.w3.org/2000/svg' || !designAt(m, raw)) return
+      const sel = api.get().sel, top = outerSvg(raw)
+      const now = sel && !isMany(sel) && 'el' in sel && !sel.inside ? findEl(m, sel.el) : null
+      const el = elOf(m, (now && now.namespaceURI === 'http://www.w3.org/2000/svg' && now.contains(raw) ? svgPart(raw, now) : top) as HTMLElement)
+      if (el) api.select({ el })
+      return
+    }
     // A part put back in its group (or a copy's) is its own picture: going in selects it.
     if (it?.in) { api.select({ item: it.id }); return }
     if (!it || it.kind === 'hide') return
     // One of a saved group (Ctrl+G) selected as the whole group: a double-click picks that one.
     const sel = api.get().sel
     if (it.set && setOf(api.get().h.now, it.id).length > 1 && !(sel && !isMany(sel) && 'item' in sel && sel.item === it.id)) { api.select({ item: it.id }); return }
-    const part = partAt(m, it, e.clientX, e.clientY, holes(it))
+    const part = partAt(m, it, e.clientX, e.clientY, holes(it), pickedIn(it), true)
     const el = part && elOf(m, part)
     if (el) api.select({ el, inside: it.id })
   }
@@ -748,9 +760,18 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       drag.current = { id: null, el: null, start, from: null, base: s.h, handle: null, moved: false, k, many: { pick: widen([one]), lifted: null, ids: [] } }
       return
     }
+    // A part of a drawing picked by a double-click (`dbl`) stays picked, and a drag moves it, while
+    // the pointer is on it: a click alone picks the drawing with what it is in.
+    if (!('item' in hit) && sel && !isMany(sel) && 'el' in sel && !sel.inside) {
+      const n = findEl(m, sel.el), raw = rawAt(e.clientX, e.clientY)
+      if (n && raw && n !== hit.node && hit.node.contains(n) && n.contains(raw)) {
+        drag.current = { id: null, el: sel.el, start, from: null, base: s.h, handle: null, moved: false, k }
+        return
+      }
+    }
     if ('item' in hit && enter(hit.item, e)) {
       // A part of a moved group: chosen where the group's picture shows it.
-      const part = partAt(m, hit.item, e.clientX, e.clientY, holes(hit.item))
+      const part = partAt(m, hit.item, e.clientX, e.clientY, holes(hit.item), pickedIn(hit.item))
       const el = part && elOf(m, part)
       if (el) {
         api.select({ el, inside: hit.item.id })

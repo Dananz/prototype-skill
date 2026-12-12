@@ -227,7 +227,9 @@ line, how far it moved, its size change, and any copy, hide or recolor.
 ## Later
 
 - **v2:** smart guides and spacing hints while dragging (edges, centers, equal gaps, as in Figma;
-  done: `app/shell/sketch/guides.ts`, Alt turns them off), a stretch resize for containers, editing
+  done: `app/shell/sketch/guides.ts`, Alt turns them off), pictures that keep running as the
+  design does (done: a picture follows its element's changes each frame, and looping animations
+  play), double-click into a drawing's parts (done: `svgPart` in `stage.ts`), a stretch resize for containers, editing
   text in place.
 - **v3:** adding parts that are not on the page from the variant's own components (an extra knob
   with a new label), and phone editing.
