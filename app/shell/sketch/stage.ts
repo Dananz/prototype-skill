@@ -138,7 +138,7 @@ function ensure(mount: HTMLElement) {
   if (!sheet) {
     sheet = d.createElement('style')
     sheet.setAttribute(SHEET, '')
-    sheet.textContent = `[${HIDDEN}]{visibility:hidden!important}[${LAYER}]{position:absolute;pointer-events:none;overflow:visible;z-index:2147483000}[${LAYER}]>*{position:absolute;margin:0;box-sizing:border-box}`
+    sheet.textContent = `[${HIDDEN}]{visibility:hidden!important}[${LAYER}]{position:absolute;pointer-events:none;overflow:visible;z-index:2147483000}[${LAYER}]>*{position:absolute;margin:0;box-sizing:border-box}[${LAYER}][data-sketch-still] *{animation-play-state:paused!important}`
     d.head.appendChild(sheet)
   }
   let layer = mount.querySelector<HTMLElement>(`:scope > [${LAYER}]`)
@@ -441,16 +441,17 @@ const canvasesIn = (e: Element) => e.tagName.toLowerCase() === 'canvas' ? [e as 
 /**
  * Shows a sketch on the design: hides what it lifted or took away and draws its pictures. Pictures
  * are made once per item and element and kept while their element stays the same node; only their
- * box, order and colors change as the user edits. A picture follows its element as the design runs
- * (a meter, a curve, a readout): what changes in the element changes in the picture the next frame,
- * and its canvases are drawn again every frame.
+ * box, order and colors change as the user edits. Once the sketch is done (`live`), a picture
+ * follows its element as the design runs (a meter, a curve, a readout): what changes in the element
+ * changes in the picture the next frame, and its canvases are drawn again every frame. While it is
+ * edited, pictures stand still, their animations paused, so dragging stays smooth.
  */
 export function createStage() {
   const cache = new Map<string, Entry>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
   let at: HTMLElement | null = null
-  let last: Sketch | null = null, raf = 0
+  let last: Sketch | null = null, raf = 0, live = false
   const off = (mount: HTMLElement | null) => {
     if (!mount) return
     mount.querySelector(`:scope > [${LAYER}]`)?.remove()
@@ -466,7 +467,7 @@ export function createStage() {
       if (b) { b.style.visibility = 'hidden'; c.blank.push(b) }
     }
   }
-  const schedule = () => { if (!raf && at && cache.size) raf = at.ownerDocument.defaultView!.requestAnimationFrame(tick) }
+  const schedule = () => { if (live && !raf && at && cache.size) raf = at.ownerDocument.defaultView!.requestAnimationFrame(tick) }
   // What changed in an element, in its picture: attributes and text copied, its style read again.
   const patch = (c: Entry, o: Element, what: Set<string>, restyled: Element[]) => {
     const root = o === c.node && !inSvg(c.node)
@@ -517,6 +518,7 @@ export function createStage() {
   }
   const tick = () => {
     raf = 0
+    if (!live) return
     let again = false, rebuild = false
     for (const c of cache.values()) {
       if (c.stale) { rebuild = true; continue }
@@ -543,15 +545,21 @@ export function createStage() {
         }
       })
     }
-    if (rebuild && at && last) stage.show(at, last)
+    if (rebuild && at && last) stage.show(at, last, live)
     if (again) schedule()
   }
   const stage = {
-    show(mount: HTMLElement, s: Sketch) {
+    show(mount: HTMLElement, s: Sketch, running = false) {
       if (at && at !== mount) off(at)
       at = mount
       last = s
       const layer = ensure(mount)
+      // Running again (done): each picture is taken again as its element is now, then followed.
+      if (running !== live) {
+        live = running
+        for (const c of cache.values()) if (live) c.stale = true; else { c.watch.disconnect(); c.changed.clear() }
+      }
+      layer.toggleAttribute('data-sketch-still', !live)
       const nowHidden = new Set<HTMLElement>()
       const keep = new Set<string>()
       // The nodes of the parts put back in each group: the group's copies draw them apart, too.
@@ -621,7 +629,7 @@ export function createStage() {
               if (fresh.stale || fresh.changed.size) schedule()
             }),
           }
-          fresh.watch.observe(node, { subtree: true, attributes: true, characterData: true, childList: true })
+          if (live) fresh.watch.observe(node, { subtree: true, attributes: true, characterData: true, childList: true })
           c = fresh
           cache.set(id, c)
         }
@@ -660,6 +668,7 @@ export function createStage() {
       cache.clear()
       if (raf && at) at.ownerDocument.defaultView!.cancelAnimationFrame(raf)
       raf = 0
+      live = false
       last = null
       off(mount)
       if (at !== mount) off(at)

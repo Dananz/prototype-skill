@@ -436,26 +436,27 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       await run(`document.__prototypeComments.sketch.cancel()`)
     }
 
-    // A picture follows what it was taken of as the design runs: the readout counts on and the dot
-    // moves in it, and a spinner keeps spinning.
+    // While the sketch is edited, a picture stands still (dragging stays smooth): the readout and
+    // the dot stop, the spinner pauses. Done, it follows what it was taken of as the design runs: the
+    // readout counts on, the dot moves, text a script writes whole changes in place, the spinner spins.
     {
-      await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
-      const sc = await boxOf('.scope .count')
-      await page.drag([sc.x + sc.w / 2, sc.y + sc.h / 2], [sc.x + sc.w / 2 + 40, sc.y + sc.h / 2 + 300])
-      const read = () => run(`const p = document.__prototypeComments.mount().querySelector('[data-sketch-item="s1"]'); return p ? p.textContent : null`)
-      const a = await read(); await new Promise(r => setTimeout(r, 400)); const b = await read()
-      assert.ok(a !== null && b !== null && a !== b, `the readout's picture counts on: ${a} then ${b}`)
-      await run(`document.__prototypeComments.sketch.cancel()`)
       await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
       // Picked by the gap between the drawing and the readout, which is the row's own.
       const pl = await boxOf('.scope .plot'), gap = [pl.x + pl.w + 8, pl.y + pl.h / 2]
       await page.drag(gap, [gap[0] - 200, gap[1] + 200])
       assert.equal(await run(`const it = document.__prototypeComments.sketch.get().h.now.items[0], p = it && document.__prototypeComments.mount().querySelector('[data-sketch-item="' + it.id + '"]'); return it && p ? it.el.tag + ':' + !!p.querySelector('circle') : null`), 'div:true', 'the row was picked')
-      const live = await run(`const p = document.__prototypeComments.mount().querySelector('[data-sketch-item="s1"]')
-        const cx = () => p.querySelector('circle').getAttribute('cx'), a = cx(), raw = p.querySelector('.raw'), was = raw.textContent
-        await new Promise(r => setTimeout(r, 300))
-        return [a !== cx(), getComputedStyle(p.querySelector('.spin')).animationName, raw.isConnected && raw.textContent !== was]`)
-      assert.deepEqual(live, [true, 'spin', true], 'the dot moves in the picture, the spinner spins, and text written whole changes in place')
+      const watch = () => run(`const p = document.__prototypeComments.mount().querySelector('[data-sketch-item="s1"]')
+        const read = () => [p.querySelector('.count').textContent, p.querySelector('circle').getAttribute('cx'), p.querySelector('.raw')]
+        const a = read()
+        await new Promise(r => setTimeout(r, 400))
+        const b = read()
+        return [a[0] !== b[0], a[1] !== b[1], b[2].isConnected && a[2] === b[2], getComputedStyle(p.querySelector('.spin')).animationName, getComputedStyle(p.querySelector('.spin')).animationPlayState]`)
+      assert.deepEqual(await watch(), [false, false, true, 'spin', 'paused'], 'while editing, the picture stands still')
+      await run(`[...document.querySelectorAll('[data-sketch-bar] button')].find(b => b.textContent === 'Done').click()`)
+      assert.deepEqual(await watch(), [true, true, true, 'spin', 'running'], 'done, the picture runs with the design')
+      await run(`document.__prototypeComments.sketch.cancel()`)
+      await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+      await page.drag(gap, [gap[0] - 200, gap[1] + 200])
       // A double-click goes into the drawing in the moved row, then into the dot in it; the dot is
       // taken out of the picture and moved alone.
       const dblAt = async (x, y) => { for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, x, y, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 }) }

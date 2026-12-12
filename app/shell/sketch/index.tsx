@@ -92,7 +92,8 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
   let picking: { base: History; lifted: History['now']; id: string } | null = null
   // The last color the picker sent, drawn at the next frame (`recolorFlush`).
   let tinting: [string, string] | null = null, tintFrame = 0
-  const draw = () => { const m = mount(); if (m && (state.on || state.kept)) stage.show(m, state.h.now) }
+  // Pictures run with the design only once the sketch is done: while it is edited they stand still.
+  const draw = () => { const m = mount(); if (m && (state.on || state.kept)) stage.show(m, state.h.now, state.kept && !state.on) }
   /** One edit, as one step of undo. */
   const apply = (h: History, sel?: Sel) => {
     if (locked()) return
