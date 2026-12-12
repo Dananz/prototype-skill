@@ -13,7 +13,7 @@ type and risk within the brief.
 
 ## Build, verify, finish
 
-1. Read the selected guide at the path the parent passed, the brief JSON, and `data.ts` (if present—shared pure domain data, read-only) in **one** command.
+1. Read the selected guide, the applicable interaction build guides the parent passed, the brief JSON, and `data.ts` (if present, shared pure domain data, read-only) in **one** command. If the direction introduces another interaction, check the [Interaction guides](../SKILL.md#interaction-guides-read-only-when-the-task-matches) table for its build and QA references. Read any interaction QA guide when verifying that interaction.
 2. Write `src/protos/<slug>/<letter>.tsx` complete and clean in one pass (valid JSX, importing `./data` if provided, `font()` from `../../fonts`, Phosphor icons, Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, working interactions). Where an image will land later, draw a clean placeholder shape using `image()`.
 3. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run design-qa.md questions 1, 5, and 7, fix any issue, and run `proto done <slug>/<letter>`. Where matching a reference, loop on `proto compare`.
 

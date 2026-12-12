@@ -193,5 +193,100 @@
       "#8a847a",
       "#7a8296"
     ]
+  },
+  "emil-design-eng": {
+    "repository": "emilkowalski/skills",
+    "revision": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+    "directory": "skills/emil-design-eng",
+    "license": "../../LICENSE",
+    "entry": "references/emil-design-eng.md",
+    "files": [],
+    "edits": [
+      {
+        "file": "entry.md",
+        "heading": [
+          "Design Engineering"
+        ],
+        "override": "guide.md"
+      }
+    ],
+    "label": "Emil Kowalski Design Engineering",
+    "preferInstalled": true
+  },
+  "gestures": {
+    "repository": "emilkowalski/skills",
+    "revision": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+    "directory": "skills/gestures",
+    "license": "../../LICENSE",
+    "entry": "references/gestures.md",
+    "files": [],
+    "edits": [
+      {
+        "file": "entry.md",
+        "heading": [
+          "Gesture-Driven UI"
+        ],
+        "override": "guide.md"
+      }
+    ],
+    "label": "Gesture-Driven UI",
+    "preferInstalled": true
+  },
+  "mobile-native": {
+    "repository": "emilkowalski/skills",
+    "revision": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+    "directory": "skills/mobile-native",
+    "license": "../../LICENSE",
+    "entry": "references/mobile-native.md",
+    "files": [],
+    "edits": [
+      {
+        "file": "entry.md",
+        "heading": [
+          "Feeling Native On Mobile"
+        ],
+        "override": "guide.md"
+      }
+    ],
+    "label": "Native-feeling mobile web UI",
+    "preferInstalled": true
+  },
+  "interrupt-ui": {
+    "repository": "emilkowalski/skills",
+    "revision": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+    "directory": "skills/interrupt-ui",
+    "license": "../../LICENSE",
+    "entry": "references/interrupt-ui.md",
+    "files": [],
+    "edits": [
+      {
+        "file": "entry.md",
+        "heading": [
+          "Interrupting UI"
+        ],
+        "override": "guide.md"
+      }
+    ],
+    "label": "Interruptible UI",
+    "preferInstalled": true
+  },
+  "break-ui": {
+    "repository": "emilkowalski/skills",
+    "revision": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+    "directory": "skills/break-ui",
+    "license": "../../LICENSE",
+    "entry": "references/break-ui.md",
+    "files": [],
+    "edits": [
+      {
+        "file": "entry.md",
+        "heading": [
+          "Breaking UI"
+        ],
+        "override": "guide.md"
+      }
+    ],
+    "label": "UI Stress Testing",
+    "preferInstalled": true
   }
 }

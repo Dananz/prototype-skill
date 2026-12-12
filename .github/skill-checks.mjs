@@ -223,6 +223,17 @@ test('installed and bundled selection, workflow preferences, invalid or ambiguou
   put('.codex/skills/frontend-design/SKILL.md', '# Same public ID\n')
   assert.throws(() => selectSkill(root, { ...opts, choice: 'frontend-design' }), /ambiguous/)
   assert.equal(selectSkill(root, { ...opts, choice: 'host:frontend-design' }).source, 'installed')
+  for (const id of ['emil-design-eng', 'gestures', 'mobile-native', 'interrupt-ui', 'break-ui']) {
+    assert.equal(selectSkill(root, { ...opts, choice: id }).key, `prototype:${id}`)
+    put(`fake-home/.agents/skills/${id}/SKILL.md`, '# Installed Emil guide\n')
+    assert.equal(selectSkill(root, { ...opts, choice: id }).key, `host:${id}`)
+    assert.equal(selectSkill(root, { ...opts, choice: `prototype:${id}` }).key, `prototype:${id}`)
+  }
+  put('.prototypes/skills.json', { designSkill: 'emil-design-eng', polishSkill: 'gestures' })
+  assert.equal(selectSkill(root, { ...opts, workflow: 'design' }).key, 'host:emil-design-eng')
+  assert.equal(selectSkill(root, { ...opts, workflow: 'polish' }).key, 'host:gestures')
+  put('.codex/skills/gestures/SKILL.md', '# Second installed copy\n')
+  assert.throws(() => selectSkill(root, { ...opts, choice: 'gestures' }), /ambiguous/)
   put('.prototypes/skills.json', { designSkill: 'missing', polishSkill: false, skills: { other: '.gemini/skills/one-off/SKILL.md' } })
   assert.match(selectSkill(root, { ...opts, workflow: 'design' }).warning, /missing.*Using frontend-design/)
   assert.match(selectSkill(root, { ...opts, workflow: 'polish' }).warning, /Invalid skill choice.*Using unslop/)
@@ -374,13 +385,19 @@ test('fast paths keep optional skill bodies out of discovery and ordinary edits'
   const read = file => readFileSync(join(repo, file), 'utf8')
   const skill = read('SKILL.md')
   assert.match(skill, /Generic polish and cleanup follow normal edits/)
-  assert.match(skill, /Load a guide only for genuinely new directions after Current/)
+  assert.match(skill, /Load a design guide only for genuinely new directions after Current/)
   assert.match(skill, /Critic \+ Round 1[\s\S]*Round 2 \+ Finish/)
   assert.doesNotMatch(skill.slice(skill.indexOf('## Comments & Edits'), skill.indexOf('## New Prototype Flow')), /proto skill|proto polish/)
   assert.doesNotMatch(read('references/current-match.md').split('## 1.')[0], /frontend-design\.md|unslop/)
   const nativeEntries = readdirSync(join(repo, 'vendor'), { recursive: true }).filter(path => /(?:^|[\\/])skill\.md$/i.test(path))
   assert.deepEqual(nativeEntries, [], 'vendored inputs never register as separate host skills')
   const catalog = JSON.parse(read('app/skill-catalog.json'))
+  const defaults = Object.values(JSON.parse(read('app/skill-defaults.json')))
+  const interactionRoutes = skill.split('### Interaction guides')[1].split('\n---')[0]
+  for (const id of ['emil-design-eng', 'gestures', 'mobile-native', 'interrupt-ui', 'break-ui']) {
+    assert.ok(interactionRoutes.includes(catalog[id].entry))
+    assert.ok(!defaults.includes(id), `${id} must be read only for its interaction trigger`)
+  }
   for (const { entry } of Object.values(catalog)) {
     assert.doesNotMatch(read(entry), /^---\nname:/)
     assert.doesNotMatch(entry, /upstream|overrides|SKILL\.md/)
