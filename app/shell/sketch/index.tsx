@@ -13,8 +13,8 @@ import { climb } from '../comments/dom'
 import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
-import { adopt, attach, commit, changed, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
-import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
+import { adopt, attach, commit, changed, cut, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
+import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
 
 
 /**
@@ -89,6 +89,8 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
   let opening = 0
   const locked = () => state.sending || state.sent
   let picking: { base: History; lifted: History['now']; id: string } | null = null
+  // The last color the picker sent, drawn at the next frame (`recolorFlush`).
+  let tinting: [string, string] | null = null, tintFrame = 0
   const draw = () => { const m = mount(); if (m && (state.on || state.kept)) stage.show(m, state.h.now) }
   /** One edit, as one step of undo. */
   const apply = (h: History, sel?: Sel) => {
@@ -182,8 +184,10 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       const s = state.sel
       if (locked() || !s || isMany(s)) return [h, null]
       if ('item' in s) return [h, s.item]
-      const [next, id] = api.lift(h.now, s.el, api.groupOf(s))
-      return [{ ...h, now: next }, id]
+      // A part picked in a moved group stays in it (moves with it), as one dragged and dropped there does.
+      const g = api.groupOf(s)
+      const [next, id] = api.lift(h.now, s.el, g)
+      return [{ ...h, now: g ? attach(next, id, g.id) : next }, id]
     },
     /**
      * The end of a drag: one undo step. `group` is where a dropped part now belongs: a group's id
@@ -217,6 +221,9 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
      * over it, and moves with it where it still sits on it (`adopt`).
      */
     lift(now: Sketch, el: El, group?: Item | null): [Sketch, string] {
+      // A part of a copy is another copy, of the part; the design's element stays where it is.
+      const part = group?.kind === 'copy' ? cut(now, el, group) : null
+      if (part) return part
       const fresh = !now.items.some(i => i.kind !== 'copy' && i.kind !== 'hide' && i.el.selector === el.selector)
       const [next, id] = lift(now, el, group)
       const m = mount(), node = fresh && m ? findEl(m, el) : null
@@ -305,14 +312,40 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
     /** While the color picker moves: drawn, no undo step. `recolorEnd` makes the one step. */
     recolorLive(from: string, to: string) {
       if (locked()) return
-      if (!picking) { const [h, id] = api.liftSel(); if (!id) return; picking = { base: state.h, lifted: h.now, id } }
-      api.liveNow(recolor(picking.lifted, picking.id, from, to))
-      set({ sel: { item: picking.id } })
+      // The picker can close with no change event (back to the color it opened with): a pick left from
+      // then is not this one when the selection or the history moved on since.
+      const sel = state.sel
+      if (picking && (state.h.past !== picking.base.past || !(sel && 'item' in sel && sel.item === picking.id))) {
+        if (state.h.now !== picking.lifted && state.h.past === picking.base.past) api.recolorEnd()
+        else picking = null
+      }
+      if (!picking) {
+        const [h, id] = api.liftSel()
+        if (!id) return
+        picking = { base: state.h, lifted: h.now, id }
+        // Lifted and selected at once, so the next input of this pick finds it as it left it.
+        if (h.now !== state.h.now) api.liveNow(h.now)
+        if (!(state.sel && 'item' in state.sel && state.sel.item === id)) set({ sel: { item: id } })
+      }
+      // The picker sends many inputs a frame: only the last one in a frame is drawn.
+      tinting = [from, to]
+      tintFrame ||= requestAnimationFrame(api.recolorFlush)
+    },
+    recolorFlush() {
+      cancelAnimationFrame(tintFrame); tintFrame = 0
+      const p = picking, c = tinting
+      tinting = null
+      if (!p || !c) return
+      api.liveNow(recolor(p.lifted, p.id, c[0], c[1]))
+      if (!(state.sel && 'item' in state.sel && state.sel.item === p.id)) set({ sel: { item: p.id } })
     },
     recolorEnd() {
+      api.recolorFlush()
       const p = picking
       picking = null
       if (p && state.h.now !== p.lifted) apply(commit(p.base, state.h.now), { item: p.id })
+      // No color changed: the lift made for the pick is taken back.
+      else if (p && p.lifted !== p.base.now && state.h.past === p.base.past) { api.liveNow(p.base.now); set({ sel: null }) }
     },
     parent() {
       const s = state.sel, m = mount()
@@ -562,7 +595,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   // The group a part is chosen in: Ctrl+click goes in (a double-click too, `dbl`), and a click stays
   // in while a part of it is selected.
   const enter = (it: Item, e: { ctrlKey: boolean; metaKey: boolean }) =>
-    it.kind === 'move' && (e.ctrlKey || e.metaKey || api.groupOf(api.get().sel)?.id === it.id)
+    it.kind !== 'hide' && (e.ctrlKey || e.metaKey || api.groupOf(api.get().sel)?.id === it.id)
   // A double-click on a moved group goes in, to the part under the pointer. (A pointerdown carries no
   // click count in Chrome, so this is the dblclick that follows the second click.)
   const dbl = (e: { clientX: number; clientY: number }) => {
@@ -570,8 +603,11 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     const it = itemAtPoint(api.get().h.now.items, m, e.clientX, e.clientY)
     // A part put back in its group (or a copy's) is its own picture: going in selects it.
     if (it?.in) { api.select({ item: it.id }); return }
-    if (it?.kind !== 'move') return
-    const part = partAt(m, it, e.clientX, e.clientY, taken())
+    if (!it || it.kind === 'hide') return
+    // One of a saved group (Ctrl+G) selected as the whole group: a double-click picks that one.
+    const sel = api.get().sel
+    if (it.set && setOf(api.get().h.now, it.id).length > 1 && !(sel && !isMany(sel) && 'item' in sel && sel.item === it.id)) { api.select({ item: it.id }); return }
+    const part = partAt(m, it, e.clientX, e.clientY, holes(it))
     const el = part && elOf(m, part)
     if (el) api.select({ el, inside: it.id })
   }
@@ -651,6 +687,8 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   }
   // The design nodes of lifted or hidden items: their spots in a group's picture are empty.
   const taken = () => new Set(s.h.now.items.filter(i => i.kind !== 'copy').map(i => findEl(m, i.el)).filter(Boolean) as Element[])
+  // What a group's picture draws empty: a moved group, what was lifted off the design; a copy, its own holes.
+  const holes = (it: Item) => it.kind === 'copy' ? holesOf(api.get().h.now.items, m, it) : taken()
   // The moved group a dragged part would go back in: one whose element holds the part's, under its centre.
   const dropOf = (id: string, not: Set<string> = new Set()): Item | null => {
     const now = api.get().h.now.items, it = now.find(i => i.id === id)
@@ -695,7 +733,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     }
     if ('item' in hit && enter(hit.item, e)) {
       // A part of a moved group: chosen where the group's picture shows it.
-      const part = partAt(m, hit.item, e.clientX, e.clientY, taken())
+      const part = partAt(m, hit.item, e.clientX, e.clientY, holes(hit.item))
       const el = part && elOf(m, part)
       if (el) {
         api.select({ el, inside: hit.item.id })
@@ -736,7 +774,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
         const p = hoverPoint.current
         if (!p || api.get().sending || api.get().sent) return
         const hit = under(p.x, p.y)
-        const part = hit && 'item' in hit && hit.item.kind === 'move' && (group?.id === hit.item.id || p.inside) ? partAt(m, hit.item, p.x, p.y, taken()) : null
+        const part = hit && 'item' in hit && hit.item.kind !== 'hide' && (group?.id === hit.item.id || p.inside) ? partAt(m, hit.item, p.x, p.y, holes(hit.item)) : null
         const el = part && elOf(m, part)
         setHover(hit ? local('item' in hit ? toPage(m, el ? inside(hit.item, el.rect) : around(hit.item)) : pageBoxOfEl(hit.node)) : null)
       })
@@ -857,10 +895,14 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
 const BTN = 'grid size-8 shrink-0 place-items-center rounded-lg text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 disabled:opacity-35 disabled:hover:bg-transparent dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white'
 const SEP = <span className="mx-0.5 h-5 w-px shrink-0 bg-black/10 dark:bg-white/10" />
 
+/** How many colors show in the bar before the rest go under "+n". */
+const FEW = 6
+
 function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string }) {
   const note = useRef<HTMLTextAreaElement>(null)
   const pick = useRef<HTMLInputElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [more, setMore] = useState(false)
   useLayoutEffect(() => { if (s.asking) note.current?.focus() }, [s.asking])
   const m = api.mount()
   const sel = s.sel
@@ -878,12 +920,17 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
     p.addEventListener('change', end)
     return () => p.removeEventListener('change', end)
   }, [api, hasColors])
+  useEffect(() => setMore(false), [el?.selector])
   const shownColor = (c: string) => item?.colors?.find(x => x.from === c)?.to ?? c
   // A group's hidden parts are not counted apart: showing the group shows them.
   const hidden = s.h.now.items.filter(i => i.kind === 'hide' && !s.h.now.items.some(g => g.id === i.in && g.kind === 'hide'))
   const any = changed(s.h.now)
   const pending = api.pending()
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
+  // The first few colors show in the bar; the rest open below it (no scrollbar in the bar).
+  const swatch = (c: string) => <button key={c} data-sketch-color={c} onClick={() => { setEditing(c); const p = pick.current; if (p) { p.value = shownColor(c); p.click() } }}
+    aria-label={t('Change color {c}', { c })} title={t('Change this color')}
+    className="size-5 shrink-0 rounded-full ring-1 ring-inset ring-black/15 dark:ring-white/20" style={{ background: shownColor(c) }} />
 
   if (s.sent) return (
     <div role="status" onPointerDown={stop} className="absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-black/10 bg-white px-3 py-2 text-[13px] font-medium shadow-lg dark:border-white/10 dark:bg-zinc-900">
@@ -905,10 +952,14 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
         <button className={BTN} data-sketch-act="ungroup" onClick={() => api.ungroup()} disabled={!api.inSaved(sel)} aria-label={t('Ungroup')} title={t('Ungroup (Ctrl+Shift+G)')}><Icon name="ungroup" /></button>
         <button className={BTN} onClick={() => api.order(-1)} disabled={!sel || many} aria-label={t('Send backward')} title={t('Send backward ([)')}><Icon name="shrink" /></button>
         <button className={BTN} onClick={() => api.order(1)} disabled={!sel || many} aria-label={t('Bring forward')} title={t('Bring forward (])')}><Icon name="layers" /></button>
-        {colors.length > 0 && <>{SEP}<span data-sketch-colors className="flex max-w-[172px] items-center gap-1 overflow-x-auto px-1 [scrollbar-width:thin]" title={t('Every color it shows. A canvas is recolored by tint; a WebGL canvas cannot be.')}>
-          {colors.map(c => <button key={c} data-sketch-color={c} onClick={() => { setEditing(c); const p = pick.current; if (p) { p.value = shownColor(c); p.click() } }}
-            aria-label={t('Change color {c}', { c })} title={t('Change this color')}
-            className="size-5 shrink-0 rounded-full ring-1 ring-inset ring-black/15 dark:ring-white/20" style={{ background: shownColor(c) }} />)}
+        {colors.length > 0 && <>{SEP}<span data-sketch-colors className="relative flex items-center gap-1 px-1" title={t('Every color it shows. A canvas is recolored by tint; a WebGL canvas cannot be.')}>
+          {colors.slice(0, FEW).map(swatch)}
+          {colors.length > FEW && <button data-sketch-more onClick={() => setMore(!more)} aria-expanded={more}
+            className="h-5 shrink-0 rounded-full px-1.5 text-[11px] font-medium text-zinc-600 ring-1 ring-inset ring-black/15 hover:bg-zinc-900/5 dark:text-zinc-300 dark:ring-white/20 dark:hover:bg-white/10"
+            title={t('More colors')}>+{colors.length - FEW}</button>}
+          {more && colors.length > FEW && <span data-sketch-more-colors className="absolute left-0 top-[calc(100%+10px)] z-10 grid grid-cols-6 gap-1.5 rounded-xl border border-black/10 bg-white p-2 shadow-lg dark:border-white/10 dark:bg-zinc-900">
+            {colors.slice(FEW).map(swatch)}
+          </span>}
           <input ref={pick} type="color" className="sr-only" tabIndex={-1} aria-hidden="true"
             onChange={e => { if (editing) api.recolorLive(editing, e.target.value.toLowerCase()) }} />
         </span></>}
