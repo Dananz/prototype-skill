@@ -1,7 +1,27 @@
 {
+  "break-ui": {
+    "entry": "references/break-ui.md",
+    "label": "UI Stress Testing"
+  },
+  "emil-design-eng": {
+    "entry": "references/emil-design-eng.md",
+    "label": "Emil Kowalski Design Engineering"
+  },
   "frontend-design": {
     "entry": "references/frontend-design.md",
     "label": "frontend-design"
+  },
+  "gestures": {
+    "entry": "references/gestures.md",
+    "label": "Gesture-Driven UI"
+  },
+  "interrupt-ui": {
+    "entry": "references/interrupt-ui.md",
+    "label": "Interruptible UI"
+  },
+  "mobile-native": {
+    "entry": "references/mobile-native.md",
+    "label": "Native-feeling mobile web UI"
   },
   "unslop": {
     "entry": "vendor/unslop/guide.md",

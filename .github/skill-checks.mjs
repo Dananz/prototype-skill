@@ -374,13 +374,19 @@ test('fast paths keep optional skill bodies out of discovery and ordinary edits'
   const read = file => readFileSync(join(repo, file), 'utf8')
   const skill = read('SKILL.md')
   assert.match(skill, /Generic polish and cleanup follow normal edits/)
-  assert.match(skill, /Load a guide only for genuinely new directions after Current/)
+  assert.match(skill, /Load a design guide only for genuinely new directions after Current/)
   assert.match(skill, /Critic \+ Round 1[\s\S]*Round 2 \+ Finish/)
   assert.doesNotMatch(skill.slice(skill.indexOf('## Comments & Edits'), skill.indexOf('## New Prototype Flow')), /proto skill|proto polish/)
   assert.doesNotMatch(read('references/current-match.md').split('## 1.')[0], /frontend-design\.md|unslop/)
   const nativeEntries = readdirSync(join(repo, 'vendor'), { recursive: true }).filter(path => /(?:^|[\\/])skill\.md$/i.test(path))
   assert.deepEqual(nativeEntries, [], 'vendored inputs never register as separate host skills')
   const catalog = JSON.parse(read('app/skill-catalog.json'))
+  const defaults = Object.values(JSON.parse(read('app/skill-defaults.json')))
+  const interactionRoutes = skill.split('### Interaction guides')[1].split('\n---')[0]
+  for (const id of ['emil-design-eng', 'gestures', 'mobile-native', 'interrupt-ui', 'break-ui']) {
+    assert.ok(interactionRoutes.includes(catalog[id].entry))
+    assert.ok(!defaults.includes(id), `${id} must be read only for its interaction trigger`)
+  }
   for (const { entry } of Object.values(catalog)) {
     assert.doesNotMatch(read(entry), /^---\nname:/)
     assert.doesNotMatch(entry, /upstream|overrides|SKILL\.md/)

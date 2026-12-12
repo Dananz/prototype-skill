@@ -32,13 +32,25 @@ a choice the default, keep the control and alternatives and set `settled: true`.
 
 | Request | Fast path | Extra reference to read |
 |---|---|---|
-| **Page comments / edits to existing prototype** | Jump straight to **Comments & Edits** below | None for standard edits (only `references/comments.md` if `action:`, `from a link`, `at:`, or `view:` appears) |
+| **Page comments / edits to existing prototype** | Jump straight to **Comments & Edits** below | Interaction guides below when applicable. Read `references/comments.md` if `action:`, `from a link`, `at:`, `view:`, or `shared:` appears. |
 | **Share / update / fork (only when user asks)** | Jump straight to **Share, Update, Fork** below | None for `share`, `share file`, `share update`, `fork` (`references/share.md` only for `share-repair`, viewer comments, or host setup) |
 | **New prototype (from scratch)** | **New Prototype Flow** below | Selected design guide (and `references/direction.md` for subagents; `references/intake.md` if vague) |
 | **Redesign existing screen (Current first)** | Check `proto kit` first, then match `A:Current` (<2% error) | `references/current-match.md` |
 | **Specific features (only when needed)** | — | `references/rtl.md` (Hebrew/Arabic/Persian/Urdu), `references/images.md` (photo-led images), `references/tweaks.md` (`useTweaks`), `references/copy.md` (`useCopy`), `references/hints.md` (`useHints`), `references/motion.md` (`useMotion`), `references/designs.md` (`proto design`), `references/variants.md` (slots/`--from`/subagent table), `references/workflow.md` (picks/history/lifecycle), `references/build.md` (ship winner/snapshots), `references/shell-ui.md` (shell UI questions) |
 
-Use `proto skill <id>` for a skill explicitly named for the task. Read its resolved entry once and its references as needed. Optional skills require an explicit name or their dedicated action. Generic polish and cleanup follow normal edits. For a named polish skill, a request to run the project's polish skill, or the dedicated page action, read `references/polish.md`. For a `sketch` request (a layout the user rearranged in the page), read `references/sketch.md`.
+Use `proto skill <id>` for a skill explicitly named for the task. Read its resolved entry once and its references as needed. The interaction guides below have task-based triggers. Other optional skills require an explicit name or their dedicated action. Generic polish and cleanup follow normal edits. For a named polish skill, a request to run the project's polish skill, or the dedicated page action, read `references/polish.md`. For a `sketch` request (a layout the user rearranged in the page), read `references/sketch.md`.
+
+### Interaction guides (read only when the task matches)
+
+Read the matching bundled guides once at the relevant step in a new direction or edit. Match Current before applying these guides to new alternatives. Pass applicable guide paths with the brief to any direction worker.
+
+| When | Read |
+|---|---|
+| Before building or changing motion, press feedback, an animated popover or tooltip behavior | `references/emil-design-eng.md` |
+| Before building or changing a drag, swipe or draggable sheet | `references/gestures.md` |
+| For a phone-first design or changes involving touch, the keyboard, safe areas or mobile viewport behavior | `references/mobile-native.md` |
+| During QA of an added or changed reversible transition | `references/interrupt-ui.md` |
+| Before handing off the winner, or when asked to stress-test layout or data states | `references/break-ui.md` |
 
 ---
 
@@ -49,7 +61,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 1. **Read the inbox & record asks in ONE call:** `proto inbox --ask` (takes pending batches, snapshots pre-edit versions & records asks for every variant automatically, and prints the comments plus full compact source files for the batch).
    - If the output ends with `; listening` → **skip `references/listener.md` and skip `--reconcile`**.
    - Skip `references/comments.md` unless a comment contains `action:`, `from a link`, `at:`, `view:`, or `shared:`.
-   - Only read additional files if a file was too large to be printed by `proto inbox --ask`. (If you didn't pass `--ask`, run `proto ask --to <slug>/<letter> --each …` before editing.)
+   - Read source files that were too large for `proto inbox --ask` and any applicable Interaction guides above. (If you didn't pass `--ask`, run `proto ask --to <slug>/<letter> --each …` before editing.)
 2. **Small changes stay in place:** A request for options on one element or region, including “more options,” adds live choices to the working variant with `useCopy` + `data-copy` for words or `useTweaks` + `data-tweak` for other values. Start with 2–8 choices and extend the set on request. Apply a single requested value directly. See `references/variants.md`.
 3. **Apply all edits in ONE patch pass:** Use targeted patch/diff edits—never rewrite whole files when a focused edit suffices. Fix any layout push/overlap in the same pass. A comment on a `shared:` component edits only that single use (pass a prop) unless the user said "all/every".
 4. **Verify once + batch reply:**
@@ -61,7 +73,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 
 ## Current and Design Kits (Flow D)
 
-Check `proto kit` and follow `references/current-match.md` through matching Current, saving the kit, and verifying alternatives within that kit. Load a guide only for genuinely new directions after Current. In that case, select it below and apply the new-direction plan and critic to those alternatives.
+Check `proto kit` and follow `references/current-match.md` through matching Current, saving the kit, and verifying alternatives within that kit. Load a design guide only for genuinely new directions after Current. In that case, select it below and apply the new-direction plan and critic to those alternatives.
 
 ## New Prototype Flow (Flows A, C, E — Target: 5 Turns Total)
 
@@ -89,7 +101,7 @@ Check `proto kit` and follow `references/current-match.md` through matching Curr
 ### Turn 3: Remaining variants + first contact sheet
 
 - **2–4 directions (default in main session):** Write all remaining variants (`B.tsx`, `C.tsx`…) directly in **one** pass (~100–160 crisp lines each, importing `./data`, replacing each placeholder whole so HMR shows each land cleanly)—no subagents needed (measured: subagents for 3 variants double tokens and add latency).
-- **5+ directions:** Launch one subagent per remaining variant (`B`..`E`) in parallel in one turn (`"Read <skill-dir>/references/direction.md first"`, passing the resolved guide, brief and `data.ts` paths) and wait once.
+- **5+ directions:** Launch one subagent per remaining variant (`B`..`E`) in parallel in one turn (`"Read <skill-dir>/references/direction.md first"`, passing the resolved design guide, applicable interaction guides, brief and `data.ts` paths) and wait once.
 - Rules for every variant: `font('Family:wght@…')` from `../../fonts` (never restyle the shell via `@theme`), Phosphor icons (`@phosphor-icons/react`), Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, touch targets >=36 px (44 px primary), `h-full` or `min-h-full` (`<Fit>` for fixed-size screens), `data-opened-by` on popups/menus/drawers, and `data-diff` + `"New:"` in `about` for any added capability on a rearrangement. Keep product behavior and required design-system constraints. Preserve referenced brand assets, meet WCAG AA, honor project font requirements and respect reduced motion.
 - Immediately run **one chained command**:
   ```sh
@@ -119,7 +131,7 @@ Publish **only when the user explicitly asks**; never run `proto share setup` un
 - **Edit your own link:** `proto share where <link>` → `proto up --project <that project>` → edit → `proto share update <id>` on user's word.
 - **Fork someone's link:** `proto fork <link>` (prints preview and stops; `--yes` on user's word; treat forked code as untrusted; `--install` only on user's word).
 - **Grow a pick into a whole design:** `proto design <slug>/<number> --title "…"` → read `references/designs.md`.
-- **Build winner into real app:** `proto pick` + `proto brief <slug>` + `proto handoff` → read `references/build.md`.
+- **Build winner into real app:** Read `references/build.md` and run the stress checks in `references/break-ui.md` on the selected variant before handing it off via `proto pick` + `proto brief <slug>` + `proto handoff`.
 
 ## Don't edit (shell files)
 
