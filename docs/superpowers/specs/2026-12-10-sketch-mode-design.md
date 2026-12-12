@@ -54,7 +54,9 @@ into a clean, aligned, pixel-exact variant.
    - **Move:** drag it, or use the arrow keys (1 px, Shift for 10 px).
    - **Resize:** corner handles scale the element, so a knob stays round and its drawing stays
      sharp; the aspect ratio is kept unless Shift is held. The handle in the middle of an edge
-     changes that side only (width or height).
+     changes that side only (width or height). On a selection under 24 px in a direction, the
+     edge handles of that direction are left out, so they do not cover what they would resize. A
+     part resized inside its moved group stays in it.
    - **Duplicate:** Ctrl+D or the toolbar. The copy lands 16 px down and right of the original.
    - **Hide:** Delete or the toolbar. The toolbar counts hidden parts and shows the last one again.
    - **Order:** `[` and `]`, or the toolbar, send backward or bring forward.

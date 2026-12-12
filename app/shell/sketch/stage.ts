@@ -69,6 +69,15 @@ export function svgPart(e: Element, within: Element = outerSvg(e)): HTMLElement 
   }
   return part as HTMLElement
 }
+const SHAPES = new Set(['rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path'])
+/** Whether a shape of a drawing shows nothing (no fill and no stroke): a hit area, not a part. */
+export function unseenShape(e: Element): boolean {
+  if (e.namespaceURI !== SVG || !SHAPES.has(e.tagName.toLowerCase())) return false
+  const cs = e.ownerDocument.defaultView!.getComputedStyle(e), zero = (v: string) => parseFloat(v) === 0
+  const fill = seen(cs.fill) && cs.fill !== 'none' && !zero(cs.fillOpacity)
+  const stroke = seen(cs.stroke) && cs.stroke !== 'none' && !zero(cs.strokeOpacity) && !zero(cs.strokeWidth)
+  return zero(cs.opacity) || (!fill && !stroke)
+}
 const REPLACED = new Set(['img', 'svg', 'canvas', 'video', 'input', 'textarea', 'select', 'button', 'iframe', 'hr', 'picture', 'object', 'embed'])
 // A color that shows: not transparent, and not fully see-through (rgba(…, 0) or color(… / 0)).
 const seen = (c: string) => !!c && c !== 'transparent' && !/,\s*0\)$/.test(c) && !/\/\s*0\)$/.test(c)
@@ -746,7 +755,7 @@ export function partAt(mount: HTMLElement, group: Item, x: number, y: number, sk
     // In a drawing, its parts (svgPart: within the group, when the group is a drawing or a part of
     // one) and the drawing itself; elsewhere, what a click picks.
     const h: HTMLElement | null = e.namespaceURI === SVG ? svgPart(e, node.namespaceURI === SVG ? node : outerSvg(e)) : designAt(mount, e)
-    if (!h || h === node || found.has(h) || !node.contains(h) || holed(h)) continue
+    if (!h || h === node || found.has(h) || !node.contains(h) || holed(h) || unseenShape(h)) continue
     if (on(h)) found.add(h)
   }
   const all = [...found]
@@ -759,7 +768,7 @@ export function partAt(mount: HTMLElement, group: Item, x: number, y: number, sk
   const at = picked ?? (deeper && node.namespaceURI === SVG ? node : null)
   if (at) {
     const inner = at.namespaceURI === SVG
-      ? [...new Set([...at.querySelectorAll('*')].map(e => svgPart(e, at)))].filter(h => h !== at && on(h) && !holed(h))
+      ? [...new Set([...at.querySelectorAll('*')].map(e => svgPart(e, at)))].filter(h => h !== at && on(h) && !holed(h) && !unseenShape(h))
       : all.filter(h => h !== at && at.contains(h))
     const top = inner.filter(h => !inner.some(o => o !== h && o.contains(h))).at(-1)
     if (top || picked) return top ?? picked

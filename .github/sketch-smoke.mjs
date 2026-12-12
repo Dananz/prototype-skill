@@ -38,6 +38,8 @@ function Scope() {
     <svg className="plot" width="160" height="80" viewBox="0 0 160 80">
       <rect width="160" height="80" fill="#151922" />
       <circle className="dot" cx={20 + (n % 100)} cy="40" r="6" fill="#e8b04a" />
+      <rect className="tab" x="114" y="3" width="44" height="20" rx="4" fill="#1b2030" />
+      <rect className="hit" x="110" y="0" width="50" height="26" fill="none" />
       <g className="flag"><rect x="120" y="6" width="34" height="14" rx="3" fill="#2a3040" /><text x="124" y="17" fontSize="10" fill="#e6e9ef">GAIN</text></g>
     </svg>
     <span className="count" style={{ fontSize: 12 }}>{n}</span>
@@ -513,8 +515,9 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       const once = await picked()
       await dblAt(...mid(fm))
       assert.deepEqual([once, await picked()], [['svg', 's1'], ['g', 's1']], 'two double-clicks reach the flag in the moved row')
+      assert.equal(await run(`return !!document.elementFromPoint(${mid(fm)[0]}, ${mid(fm)[1]})?.closest('[data-sketch-handle]')`), false, 'no resize handle covers a small part')
       await page.drag(mid(fm), [mid(fm)[0] + 6, mid(fm)[1]])
-      assert.equal(await run(`return JSON.stringify(document.__prototypeComments.sketch.get().h.now.items.map(i => [i.el.tag, i.in ?? null]))`), '[["div",null],["g","s1"]]', 'the flag stayed in its row: ' + await run(`const st = await import('/shell/sketch/stage.ts'), c = document.__prototypeComments, m = c.mount(), [a, b] = c.sketch.get().h.now.items, na = st.findEl(m, a.el), nb = st.findEl(m, b.el); return JSON.stringify([a.to, b.to, !!na, !!nb, na && nb && na.contains(nb), b.el.selector, c.sketch.get().h.past.length])`))
+      assert.equal(await run(`return JSON.stringify(document.__prototypeComments.sketch.get().h.now.items.map(i => [i.el.tag, i.in ?? null]))`), '[["div",null],["g","s1"]]', 'the flag stayed in its row')
       await dblAt(mid(fm)[0] + 6, mid(fm)[1])
       assert.deepEqual(await picked(), ['text', 's2'], 'a double-click on the selected part in a group goes into it')
       await run(`document.__prototypeComments.sketch.cancel()`)
@@ -525,10 +528,10 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       await page.mouse('mousePressed', ...from, { clickCount: 1, buttons: 1, modifiers: 8 })
       for (let i = 1; i <= 6; i++) await page.mouse('mouseMoved', from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6, { buttons: 1, modifiers: 8 })
       await page.mouse('mouseReleased', ...to, { clickCount: 1, modifiers: 8 })
-      assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'els' in s ? s.els.map(e => e.tag).sort().join() : JSON.stringify(s)`), 'circle,g', 'the box picked the dot and the flag')
+      assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'els' in s ? s.els.map(e => e.tag).sort().join() : JSON.stringify(s)`), 'circle,g,rect', 'the box picked the dot, the flag and the tab under it (not the unseen hit area)')
       const fl2 = await boxOf('.scope .flag')
       await page.drag(mid(fl2), [mid(fl2)[0], mid(fl2)[1] + 120])
-      assert.equal(await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => i.el.tag + ':' + (i.to.y - i.el.rect.y > 50)).sort().join()`), 'circle:true,g:true', 'both moved together')
+      assert.equal(await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => i.el.tag + ':' + (i.to.y - i.el.rect.y > 50)).sort().join()`), 'circle:true,g:true,rect:true', 'they moved together')
       await run(`document.__prototypeComments.sketch.cancel()`)
     }
 

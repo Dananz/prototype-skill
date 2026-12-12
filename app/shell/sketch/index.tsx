@@ -14,7 +14,7 @@ import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
 import { adopt, attach, commit, changed, cut, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
-import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, outerSvg, partAt, rootOf, scaleOf, svgPart, targetsOf, toPage } from './stage'
+import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, outerSvg, partAt, rootOf, scaleOf, svgPart, targetsOf, toPage, unseenShape } from './stage'
 import { snapEdges, snapMove, type Gap, type Guide } from './guides'
 
 
@@ -689,7 +689,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     const svg = (c: Element) => c.namespaceURI === 'http://www.w3.org/2000/svg' && !NOT_PARTS.has(c.tagName.toLowerCase())
     const walk = (e: Element, box: (c: Element) => Box) => {
       for (const c of e.children) {
-        if (!(html(c) || svg(c)) || skip.has(c) || c.hasAttribute('data-sketch-layer')) continue
+        if (!(html(c) || svg(c)) || skip.has(c) || c.hasAttribute('data-sketch-layer') || unseenShape(c)) continue
         const b = box(c)
         const el = holds(b) && (svg(c) || !layout(c as HTMLElement)) && elOf(m, c as HTMLElement)
         if (el) out.push({ el })
@@ -878,7 +878,9 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       d.moved = true
       // The first move lifts a design element off the design: the drag is one undo step with it.
       if (!d.id && d.el) {
-        const [now, id] = api.lift(api.get().h.now, d.el, d.inside)
+        // A part resized in its group stays in it (a part dragged is put where it is dropped, `up`).
+        const [lifted, id] = api.lift(api.get().h.now, d.el, d.inside)
+        const now = d.handle && d.inside ? attach(lifted, id, d.inside.id) : lifted
         if (now.items.length > 200) {
           api.settle(d.base, now, null)
           drag.current = null
@@ -992,7 +994,8 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       {group?.to && (() => { const g = local(toPage(m, group.to)); return <div data-sketch-group className="pointer-events-none absolute rounded-[2px] outline-dashed outline-1 outline-sky-500/80" style={{ left: g.x, top: g.y, width: g.w, height: g.h }} /> })()}
       {selBox && <div data-sketch-sel className="pointer-events-none absolute ring-2 ring-sky-500" style={{ left: selBox.x, top: selBox.y, width: selBox.w, height: selBox.h }}>
         {selEl && <span data-sketch-name className="absolute -top-6 left-0 max-w-[260px] truncate whitespace-nowrap rounded bg-sky-500 px-1.5 py-0.5 text-[11px] font-medium leading-4 text-white">{label(selEl)}</span>}
-        {HANDLES.map(hd => <span key={hd} data-sketch-handle={hd} onPointerDown={e => down(e, hd)}
+        {/* On a small selection the edge handles would cover it: only its corners scale it. */}
+        {HANDLES.filter(hd => hd.length === 2 || (hd === 'n' || hd === 's' ? selBox.h : selBox.w) >= 24).map(hd => <span key={hd} data-sketch-handle={hd} onPointerDown={e => down(e, hd)}
           className={`pointer-events-auto absolute size-2.5 rounded-[2px] border border-sky-500 bg-white ${HANDLE_AT[hd]}`} />)}
       </div>}
       <Bar api={api} s={s} agent={host.agentName?.() ?? 'Agent'} />
