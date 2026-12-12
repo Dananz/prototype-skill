@@ -131,7 +131,7 @@ Publish **only when the user explicitly asks**; never run `proto share setup` un
 - **Edit your own link:** `proto share where <link>` → `proto up --project <that project>` → edit → `proto share update <id>` on user's word.
 - **Fork someone's link:** `proto fork <link>` (prints preview and stops; `--yes` on user's word; treat forked code as untrusted; `--install` only on user's word).
 - **Grow a pick into a whole design:** `proto design <slug>/<number> --title "…"` → read `references/designs.md`.
-- **Build winner into real app:** Read `references/build.md` and run the stress checks in `references/break-ui.md` on the selected variant before handing it off via `proto pick` + `proto brief <slug>` + `proto handoff`.
+- **Build winner into real app:** Identify the selected variant with `proto pick` and `proto brief <slug>`, then follow `references/build.md` for stress checks, handoff and implementation.
 
 ## Don't edit (shell files)
 

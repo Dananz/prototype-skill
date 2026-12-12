@@ -210,7 +210,8 @@
         "override": "guide.md"
       }
     ],
-    "label": "Emil Kowalski Design Engineering"
+    "label": "Emil Kowalski Design Engineering",
+    "preferInstalled": true
   },
   "gestures": {
     "repository": "emilkowalski/skills",
@@ -228,7 +229,8 @@
         "override": "guide.md"
       }
     ],
-    "label": "Gesture-Driven UI"
+    "label": "Gesture-Driven UI",
+    "preferInstalled": true
   },
   "mobile-native": {
     "repository": "emilkowalski/skills",
@@ -246,7 +248,8 @@
         "override": "guide.md"
       }
     ],
-    "label": "Native-feeling mobile web UI"
+    "label": "Native-feeling mobile web UI",
+    "preferInstalled": true
   },
   "interrupt-ui": {
     "repository": "emilkowalski/skills",
@@ -264,7 +267,8 @@
         "override": "guide.md"
       }
     ],
-    "label": "Interruptible UI"
+    "label": "Interruptible UI",
+    "preferInstalled": true
   },
   "break-ui": {
     "repository": "emilkowalski/skills",
@@ -282,6 +286,7 @@
         "override": "guide.md"
       }
     ],
-    "label": "UI Stress Testing"
+    "label": "UI Stress Testing",
+    "preferInstalled": true
   }
 }

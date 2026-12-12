@@ -4,7 +4,8 @@ Part of the prototype skill: SKILL.md links here, and `proto` is the command SKI
 
 ## 7. Only if asked: build it
 
-When the request says to implement the winner (the picked variant), start with
+When implementing the winner from chat or the page's Build action, read
+[`break-ui.md`](break-ui.md) and run its stress checks on the picked variant. Then run
 
 ```
 proto handoff <slug>/<letter>

@@ -20,7 +20,8 @@ function registration(id, spec) {
     || (spec.directory !== '.' && !safePath(spec.directory)) || !safePath(spec.entry) || !spec.entry.endsWith('.md')
     || (spec.entry !== `references/${id}.md` && !spec.entry.startsWith(`vendor/${id}/`))
     || posix.basename(spec.entry).toLowerCase() === 'skill.md' || spec.entry.includes('/upstream/')
-    || typeof spec.label !== 'string' || !spec.label.trim() || /[\r\n]/.test(spec.label)) throw new Error(`${id}: invalid registration`)
+    || typeof spec.label !== 'string' || !spec.label.trim() || /[\r\n]/.test(spec.label)
+    || (spec.preferInstalled !== undefined && typeof spec.preferInstalled !== 'boolean')) throw new Error(`${id}: invalid registration`)
   const license = posix.normalize(posix.join(spec.directory, spec.license))
   if (!safePath(license)) throw new Error(`${id}: invalid upstream license path`)
   const localLicense = posix.basename(license)
@@ -146,7 +147,8 @@ async function refreshUnlocked({ root = repo, mode = 'check', chosen = [], revis
     }
     return [id, spec, sources]
   })
-  const nextCatalog = Buffer.from(json(Object.fromEntries(entries.map(([id, { entry, label }]) => [id, { entry, label }]))))
+  const nextCatalog = Buffer.from(json(Object.fromEntries(entries.map(([id, { entry, label, preferInstalled }]) =>
+    [id, { entry, label, ...(preferInstalled ? { preferInstalled } : {}) }]))))
   const defaults = JSON.parse(asText(read('app/skill-defaults.json')))
   for (const [workflow, id] of Object.entries(defaults)) {
     if (!idPattern.test(workflow) || !Object.hasOwn(specs, id)) throw new Error(`${workflow}: invalid default skill ${id}`)

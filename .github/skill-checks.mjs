@@ -223,6 +223,17 @@ test('installed and bundled selection, workflow preferences, invalid or ambiguou
   put('.codex/skills/frontend-design/SKILL.md', '# Same public ID\n')
   assert.throws(() => selectSkill(root, { ...opts, choice: 'frontend-design' }), /ambiguous/)
   assert.equal(selectSkill(root, { ...opts, choice: 'host:frontend-design' }).source, 'installed')
+  for (const id of ['emil-design-eng', 'gestures', 'mobile-native', 'interrupt-ui', 'break-ui']) {
+    assert.equal(selectSkill(root, { ...opts, choice: id }).key, `prototype:${id}`)
+    put(`fake-home/.agents/skills/${id}/SKILL.md`, '# Installed Emil guide\n')
+    assert.equal(selectSkill(root, { ...opts, choice: id }).key, `host:${id}`)
+    assert.equal(selectSkill(root, { ...opts, choice: `prototype:${id}` }).key, `prototype:${id}`)
+  }
+  put('.prototypes/skills.json', { designSkill: 'emil-design-eng', polishSkill: 'gestures' })
+  assert.equal(selectSkill(root, { ...opts, workflow: 'design' }).key, 'host:emil-design-eng')
+  assert.equal(selectSkill(root, { ...opts, workflow: 'polish' }).key, 'host:gestures')
+  put('.codex/skills/gestures/SKILL.md', '# Second installed copy\n')
+  assert.throws(() => selectSkill(root, { ...opts, choice: 'gestures' }), /ambiguous/)
   put('.prototypes/skills.json', { designSkill: 'missing', polishSkill: false, skills: { other: '.gemini/skills/one-off/SKILL.md' } })
   assert.match(selectSkill(root, { ...opts, workflow: 'design' }).warning, /missing.*Using frontend-design/)
   assert.match(selectSkill(root, { ...opts, workflow: 'polish' }).warning, /Invalid skill choice.*Using unslop/)

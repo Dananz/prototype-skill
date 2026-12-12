@@ -1,11 +1,13 @@
 {
   "break-ui": {
     "entry": "references/break-ui.md",
-    "label": "UI Stress Testing"
+    "label": "UI Stress Testing",
+    "preferInstalled": true
   },
   "emil-design-eng": {
     "entry": "references/emil-design-eng.md",
-    "label": "Emil Kowalski Design Engineering"
+    "label": "Emil Kowalski Design Engineering",
+    "preferInstalled": true
   },
   "frontend-design": {
     "entry": "references/frontend-design.md",
@@ -13,15 +15,18 @@
   },
   "gestures": {
     "entry": "references/gestures.md",
-    "label": "Gesture-Driven UI"
+    "label": "Gesture-Driven UI",
+    "preferInstalled": true
   },
   "interrupt-ui": {
     "entry": "references/interrupt-ui.md",
-    "label": "Interruptible UI"
+    "label": "Interruptible UI",
+    "preferInstalled": true
   },
   "mobile-native": {
     "entry": "references/mobile-native.md",
-    "label": "Native-feeling mobile web UI"
+    "label": "Native-feeling mobile web UI",
+    "preferInstalled": true
   },
   "unslop": {
     "entry": "vendor/unslop/guide.md",

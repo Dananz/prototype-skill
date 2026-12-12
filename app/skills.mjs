@@ -51,9 +51,10 @@ export function selectSkill(project, { workflow, choice, home } = {}) {
     const [, scope, id] = match
     const inCatalog = scope !== 'host' && Object.hasOwn(catalog, id)
     const paths = scope === 'prototype' ? [] : installed(project, id, value, home)
-    if (paths.length + Number(inCatalog) > 1) throw new Error(`Skill "${name}" is ambiguous. Use prototype:${id}, host:${id}, or register a single host path for ${id} in .prototypes/skills.json.`)
-    if (inCatalog) return fromCatalog(id)
+    const conflictsWithHost = inCatalog && !catalog[id].preferInstalled
+    if (paths.length + Number(conflictsWithHost) > 1) throw new Error(`Skill "${name}" is ambiguous. Use prototype:${id}, host:${id}, or register a single host path for ${id} in .prototypes/skills.json.`)
     if (paths.length) return { id, key: `host:${id}`, label: id, entry: paths[0], source: 'installed' }
+    if (inCatalog) return fromCatalog(id)
     throw new Error(`Skill "${name}" is unavailable. Check proto skill --list or its installed path in .prototypes/skills.json.`)
   }
   if (choice !== undefined) return find(choice)
