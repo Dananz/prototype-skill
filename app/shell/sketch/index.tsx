@@ -14,7 +14,8 @@ import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
 import { adopt, attach, commit, changed, cut, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
-import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, partAt, rootOf, scaleOf, toPage } from './stage'
+import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, partAt, rootOf, scaleOf, targetsOf, toPage } from './stage'
+import { snapEdges, snapMove, type Gap, type Guide } from './guides'
 
 
 /**
@@ -474,6 +475,8 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
   const [drop, setDrop] = useState<Item | null>(null)
   // The box dragged around parts to select them (on the layer, in px).
   const [band, setBand] = useState<Box | null>(null)
+  // Smart guides while dragging: the lines a picture snapped to, and gaps shown equal (variant px).
+  const [guides, setGuides] = useState<{ guides: Guide[]; gaps: Gap[] } | null>(null)
   const drag = useRef<{
     id: string | null; el: El | null; inside?: Item | null; start: { x: number; y: number }; from: Box | null; base: History; handle: Handle | null; moved: boolean; k: number
     /** Dragging a box to select (`add`: to what is selected; `toggle`: what a Shift+click with no drag adds or takes out). */
@@ -481,7 +484,21 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     lifted?: Sketch
     /** Dragging a selection of several: `pick` is what a click with no drag selects alone. */
     many?: { pick: One[]; lifted: Sketch | null; ids: string[] }
+    /** What a dragged picture lines up with, found once per drag (variant px). */
+    targets?: Box[]
   } | null>(null)
+  // The boxes the pictures in `ids` (and what moves with them) can line up with: the other pictures
+  // and what the design shows.
+  const targetsFor = (now: Sketch, ids: string[]): Box[] => {
+    const moving = new Set(ids)
+    for (let grew = true; grew;) {
+      grew = false
+      for (const i of now.items) if (i.in && moving.has(i.in) && !moving.has(i.id)) { moving.add(i.id); grew = true }
+    }
+    const mnt = api.mount()
+    return [...now.items.filter(i => i.kind !== 'hide' && i.to && !moving.has(i.id)).map(i => i.to!), ...(mnt ? targetsOf(mnt, new Set()) : [])]
+  }
+  const showGuides = (g: { guides: Guide[]; gaps: Gap[] } | null) => setGuides(g && (g.guides.length || g.gaps.length) ? { guides: g.guides, gaps: g.gaps } : null)
 
   // The canvas still moves while sketching, as it does outside: the middle button drags it and
   // Ctrl + wheel zooms at the pointer (view/gestures.ts), a plain wheel scrolls it. The overlay is
@@ -798,7 +815,18 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
         api.liveNow(got[0])
         api.select({ items: got[1], els: [] })
       }
-      api.liveNow(shift(d.many.lifted!, d.many.ids, dx, dy))
+      // The selection snaps as one box (Alt: no snapping).
+      let mx = dx, my = dy
+      const lifted = d.many.lifted!, boxes = roots(lifted, d.many.ids).map(id => lifted.items.find(i => i.id === id)?.to).filter(Boolean) as Box[]
+      if (!e.altKey && boxes.length) {
+        const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y))
+        const all = { x: x + dx, y: y + dy, w: Math.max(...boxes.map(b => b.x + b.w)) - x, h: Math.max(...boxes.map(b => b.y + b.h)) - y }
+        d.targets ??= targetsFor(lifted, d.many.ids)
+        const sn = snapMove(all, d.targets, 6 / d.k)
+        mx += sn.dx; my += sn.dy
+        showGuides(sn)
+      } else showGuides(null)
+      api.liveNow(shift(lifted, d.many.ids, mx, my))
       return
     }
     if (!d.moved) {
@@ -820,7 +848,15 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     if (!d.id || !d.from) return
     const f = d.from
     if (!d.handle) {
-      api.live(d.id, { ...f, x: f.x + dx, y: f.y + dy }, d.lifted!)
+      // It snaps to what is around it, by at most 6 screen px (Alt: no snapping).
+      let to = { ...f, x: f.x + dx, y: f.y + dy }
+      if (!e.altKey) {
+        d.targets ??= targetsFor(d.lifted!, [d.id])
+        const sn = snapMove(to, d.targets, 6 / d.k)
+        to = { ...to, x: to.x + sn.dx, y: to.y + sn.dy }
+        showGuides(sn)
+      } else showGuides(null)
+      api.live(d.id, to, d.lifted!)
       const t = dropOf(d.id)
       if ((t?.id ?? null) !== (drop?.id ?? null)) setDrop(t)
       return
@@ -828,12 +864,23 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     // The opposite side stays. A corner keeps the shape unless Shift is held; an edge moves one side.
     const hd = d.handle, west = hd.includes('w'), north = hd.includes('n'), east = hd.includes('e'), south = hd.includes('s')
     let w = Math.max(4, west ? f.w - dx : east ? f.w + dx : f.w), h = Math.max(4, north ? f.h - dy : south ? f.h + dy : f.h)
-    if (hd.length === 2 && !e.shiftKey) { const k = Math.max(w / f.w, h / f.h); w = f.w * k; h = f.h * k }
-    api.live(d.id, { x: west ? f.x + f.w - w : f.x, y: north ? f.y + f.h - h : f.y, w, h }, d.lifted!)
+    const keep = hd.length === 2 && !e.shiftKey
+    if (keep) { const k = Math.max(w / f.w, h / f.h); w = f.w * k; h = f.h * k }
+    let b = { x: west ? f.x + f.w - w : f.x, y: north ? f.y + f.h - h : f.y, w, h }
+    // The dragged sides snap; a corner that keeps the shape snaps its side and scales to it.
+    if (!e.altKey) {
+      d.targets ??= targetsFor(d.lifted!, [d.id])
+      const sn = snapEdges(b, { x: west ? 'start' : east ? 'end' : undefined, y: keep ? undefined : north ? 'start' : south ? 'end' : undefined }, d.targets, 6 / d.k)
+      b = sn.box
+      if (keep && b.w !== w) { const nh = f.h * b.w / f.w; b = { ...b, h: nh, y: north ? f.y + f.h - nh : f.y } }
+      showGuides({ guides: sn.guides, gaps: [] })
+    } else showGuides(null)
+    api.live(d.id, b, d.lifted!)
   }
   const up = (e: RPointerEvent) => {
     const d = drag.current
     drag.current = null
+    setGuides(null)
     if (api.get().sending || api.get().sent) { setHover(null); setBand(null); setDrop(null); return }
     // The outline from before the drag is where the element was, not what is under the pointer now.
     if (d?.moved) setHover(null)
@@ -874,6 +921,15 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       onPointerDown={e => down(e)} onDoubleClick={dbl} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onPointerLeave={() => { clearHoverFrame(); if (!drag.current) setHover(null) }}
       onContextMenu={e => e.preventDefault()}>
+      {guides && (() => {
+        // A guide is a thin line through the boxes it lines up; an equal gap, a line with its size in px.
+        const line = (b: Box, key: string, gap?: number) => { const p = local(toPage(m, b)); return <div key={key} data-sketch-guide={gap === undefined ? '' : 'gap'} className="pointer-events-none absolute bg-fuchsia-500" style={{ left: Math.round(p.x), top: Math.round(p.y), width: Math.max(1, Math.round(p.w)), height: Math.max(1, Math.round(p.h)) }}>
+          {gap !== undefined && <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-fuchsia-500 px-1 text-[10px] font-medium leading-4 text-white">{Math.round(gap)}</span>}</div> }
+        return <>
+          {guides.guides.map((g, n) => line(g.axis === 'x' ? { x: g.at, y: g.from, w: 0, h: g.to - g.from } : { x: g.from, y: g.at, w: g.to - g.from, h: 0 }, `g${n}`))}
+          {guides.gaps.map((g, n) => line(g.axis === 'x' ? { x: g.from, y: g.at, w: g.to - g.from, h: 0 } : { x: g.at, y: g.from, w: 0, h: g.to - g.from }, `p${n}`, g.to - g.from))}
+        </>
+      })()}
       {band && <div data-sketch-band className="pointer-events-none absolute rounded-[2px] border border-sky-500 bg-sky-500/10" style={{ left: band.x, top: band.y, width: band.w, height: band.h }} />}
       {manyBoxes.map((b, n) => <div key={n} data-sketch-many className="pointer-events-none absolute ring-2 ring-sky-500" style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />)}
       {manyBoxes.length > 0 && (() => { const x = Math.min(...manyBoxes.map(b => b.x)), y = Math.min(...manyBoxes.map(b => b.y))

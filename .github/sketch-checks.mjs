@@ -14,6 +14,7 @@ import { receive, sketchOf } from '../app/server.mjs'
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const code = stripTypeScriptTypes(readFileSync(join(repo, 'app/shell/sketch/model.ts'), 'utf8'))
 const M = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
+const G = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(readFileSync(join(repo, 'app/shell/sketch/guides.ts'), 'utf8').replace(/^import type .*$/m, ''))).toString('base64')}`)
 
 const knob = { selector: ':scope > div:nth-child(1) > section:nth-child(2) > div:nth-child(2) > div:nth-child(1)', src: 'synth/A.tsx:7', component: 'Knob', tag: 'div', text: 'PITCH', rect: { x: 52, y: 143, w: 56, h: 76 } }
 const meter = { selector: ':scope > div:nth-child(1) > canvas:nth-child(3)', tag: 'canvas', text: '', rect: { x: 300, y: 150, w: 18, h: 120 } }
@@ -501,4 +502,32 @@ test('a part taken out of a copy is another copy, and the copy keeps its spot em
   // Restored on a design without that part, the hole is dropped and the copy draws all it has.
   const back = M.restore(draft, { w: 1000, h: 800 }, el => el.selector === fader.selector ? null : el)
   assert.equal(back.sketch.items.find(i => i.id === c).holes, undefined)
+})
+
+test('smart guides snap a dragged box to edges, centers and equal gaps, and say where', () => {
+  const a = { x: 0, y: 0, w: 100, h: 50 }, b = { x: 200, y: 0, w: 100, h: 50 }
+  // Near the top of the others: it snaps the last 3 px and one line runs across all three.
+  let s = G.snapMove({ x: 400, y: 3, w: 100, h: 50 }, [a, b], 6)
+  assert.deepEqual([s.dx, s.dy], [0, -3])
+  assert.deepEqual(s.guides.filter(g => g.axis === 'y' && g.at === 0), [{ axis: 'y', at: 0, from: 0, to: 500 }])
+  // Too far: no snap, no line.
+  s = G.snapMove({ x: 400, y: 9, w: 100, h: 50 }, [a, b], 6)
+  assert.deepEqual([s.dx, s.dy, s.guides.length], [0, 0, 0])
+  // Centers: a narrow box under the first one lines its center up with it.
+  s = G.snapMove({ x: 37, y: 100, w: 20, h: 20 }, [a], 6)
+  assert.equal(s.dx, 3)
+  assert.ok(s.guides.some(g => g.axis === 'x' && g.at === 50))
+  // Between two in a row: equal gaps on both sides, shown as two gaps.
+  s = G.snapMove({ x: 223, y: 10, w: 50, h: 30 }, [{ x: 100, y: 0, w: 100, h: 50 }, { x: 300, y: 0, w: 100, h: 50 }], 6)
+  assert.equal(s.dx, 2, 'centered between its neighbors')
+  assert.deepEqual(s.gaps.map(g => [g.axis, g.from, g.to]), [['x', 200, 225], ['x', 275, 300]])
+  // Repeating the row's gap: two knobs 20 apart, a third dropped about 20 after the second.
+  s = G.snapMove({ x: 246, y: 0, w: 100, h: 50 }, [{ x: 0, y: 0, w: 100, h: 50 }, { x: 120, y: 0, w: 100, h: 50 }], 6)
+  assert.equal(s.dx, -6)
+  assert.deepEqual(s.gaps.map(g => [g.from, g.to]), [[100, 120], [220, 240]])
+  // Resizing moves only the dragged side, to another box's edge.
+  const r = G.snapEdges({ x: 0, y: 100, w: 196, h: 40 }, { x: 'end' }, [b], 6)
+  assert.deepEqual(r.box, { x: 0, y: 100, w: 200, h: 40 })
+  assert.deepEqual(r.guides, [{ axis: 'x', at: 200, from: 0, to: 140 }])
+  assert.deepEqual(G.snapEdges({ x: 205, y: 100, w: 50, h: 40 }, { x: 'start' }, [b], 6).box, { x: 200, y: 100, w: 55, h: 40 })
 })

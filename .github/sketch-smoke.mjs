@@ -394,6 +394,26 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.deepEqual(await run(`const s = document.__prototypeComments.sketch.get(); return [s.h.now.items.length, s.lost]`), [3, 0], 'nothing is dropped when the sketch opens again')
     await run(`document.__prototypeComments.sketch.cancel()`)
 
+    // Smart guides: a knob dragged a few px off its neighbor's row snaps back onto it, with a line
+    // shown while dragging; with Alt held it goes where it is dropped.
+    for (const alt of [false, true]) {
+      await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+      const kb = await boxOf('.knob:nth-child(2)'), at = [kb.x + kb.w / 2, kb.y + kb.h / 2], to = [at[0] + 260, at[1] + 3]
+      const modifiers = alt ? 1 : 0
+      await page.mouse('mousePressed', at[0], at[1], { clickCount: 1, buttons: 1, modifiers })
+      for (let i = 1; i <= 8; i++) await page.mouse('mouseMoved', at[0] + (to[0] - at[0]) * i / 8, at[1] + (to[1] - at[1]) * i / 8, { buttons: 1, modifiers })
+      const lines = await run(`return document.querySelectorAll('[data-sketch-guide=""]').length`)
+      if (!alt) await shot('20-guides')
+      await page.mouse('mouseReleased', to[0], to[1], { clickCount: 1, modifiers })
+      const it = (await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ dy: i.to.y - i.el.rect.y, text: i.el.text }))`))[0]
+      if (!alt) {
+        assert.ok(lines > 0, 'a guide shows while the knob lines up with its neighbor')
+        assert.deepEqual(it, { dy: 0, text: 'DETUNE' }, 'the knob snapped back onto its row')
+        assert.equal(await run(`return document.querySelectorAll('[data-sketch-guide]').length`), 0, 'the guides go when the drag ends')
+      } else assert.ok(it.dy > 0, 'with Alt it does not snap: ' + JSON.stringify(it))
+      await run(`document.__prototypeComments.sketch.cancel()`)
+    }
+
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     const ms = await boxOf('.meter')

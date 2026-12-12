@@ -557,6 +557,30 @@ export function holesOf(items: Item[], mount: HTMLElement, copy: Item): Set<Elem
   return new Set(els.map(e => findEl(mount, e)).filter(Boolean) as Element[])
 }
 
+/**
+ * The boxes a dragged picture lines up with (guides.ts), in the variant's px: the variant itself and
+ * what the design shows that draws a box, has text of its own or is a component. What the sketch
+ * hides or lifted is not shown, so it is left out, as is `skip` with all it holds.
+ */
+export function targetsOf(mount: HTMLElement, skip: Set<Element>): Box[] {
+  const root = rootOf(mount), o = root.getBoundingClientRect(), z = zoomOf(mount)
+  const out: Box[] = [{ x: 0, y: 0, w: o.width / z, h: o.height / z }]
+  const walk = (e: Element) => {
+    for (const c of e.children) {
+      if (out.length > 600) return
+      if (c.hasAttribute(LAYER) || c.hasAttribute(HIDDEN) || skip.has(c)) continue
+      const html = c.namespaceURI === 'http://www.w3.org/1999/xhtml'
+      if (!html && c.tagName.toLowerCase() !== 'svg') continue
+      const own = drawsBox(c) || (c as HTMLElement).dataset?.protoComponent !== undefined || [...c.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim())
+      const r = own ? inkRect(c) : null
+      if (r && r.width >= 4 && r.height >= 4) out.push({ x: (r.left - o.left) / z, y: (r.top - o.top) / z, w: r.width / z, h: r.height / z })
+      if (html) walk(c)
+    }
+  }
+  walk(root)
+  return out
+}
+
 /** The element of the design under a page point (not a picture, not the root), if any. */
 export function designAt(mount: HTMLElement, el: Element | null): HTMLElement | null {
   let e = el
