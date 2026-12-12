@@ -36,7 +36,7 @@ export default function Panel() {
     <h1 style={{ margin: 0, fontSize: 22 }}>NOVA</h1>
     <div style={{ marginTop: 24, display: 'flex', gap: 24 }}>
       <section className="osc" style={{ background: '#151922', borderRadius: 12, padding: 20, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', gap: 20 }}><Knob label="PITCH" /><Knob label="DETUNE" /></div>
+        <div style={{ display: 'flex', gap: 20, marginTop: 8 }}><Knob label="PITCH" /><Knob label="DETUNE" /></div>
       </section>
       <section style={{ background: '#151922', borderRadius: 12, padding: 20 }}><Meter /></section>
     </div>
@@ -191,6 +191,10 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await page.drag([osc.x + 6, osc.y + 6], [osc.x + 6, osc.y + 306])
     items = await sketch()
     assert.deepEqual(items.map(i => i.kind), ['move'], JSON.stringify(items))
+    // The group's picture lays its parts out as the design does: a part's margin is kept in it.
+    assert.equal(await run(`const m = document.__prototypeComments.mount(), at = (a, b) => { const p = a.getBoundingClientRect(), q = b.getBoundingClientRect(); return [p.x - q.x, p.y - q.y].map(Math.round).join() }
+      const pic = m.ownerDocument.querySelector('[data-sketch-item="s1"]'), osc = m.querySelector('.osc')
+      return at(pic.querySelector('.knob'), pic.firstElementChild) === at(osc.querySelector('.knob'), osc) || at(pic.querySelector('.knob'), pic.firstElementChild) + ' vs ' + at(osc.querySelector('.knob'), osc)`), true, 'a part sits in the group picture where it sits in the design')
     const g = { x: osc.x, y: osc.y + 300 }, dx = dial.x + dial.w / 2 - osc.x, dy = dial.y + dial.h / 2 - osc.y
     for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, g.x + dx, g.y + dy, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 })
     assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; await wait(() => document.querySelector('[data-sketch-group]')); return s && 'el' in s ? s.inside : 'none'`), items[0].id)
@@ -232,6 +236,28 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.deepEqual([pc.to.x - gc.to.x, pc.to.y - gc.to.y], [items[1].to.x - items[0].to.x, items[1].to.y - items[0].to.y])
     assert.equal(await run(`const m = document.__prototypeComments.mount(); return m.querySelector('[data-sketch-item="${gc.id}"]').querySelectorAll('[style*="visibility: hidden"]').length > 0`), true, "the copy's picture leaves the part's spot to the copied part")
     await shot('11b-group-copied')
+    // The copy can be gone into, like its group: a part taken out of it is another copy, and the copy
+    // keeps the part's spot empty when it is dragged away and when it is deleted.
+    const dbl = async (x, y) => { for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, x, y, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 }) }
+    const cb = await boxOf(`[data-sketch-item="${gc.id}"]`)
+    await page.drag([cb.x + cb.w - 8, cb.y + 8], [cb.x + cb.w - 8 + 420, cb.y + 8])
+    const cd = await boxOf(`[data-sketch-item="${gc.id}"] .knob:nth-child(2) svg`)
+    await dbl(cd.x + cd.w / 2, cd.y + cd.h / 2)
+    assert.deepEqual(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? [s.inside, s.el.text] : JSON.stringify(s)`), [gc.id, 'DETUNE'], 'a double-click goes into a copied group')
+    await page.drag([cd.x + cd.w / 2, cd.y + cd.h / 2], [cd.x + cd.w / 2, cd.y + cd.h / 2 + 220])
+    const holes = () => run(`const k = document.__prototypeComments.sketch.get(), m = document.__prototypeComments.mount(), c = k.h.now.items.find(i => i.id === ${JSON.stringify(gc.id)})
+      return [(c.holes ?? []).map(h => h.text).join(), m.querySelector('[data-sketch-item="${gc.id}"]').querySelectorAll('[style*="visibility: hidden"]').length]`)
+    items = await sketch()
+    const cut = items.find(i => i.kind === 'copy' && i.text === 'DETUNE')
+    assert.ok(cut && !cut.in && cut.to.y > cb.y, 'the part taken out of the copy is its own copy, dropped outside: ' + JSON.stringify(items))
+    const [names, empty] = await holes()
+    assert.equal(names, 'DETUNE', 'the copy names the part taken out')
+    assert.ok(empty >= 2, 'the copy draws both parts taken out of it empty')
+    await shot('11c-copy-part-out')
+    assert.ok(await run(`return await wait(() => { const s = document.__prototypeComments.sketch.get().sel; return s && s.item === ${JSON.stringify(cut.id)} }, 2000)`), 'the dropped part is selected')
+    await page.key('Delete')
+    assert.equal((await sketch()).some(i => i.id === cut.id), false, 'Delete takes the part away')
+    assert.deepEqual(await holes(), [names, empty], 'deleted, the part is still gone from the copy')
     // Hiding the group hides its part; showing it again shows both.
     await run(`document.__prototypeComments.sketch.select({ item: ${JSON.stringify(items[0].id)} })`)
     await page.key('Delete')
@@ -351,7 +377,42 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     const sec = nest.find(i => i.tag === 'section'), knobs = nest.filter(i => i !== sec)
     assert.ok(sec && knobs.length === 2 && knobs.every(k => k.z > sec.z && k.set && k.dx === sec.dx && k.dy === sec.dy && k.dy > 20), 'the panel moved under its grouped knobs and took them along: ' + JSON.stringify(nest))
     await shot('18-group-in-moved-panel')
+    // A double-click on one of a saved group picks that one.
+    const kid1 = await run(`return document.__prototypeComments.sketch.get().h.now.items.find(i => i.el.tag !== 'section').id`)
+    const kd = await boxOf(`[data-sketch-item="${kid1}"] svg`)
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, kd.x + kd.w / 2, kd.y + kd.h / 2, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 })
+    assert.deepEqual(await run(`return document.__prototypeComments.sketch.get().sel`), { item: kid1 }, 'a double-click picks one of a saved group')
+    await page.key('Escape')
+    // Ctrl+click on a label goes into a knob lifted on the lifted panel: the panel around it is no hole.
+    const kid = await run(`return document.__prototypeComments.sketch.get().h.now.items.find(i => i.el.tag !== 'section').id`)
+    const kp6 = await run(`const r = document.__prototypeComments.mount().querySelector('[data-sketch-item="${kid}"]').getBoundingClientRect(), f = document.querySelector('[data-view] iframe'), o = f.getBoundingClientRect(), k = o.width / f.offsetWidth; return { x: o.left + (r.left + r.width / 2) * k, y: o.top + (r.top + r.height * 0.88) * k }`)
+    for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, kp6.x, kp6.y, { clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0, modifiers: 2 })
+    assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? s.inside : JSON.stringify(s)`), kid, 'a part of a knob on a moved panel can be picked')
+    await page.key('Escape'); await page.key('Escape')
+    // The panel was lifted while its knobs were hidden by the sketch: its draft still matches the design.
+    await run(`const k = document.__prototypeComments.sketch; k.stop(); k.start('sketchy', 'A'); await wait(() => k.get().h.now.items.length)`)
+    assert.deepEqual(await run(`const s = document.__prototypeComments.sketch.get(); return [s.h.now.items.length, s.lost]`), [3, 0], 'nothing is dropped when the sketch opens again')
     await run(`document.__prototypeComments.sketch.cancel()`)
+
+    // Smart guides: a knob dragged a few px off its neighbor's row snaps back onto it, with a line
+    // shown while dragging; with Alt held it goes where it is dropped.
+    for (const alt of [false, true]) {
+      await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+      const kb = await boxOf('.knob:nth-child(2)'), at = [kb.x + kb.w / 2, kb.y + kb.h / 2], to = [at[0] + 260, at[1] + 3]
+      const modifiers = alt ? 1 : 0
+      await page.mouse('mousePressed', at[0], at[1], { clickCount: 1, buttons: 1, modifiers })
+      for (let i = 1; i <= 8; i++) await page.mouse('mouseMoved', at[0] + (to[0] - at[0]) * i / 8, at[1] + (to[1] - at[1]) * i / 8, { buttons: 1, modifiers })
+      const lines = await run(`return document.querySelectorAll('[data-sketch-guide=""]').length`)
+      if (!alt) await shot('20-guides')
+      await page.mouse('mouseReleased', to[0], to[1], { clickCount: 1, modifiers })
+      const it = (await run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ dy: i.to.y - i.el.rect.y, text: i.el.text }))`))[0]
+      if (!alt) {
+        assert.ok(lines > 0, 'a guide shows while the knob lines up with its neighbor')
+        assert.deepEqual(it, { dy: 0, text: 'DETUNE' }, 'the knob snapped back onto its row')
+        assert.equal(await run(`return document.querySelectorAll('[data-sketch-guide]').length`), 0, 'the guides go when the drag ends')
+      } else assert.ok(it.dy > 0, 'with Alt it does not snap: ' + JSON.stringify(it))
+      await run(`document.__prototypeComments.sketch.cancel()`)
+    }
 
     // A picture's empty space does not hide the one under it: the click goes to what is drawn there.
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
@@ -384,6 +445,21 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     assert.ok((await swatches()).includes('#3fbf7f') && (await swatches()).includes('#e05a4a'), 'both gradient stops: ' + await swatches())
     await recolor('#3fbf7f', '#4060ff')
     assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /64, 96, 255/)
+    // A second color is painted on the picture kept unpainted: the first change stays.
+    await recolor('#e05a4a', '#000000')
+    assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /64, 96, 255.*0, 0, 0|0, 0, 0.*64, 96, 255/)
+    // Many picker inputs in one frame are drawn once, with the last color.
+    await run(`const k = document.__prototypeComments.sketch; for (const c of ['#111111', '#222222', '#333333']) k.recolorLive('#3fbf7f', c); k.recolorEnd()`)
+    assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /51, 51, 51/)
+    assert.equal(await run(`const s = document.querySelector('[data-sketch-colors]'); return s.scrollWidth <= s.clientWidth + 1`), true, 'the colors never scroll in the bar')
+    // An element with many colors shows the first few in the bar and the rest under +n.
+    await run(`const k = document.__prototypeComments.sketch, m = document.__prototypeComments.mount(), r = m.firstElementChild.getBoundingClientRect(); k.select({ el: { selector: ':scope > div:nth-child(1)', tag: 'div', text: '', rect: { x: 0, y: 0, w: Math.round(r.width), h: Math.round(r.height) } } }); await wait(() => document.querySelector('[data-sketch-more]'))`)
+    const few = await run(`return [document.querySelectorAll('[data-sketch-colors] > [data-sketch-color]').length, document.querySelector('[data-sketch-more]').textContent]`)
+    assert.equal(few[0], 6, 'six colors in the bar: ' + few)
+    await run(`document.querySelector('[data-sketch-more]').click(); await wait(() => document.querySelector('[data-sketch-more-colors]'))`)
+    assert.equal(await run(`return '+' + document.querySelectorAll('[data-sketch-more-colors] [data-sketch-color]').length`), few[1], 'the rest open under the bar')
+    await shot('19-more-colors')
+    await run(`document.__prototypeComments.sketch.select(null)`)
     const fd = await boxOf('.fad')
     await page.press(fd.x + 4, fd.y + fd.h / 2)
     assert.ok((await swatches()).includes('#e8b04a'), "the slider's own color: " + await swatches())

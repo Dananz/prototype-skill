@@ -395,7 +395,8 @@ const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'co
 // A layout the user sketched in the page's Sketch mode, from the variant's own elements (app/shell/sketch/):
 // the stage it was drawn at, and each item: an element moved or resized (move), another copy of one
 // (copy, of the item it copies), or one hidden (hide). Boxes are CSS px from the variant root's top
-// left. Recolors map a color the element had to the one the user chose. Items with the same `set` were
+// left. Recolors map a color the element had to the one the user chose. A copy's `holes` are its parts
+// the user took out of it: the copy is drawn without them. Items with the same `set` were
 // saved as one group by the user (Ctrl+G): they belong together.
 const HEX = /^#[0-9a-f]{6}$/
 const SKETCH_ID = /^s\d{1,15}$/
@@ -420,6 +421,8 @@ export const sketchOf = s => {
     if (kind === 'copy' && (typeof it.of !== 'string' || !SKETCH_ID.test(it.of))) invalid('invalid copy source', id)
     if (kind === 'copy' && it.of === id) invalid('cannot copy itself', id)
     if (it.in !== undefined && (kind === 'hide' || typeof it.in !== 'string' || !SKETCH_ID.test(it.in))) invalid('invalid group reference', id)
+    const holes = it.holes ?? []
+    if (!Array.isArray(holes) || holes.length > 64 || (holes.length && kind !== 'copy') || holes.some(h => !element(h)?.selector || !sized(h.rect, 0))) invalid('invalid holes', id)
     const colors = it.colors ?? []
     if (!Array.isArray(colors) || colors.length > 64 || colors.some(c => !c || !HEX.test(c.from) || !HEX.test(c.to))) invalid('invalid colors', id)
     byId.set(id, {
@@ -429,6 +432,7 @@ export const sketchOf = s => {
       ...(it.in ? { in: it.in } : {}),
       ...(kind !== 'hide' && typeof it.set === 'string' && /^g\d{1,15}$/.test(it.set) ? { set: it.set } : {}),
       ...(colors.length ? { colors: colors.map(c => ({ from: c.from, to: c.to })) } : {}),
+      ...(holes.length ? { holes: holes.map(element) } : {}),
     })
   }
   for (const it of byId.values()) {
