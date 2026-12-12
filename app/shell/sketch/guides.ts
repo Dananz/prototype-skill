@@ -22,23 +22,26 @@ const overlaps = (p: Box, q: Box, a: Axis) => start(p, other(a)) < end(q, other(
 // Equal within a rounding error.
 const same = (p: number, q: number) => Math.abs(p - q) < 0.5
 
-type Pick = { d: number; gap?: Gap[] }
+// A gap segment; `mine` is the fixed box it shares with the moved box (it is then placed again once
+// the box has snapped on the other axis too).
+type Seg = Gap & { mine?: Box }
+type Pick = { d: number; gap?: Seg[] }
 
 /** The equal-gap positions along one axis: between two neighbors, or repeating a neighbor's own gap. */
-function gapPicks(box: Box, others: Box[], a: Axis): { d: number; gaps: Gap[] }[] {
+function gapPicks(box: Box, others: Box[], a: Axis): { d: number; gaps: Seg[] }[] {
   const row = others.filter(o => overlaps(o, box, a))
   const mid = start(box, a) + size(box, a) / 2
   const before = row.filter(o => end(o, a) <= mid).sort((p, q) => end(q, a) - end(p, a))[0]
   const after = row.filter(o => start(o, a) >= mid).sort((p, q) => start(p, a) - start(q, a))[0]
   const at = (p: Box, q: Box) => (Math.max(start(p, other(a)), start(q, other(a))) + Math.min(end(p, other(a)), end(q, other(a)))) / 2
-  const out: { d: number; gaps: Gap[] }[] = []
+  const out: { d: number; gaps: Seg[] }[] = []
   if (before && after) {
     const room = start(after, a) - end(before, a) - size(box, a)
     if (room >= 0) {
       const s = end(before, a) + room / 2, b = moved(box, a, s - start(box, a))
       out.push({ d: s - start(box, a), gaps: [
-        { axis: a, from: end(before, a), to: s, at: at(before, b) },
-        { axis: a, from: s + size(box, a), to: start(after, a), at: at(b, after) },
+        { axis: a, from: end(before, a), to: s, at: at(before, b), mine: before },
+        { axis: a, from: s + size(box, a), to: start(after, a), at: at(b, after), mine: after },
       ] })
     }
   }
@@ -49,7 +52,7 @@ function gapPicks(box: Box, others: Box[], a: Axis): { d: number; gaps: Gap[] }[
       const g = start(before, a) - end(far, a), s = end(before, a) + g, b = moved(box, a, s - start(box, a))
       out.push({ d: s - start(box, a), gaps: [
         { axis: a, from: end(far, a), to: start(before, a), at: at(far, before) },
-        { axis: a, from: end(before, a), to: s, at: at(before, b) },
+        { axis: a, from: end(before, a), to: s, at: at(before, b), mine: before },
       ] })
     }
   }
@@ -58,7 +61,7 @@ function gapPicks(box: Box, others: Box[], a: Axis): { d: number; gaps: Gap[] }[
     if (far) {
       const g = start(far, a) - end(after, a), e = start(after, a) - g, b = moved(box, a, e - end(box, a))
       out.push({ d: e - end(box, a), gaps: [
-        { axis: a, from: e, to: start(after, a), at: at(b, after) },
+        { axis: a, from: e, to: start(after, a), at: at(b, after), mine: after },
         { axis: a, from: end(after, a), to: start(far, a), at: at(after, far) },
       ] })
     }
@@ -106,7 +109,9 @@ export function snapMove(box: Box, others: Box[], tol: number): Snap {
   return {
     dx, dy,
     guides: [...(px && !px.gap ? linesOf(b, others, 'x') : []), ...(py && !py.gap ? linesOf(b, others, 'y') : [])],
-    gaps: [...px?.gap ?? [], ...py?.gap ?? []].map(g => g.axis === 'x' ? { ...g, at: g.at + dy } : { ...g, at: g.at + dx }),
+    // A segment touching the box sits in the middle of what it shares with its neighbor, where the box
+    // is now; one between two others stays.
+    gaps: [...px?.gap ?? [], ...py?.gap ?? []].map(({ mine, ...g }) => !mine ? g : { ...g, at: (Math.max(start(b, other(g.axis)), start(mine, other(g.axis))) + Math.min(end(b, other(g.axis)), end(mine, other(g.axis)))) / 2 }),
   }
 }
 

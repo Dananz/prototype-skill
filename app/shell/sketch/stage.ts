@@ -67,7 +67,7 @@ const union = (a: R | null, b: R | null): R | null => !a ? b : !b ? a : (() => {
  * else the union of what its children and its text draw. A row that only lays out two panels is as
  * wide as the two panels, not as the page.
  */
-export function inkRect(e: Element): R | null {
+export function inkRect(e: Element, shown = false): R | null {
   const own = e.getBoundingClientRect()
   if (!own.width && !own.height) return null
   if (drawsBox(e)) return own
@@ -77,7 +77,8 @@ export function inkRect(e: Element): R | null {
       const range = e.ownerDocument.createRange(); range.selectNodeContents(n)
       const r = range.getBoundingClientRect()
       if (r.width && r.height) ink = union(ink, r)
-    } else if (n.nodeType === 1) ink = union(ink, inkRect(n as Element))
+    // `shown`: what the sketch hides or lifted draws nothing here.
+    } else if (n.nodeType === 1 && !(shown && (n as Element).hasAttribute(HIDDEN))) ink = union(ink, inkRect(n as Element, shown))
   }
   // Clipped contents show only inside the box.
   if (ink && e.ownerDocument.defaultView!.getComputedStyle(e).overflow !== 'visible') {
@@ -565,14 +566,20 @@ export function holesOf(items: Item[], mount: HTMLElement, copy: Item): Set<Elem
 export function targetsOf(mount: HTMLElement, skip: Set<Element>): Box[] {
   const root = rootOf(mount), o = root.getBoundingClientRect(), z = zoomOf(mount)
   const out: Box[] = [{ x: 0, y: 0, w: o.width / z, h: o.height / z }]
+  const win = mount.ownerDocument.defaultView!
+  // Bounded on a big page: at most 600 boxes, from at most 4000 elements looked at.
+  let seen = 0
   const walk = (e: Element) => {
     for (const c of e.children) {
-      if (out.length > 600) return
+      if (out.length > 600 || ++seen > 4000) return
       if (c.hasAttribute(LAYER) || c.hasAttribute(HIDDEN) || skip.has(c)) continue
       const html = c.namespaceURI === 'http://www.w3.org/1999/xhtml'
       if (!html && c.tagName.toLowerCase() !== 'svg') continue
+      // What the design does not show (a closed menu, a faded layer) is nothing to line up with.
+      const cs = win.getComputedStyle(c)
+      if (cs.display === 'none' || cs.visibility !== 'visible' || cs.opacity === '0') continue
       const own = drawsBox(c) || (c as HTMLElement).dataset?.protoComponent !== undefined || [...c.childNodes].some(n => n.nodeType === 3 && n.textContent!.trim())
-      const r = own ? inkRect(c) : null
+      const r = own ? inkRect(c, true) : null
       if (r && r.width >= 4 && r.height >= 4) out.push({ x: (r.left - o.left) / z, y: (r.top - o.top) / z, w: r.width / z, h: r.height / z })
       if (html) walk(c)
     }

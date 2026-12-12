@@ -488,7 +488,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     targets?: Box[]
   } | null>(null)
   // The boxes the pictures in `ids` (and what moves with them) can line up with: the other pictures
-  // and what the design shows.
+  // and what the design shows (a copy's own original included: lining a copy up with it is common).
   const targetsFor = (now: Sketch, ids: string[]): Box[] => {
     const moving = new Set(ids)
     for (let grew = true; grew;) {
@@ -871,9 +871,16 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
     if (!e.altKey) {
       d.targets ??= targetsFor(d.lifted!, [d.id])
       const sn = snapEdges(b, { x: west ? 'start' : east ? 'end' : undefined, y: keep ? undefined : north ? 'start' : south ? 'end' : undefined }, d.targets, 6 / d.k)
-      b = sn.box
-      if (keep && b.w !== w) { const nh = f.h * b.w / f.w; b = { ...b, h: nh, y: north ? f.y + f.h - nh : f.y } }
-      showGuides({ guides: sn.guides, gaps: [] })
+      let lines = sn.guides
+      if (keep && sn.box.w !== w) {
+        // The snapped side sets the scale; too small a height means no snap this time.
+        const nh = f.h * sn.box.w / f.w
+        if (nh >= 4) {
+          b = { ...sn.box, h: nh, y: north ? f.y + f.h - nh : f.y }
+          lines = snapEdges(b, { x: west ? 'start' : 'end' }, d.targets, 0.5).guides
+        } else lines = []
+      } else b = sn.box
+      showGuides({ guides: lines, gaps: [] })
     } else showGuides(null)
     api.live(d.id, b, d.lifted!)
   }

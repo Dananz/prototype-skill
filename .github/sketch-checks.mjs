@@ -525,6 +525,10 @@ test('smart guides snap a dragged box to edges, centers and equal gaps, and say 
   s = G.snapMove({ x: 246, y: 0, w: 100, h: 50 }, [{ x: 0, y: 0, w: 100, h: 50 }, { x: 120, y: 0, w: 100, h: 50 }], 6)
   assert.equal(s.dx, -6)
   assert.deepEqual(s.gaps.map(g => [g.from, g.to]), [[100, 120], [220, 240]])
+  // Snapping on both axes: the gap between the two fixed boxes stays on them, the box's own gap moves with it.
+  s = G.snapMove({ x: 246, y: 3, w: 100, h: 50 }, [{ x: 0, y: 0, w: 100, h: 50 }, { x: 120, y: 0, w: 100, h: 50 }], 6)
+  assert.deepEqual([s.dx, s.dy], [-6, -3])
+  assert.deepEqual(s.gaps.map(g => g.at), [25, 25])
   // Resizing moves only the dragged side, to another box's edge.
   const r = G.snapEdges({ x: 0, y: 100, w: 196, h: 40 }, { x: 'end' }, [b], 6)
   assert.deepEqual(r.box, { x: 0, y: 100, w: 200, h: 40 })
