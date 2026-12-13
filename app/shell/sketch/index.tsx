@@ -13,7 +13,7 @@ import { climb } from '../comments/dom'
 import { Icon, PRIMARY } from '../comments/ui'
 import type { Store } from '../comments/store'
 import { variantRef } from '../variants'
-import { adopt, attach, commit, changed, cut, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
+import { adopt, attach, commit, changed, cut, cutAway, draftKey, inside, duplicate, duplicateAll, empty, group as saveGroup, hide, history, lift, order, payload, place, readDraft, recolor, redo, remove, removeAll, restore, roots, setOf, shift, tidy, undo, ungroup, unhide, type Box, type El, type History, type Item, type Size, type Sketch } from './model'
 import { capture, colorsOf, createStage, designAt, drawsBox, elOf, findEl, holesOf, inkRect, itemAtPoint, outerSvg, partAt, rootOf, scaleOf, svgPart, targetsOf, toPage, unseenShape } from './stage'
 import { snapEdges, snapMove, type Gap, type Guide } from './guides'
 
@@ -274,13 +274,19 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
      */
     lift(now: Sketch, el: El, group?: Item | null): [Sketch, string] {
       // A part of a copy is another copy, of the part; the design's element stays where it is.
-      const part = group?.kind === 'copy' ? cut(now, el, group) : null
+      const part = group?.kind === 'copy' ? cut(now, el, group, api.holds(el)) : null
       if (part) return part
       const fresh = !now.items.some(i => i.kind !== 'copy' && i.kind !== 'hide' && i.el.selector === el.selector)
       const [next, id] = lift(now, el, group)
       const m = mount(), node = fresh && m ? findEl(m, el) : null
       if (!node) return [next, id]
       return [adopt(next, id, o => { const n = findEl(m!, o.el); return !!n && n !== node && node.contains(n) }), id]
+    },
+    /** Whether an element is inside `el` in the design; none when `el` is not found (the model then goes by boxes). */
+    holds(el: El): ((o: El) => boolean) | undefined {
+      const m = mount(), node = m && findEl(m, el)
+      if (!node) return undefined
+      return o => { const n = findEl(m!, o); return n ? n !== node && node.contains(n) : false }
     },
     /** The moved group an element is drawn in, if any: the innermost lifted element holding it. */
     holder(el: El, now: Sketch = state.h.now): Item | null {
@@ -324,7 +330,10 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       const s = state.sel
       if (!s) return
       if (isMany(s)) { apply(commit(state.h, s.els.reduce((n, el) => hide(n, el)[0], removeAll(state.h.now, s.items))), null); return }
-      apply(commit(state.h, 'item' in s ? remove(state.h.now, s.item) : hide(state.h.now, s.el)[0]), null)
+      // A part picked in a copy is taken out of the copy only: the design keeps it.
+      const copy = 'el' in s ? api.groupOf(s) : null
+      const away = copy?.kind === 'copy' && 'el' in s ? cutAway(state.h.now, s.el, copy, api.holds(s.el)) : null
+      apply(commit(state.h, away ?? ('item' in s ? remove(state.h.now, s.item) : hide(state.h.now, s.el)[0])), null)
     },
     unhide(id: string) { apply(commit(state.h, unhide(state.h.now, id))) },
     /** Saves several selected as one group (Ctrl+G), lifting its design elements first: one undo step. */
@@ -368,7 +377,8 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       // then is not this one when the selection or the history moved on since.
       const sel = state.sel
       if (picking && (state.h.past !== picking.base.past || !(sel && 'item' in sel && sel.item === picking.id))) {
-        if (state.h.now !== picking.lifted && state.h.past === picking.base.past) api.recolorEnd()
+        // Ending it selects its element again (or nothing): this pick is for what is selected now.
+        if (state.h.past === picking.base.past) { api.recolorEnd(); set({ sel }) }
         else picking = null
       }
       if (!picking) {

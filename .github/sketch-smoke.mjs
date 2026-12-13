@@ -103,12 +103,151 @@ async function sketchHebrew({ local, openPage, evidence }) {
   } finally { page.close() }
 }
 
+// The cases from the review of the copy and color fixes (Dananz/prototype-skill#281), on a design of
+// their own so nothing above moves: a part deleted from a copy, a row taken out of a copy, a color
+// picked after a pick that ended with no change, a static card with a badge placed from outside it,
+// a part read while its element has `transition: all`, and a picture of one with a transition by class.
+const REVIEW = `export default function Card() {
+  return <div style={{ minHeight: '100%', background: '#0c0e13', color: '#e6e9ef', padding: 32 }}>
+    <section className="pane" style={{ background: '#151922', padding: 16, width: 260 }}>
+      <div className="row" style={{ display: 'flex', gap: 12, background: '#1b2030', padding: 8 }}>
+        <div className="kn a" style={{ width: 40, height: 40, background: '#e8b04a' }} />
+        <div className="kn b" style={{ width: 40, height: 40, background: '#3fbf7f' }} />
+      </div>
+    </section>
+    <div style={{ display: 'flex', gap: 24, marginTop: 24 }}>
+      <div className="sw x" style={{ width: 60, height: 40, background: '#224466' }} />
+      <div className="sw y" style={{ width: 60, height: 40, background: '#664422' }} />
+      <div className="sw z slow" style={{ width: 60, height: 40, background: '#446622' }} />
+    </div>
+    <style>{'.slow{transition:all 400ms}'}</style>
+    <div className="frame" style={{ position: 'relative', marginTop: 24, padding: 40, width: 400, height: 120 }}>
+      <div className="card" style={{ marginLeft: 300, width: 80, height: 80, background: '#2a3040' }}>
+        <span className="badge" style={{ position: 'absolute', left: 368, top: 68, width: 16, height: 16, background: '#e05a4a', transform: 'translate(-50%, -50%)' }} />
+      </div>
+    </div>
+    <div className="fade" style={{ transition: 'all 400ms', marginTop: 24, background: '#1b2030', padding: 12, width: 200 }}>
+      <div className="label" style={{ transition: 'all 400ms', background: '#2a3040', padding: 6 }}><span className="word">HELLO</span></div>
+    </div>
+  </div>
+}
+`
+
+async function sketchReview({ proto, app, local, openPage }) {
+  proto(['add', 'review', '--title', 'Review', '--variants', 'A:Card'])
+  writeFileSync(join(app, 'src/protos/review/A.tsx'), REVIEW)
+  proto(['done', 'review/A'])
+  const page = await openPage(`${local}review/A`, { width: 1280, height: 800, errors: true })
+  const wait = `const wait = async f => { for (let i = 0; i < 160; i++) { const r = f(); if (r) return r; await new Promise(r => setTimeout(r, 60)) } throw new Error('Sketch condition timed out') }`
+  const run = async code => {
+    const r = await page.run(`(async () => { ${wait}; try { return { value: await (async () => { ${code} })() } } catch (e) { return { error: e.message } } })()`)
+    assert(r && !r.error, r?.error || page.errors().join('\n'))
+    return r.value
+  }
+  const boxOf = sel => run(`
+    const c = document.__prototypeComments, m = await wait(() => c.mount())
+    const el = await wait(() => m.querySelector(${JSON.stringify(sel)}))
+    const r = el.getBoundingClientRect(), f = m.ownerDocument !== document ? m.ownerDocument.defaultView.frameElement : null
+    if (!f) return { x: r.left, y: r.top, w: r.width, h: r.height }
+    const o = f.getBoundingClientRect(), k = o.width / f.offsetWidth
+    return { x: o.left + r.left * k, y: o.top + r.top * k, w: r.width * k, h: r.height * k }`)
+  const dbl = async (x, y) => { for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await page.mouse(type, x, y, { clickCount, buttons: type === 'mousePressed' ? 1 : 0 }) }
+  const items = () => run(`return document.__prototypeComments.sketch.get().h.now.items.map(i => ({ id: i.id, kind: i.kind, sel: i.el.selector, text: i.el.text, in: i.in, holes: (i.holes ?? []).map(h => h.selector), colors: i.colors }))`)
+  const restart = () => run(`const k = document.__prototypeComments.sketch; k.cancel(); k.start('review', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
+  const fails = []
+  // Each case runs on its own, so one that fails does not hide the others.
+  const check = async (name, body) => { try { await restart(); await body() } catch (e) { fails.push(`${name}: ${e.message.split("\n")[0]}`) } }
+  try {
+    await check("copy parts", async () => {
+    // 1. Deleting a part inside a copy takes it out of the copy only: the original keeps it.
+    const pane = await boxOf('.pane')
+    await page.press(pane.x + 6, pane.y + 6)
+    await page.key('d', ['Control'])
+    let list = await items()
+    const copy = list.find(i => i.kind === 'copy')
+    assert.ok(copy, JSON.stringify(list))
+    const a = await boxOf(`[data-sketch-item="${copy.id}"] .kn.a`)
+    await dbl(a.x + a.w / 2, a.y + a.h / 2)
+    const aSel = await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? [s.inside, s.el.selector] : JSON.stringify(s)`)
+    assert.equal(aSel[0], copy.id, 'a double-click goes into the copy: ' + JSON.stringify(aSel))
+    await page.key('Delete')
+    list = await items()
+    assert.equal(list.filter(i => i.kind === 'hide').length, 0, 'deleting a part of a copy hides nothing in the design: ' + JSON.stringify(list))
+    assert.deepEqual(list.find(i => i.id === copy.id).holes, [aSel[1]], 'the copy leaves the deleted part empty')
+    assert.equal(list.length, 2, 'only the pane and its copy: ' + JSON.stringify(list))
+    // 2. A part taken out of the copy and kept, then the row around it taken out: the row keeps the
+    // deleted part empty, and the kept part moves with the row.
+    const b = await boxOf(`[data-sketch-item="${copy.id}"] .kn.b`)
+    await dbl(b.x + b.w / 2, b.y + b.h / 2)
+    await page.key('ArrowRight')
+    await page.key('Escape')
+    const row = await boxOf(`[data-sketch-item="${copy.id}"] .row`)
+    await dbl(row.x + 4, row.y + 4)
+    assert.match(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? s.el.selector : JSON.stringify(s)`), /div/, 'the row is picked')
+    await page.key('ArrowRight')
+    list = await items()
+    const rowItem = list.find(i => i.kind === 'copy' && i.in === copy.id && i.holes.includes(aSel[1]))
+    assert.ok(rowItem, 'the row taken out of the copy keeps the deleted part empty: ' + JSON.stringify(list))
+    const kept = list.find(i => i.kind === 'copy' && i.sel !== rowItem.sel && i.in && i.id !== rowItem.id)
+    assert.equal(kept?.in, rowItem.id, 'the part kept from the copy moves with the row now: ' + JSON.stringify(list))
+    assert.equal(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item="${rowItem.id}"]').querySelectorAll('[style*="visibility: hidden"]').length >= 2`), true, "the row's picture leaves both parts' spots empty")
+    })
+    await check("color", async () => {
+    // 3. A pick that ends with no change event (back to the color it opened with) leaves the next
+    // pick, on another element, on that element, and adds no undo step of its own.
+    const x = await boxOf('.sw.x'), y = await boxOf('.sw.y')
+    await page.press(x.x + x.w / 2, x.y + x.h / 2)
+    const past0 = await run(`return document.__prototypeComments.sketch.get().h.past.length`)
+    await run(`const k = document.__prototypeComments.sketch; k.recolorLive('#224466', '#ff0000'); await new Promise(requestAnimationFrame); k.recolorLive('#224466', '#224466'); await new Promise(requestAnimationFrame)`)
+    await page.press(y.x + y.w / 2, y.y + y.h / 2)
+    const ySel = await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? s.el.selector : JSON.stringify(s)`)
+    await run(`const k = document.__prototypeComments.sketch; k.recolorLive('#664422', '#00ff00'); await new Promise(requestAnimationFrame); k.recolorEnd()`)
+    const list = await items()
+    assert.deepEqual(list.map(i => [i.sel, i.colors]), [[ySel, [{ from: '#664422', to: '#00ff00' }]]], 'the color is on the element picked: ' + JSON.stringify(list))
+    assert.equal(await run(`return document.__prototypeComments.sketch.get().h.past.length`), past0 + 1, 'one undo step, for the color that changed')
+    })
+    await check("badge", async () => {
+    // 4. A static card whose badge is placed by a box outside it: the picture keeps the badge where it is on the card.
+    const card = await boxOf('.card')
+    await page.press(card.x + 8, card.y + 8)
+    await page.key('ArrowRight')
+    const off = await run(`const m = document.__prototypeComments.mount(), k = document.__prototypeComments.sketch, id = k.get().h.now.items[0].id
+      const d = (p, c) => { const a = p.getBoundingClientRect(), b = c.getBoundingClientRect(); return [Math.round(b.left - a.left), Math.round(b.top - a.top)] }
+      const pic = m.querySelector('[data-sketch-item="' + id + '"]')
+      return [d(m.querySelector('.card:not([data-sketch-item] *)'), m.querySelector('.badge:not([data-sketch-item] *)')), d(pic.querySelector('.card'), pic.querySelector('.badge'))]`)
+    assert.deepEqual(off[1], off[0], 'the badge sits where it does on the card: ' + JSON.stringify(off))
+    })
+    await check("picture transition", async () => {
+    // A transition set by a class would apply to the picture too (it keeps its classes).
+    const z = await boxOf('.sw.z')
+    await page.press(z.x + z.w / 2, z.y + z.h / 2)
+    await page.key('ArrowRight')
+    assert.equal(await run(`const id = document.__prototypeComments.sketch.get().h.now.items[0].id; return getComputedStyle(document.__prototypeComments.mount().querySelector('[data-sketch-item="' + id + '"] .slow')).transitionDuration`), '0s', 'the picture has no transition')
+    })
+    await check("transition", async () => {
+    // 5. With \`transition: all\`, a lifted element hides at once, and a part picked in it has its text.
+    const fade = await boxOf('.fade')
+    await page.press(fade.x + 4, fade.y + 4)
+    await page.key('ArrowRight')
+    assert.equal(await run(`return getComputedStyle(document.__prototypeComments.mount().querySelector('.fade:not([data-sketch-item] *)')).visibility`), 'hidden', 'the lifted element is hidden at once')
+    const label = await run(`const k = document.__prototypeComments.sketch, id = k.get().h.now.items[0].id, m = document.__prototypeComments.mount(), r = m.querySelector('[data-sketch-item="' + id + '"] .label').getBoundingClientRect(), f = m.ownerDocument.defaultView.frameElement, o = f.getBoundingClientRect(), z = o.width / f.offsetWidth
+      return { x: o.left + (r.left + 3) * z, y: o.top + (r.top + 3) * z }`)
+    await dbl(label.x, label.y)
+    assert.equal(await run(`const s = document.__prototypeComments.sketch.get().sel; return s && 'el' in s ? s.el.text : JSON.stringify(s)`), 'HELLO', 'a part picked in it reads its text')
+    assert.equal(await run(`return getComputedStyle(document.__prototypeComments.mount().querySelector('.fade:not([data-sketch-item] *)')).visibility`), 'hidden', 'and the element stays hidden')
+    })
+    await run(`document.__prototypeComments.sketch.cancel()`)
+    assert.deepEqual(fails, [], "review cases")
+  } finally { page.close() }
+}
+
 export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
   mkdirSync(evidence, { recursive: true })
   proto(['add', 'sketchy', '--title', 'Synth', '--variants', 'A:Panel'])
   writeFileSync(join(app, 'src/protos/sketchy/A.tsx'), DESIGN)
   proto(['done', 'sketchy/A'])
   await sketchHebrew({ local, openPage, evidence })
+  await sketchReview({ proto, app, local, openPage })
   const page = await openPage(`${local}sketchy/A`, { width: 1280, height: 800, errors: true })
   const wait = `const wait = async f => { for (let i = 0; i < 160; i++) { const r = f(); if (r) return r; await new Promise(r => setTimeout(r, 60)) } throw new Error('Sketch condition timed out') }`
   const run = async code => {
