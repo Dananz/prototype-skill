@@ -510,6 +510,48 @@ test('a part taken out of a copy is another copy, and the copy keeps its spot em
   assert.equal(back.sketch.items.find(i => i.id === c).holes, undefined)
 })
 
+test('a part of a copy taken away leaves the design as it is, and a row taken out of a copy keeps what was taken out of it', () => {
+  const panel = { selector: ':scope > div > section:nth-child(3)', tag: 'section', text: 'A D S R', rect: { x: 200, y: 100, w: 200, h: 100 } }
+  const row = { selector: ':scope > div > section:nth-child(3) > div:nth-child(1)', tag: 'div', text: 'A D', rect: { x: 210, y: 110, w: 120, h: 60 } }
+  const a = { selector: ':scope > div > section:nth-child(3) > div:nth-child(1) > i:nth-child(1)', tag: 'i', text: 'A', rect: { x: 220, y: 120, w: 40, h: 40 } }
+  const d = { selector: ':scope > div > section:nth-child(3) > div:nth-child(1) > i:nth-child(2)', tag: 'i', text: 'D', rect: { x: 270, y: 120, w: 40, h: 40 } }
+  const fader = { selector: ':scope > div > section:nth-child(3) > input:nth-child(4)', tag: 'input', text: '', rect: { x: 350, y: 120, w: 20, h: 60 } }
+  let s = M.empty(), g, c, kept
+  ;[s, g] = M.lift(s, panel)
+  ;[s, c] = M.duplicate(s, g)
+  const copy = () => s.items.find(i => i.id === c)
+  // Deleting a part of the copy: a hole in the copy, nothing hidden in the design.
+  s = M.cutAway(s, a, copy())
+  assert.deepEqual(s.items.map(i => i.kind), ['move', 'copy'], 'the design keeps the part')
+  assert.deepEqual(copy().holes, [a])
+  assert.equal(M.cutAway(s, a, s.items.find(i => i.id === g)), null, 'only a copy is cut')
+  // A part taken out and kept where it shows, then the row around it: the row is a copy with the
+  // deleted part's hole, the kept part moves with the row, and the fader outside the row stays in the copy.
+  ;[s] = M.cut(s, fader, copy())
+  ;[s, kept] = M.cut(s, d, copy())
+  const [next, r] = M.cut(s, row, copy())
+  const rowItem = next.items.find(i => i.id === r), keptItem = next.items.find(i => i.id === kept)
+  assert.deepEqual(rowItem.holes, [a, d], 'the row leaves the deleted and the kept part empty')
+  assert.equal(keptItem.in, r, 'the kept part is in the row now')
+  assert.ok(keptItem.z > rowItem.z, 'and drawn over it')
+  assert.equal(next.items.find(i => i.kind === 'copy' && i.el === fader).in, c, 'a part outside the row stays in the copy')
+  // The page can say what is inside: here, nothing is, by its word over the boxes.
+  assert.equal(M.cut(s, row, copy(), () => false)[0].items.find(i => i.el === row).holes, undefined)
+  // A request with the row sent through the server keeps its holes.
+  assert.deepEqual(sketchOf(M.payload(next, { w: 1000, h: 800 })).items.find(i => i.id === r).holes.map(h => h.selector), [a.selector, d.selector])
+})
+
+test('a color set to what it already is gives back the same sketch, so no undo step', () => {
+  let s = M.empty(), id
+  ;[s, id] = M.lift(s, knob)
+  assert.equal(M.recolor(s, id, '#e8b04a', '#e8b04a'), s)
+  const red = M.recolor(s, id, '#e8b04a', '#e05a4a')
+  assert.equal(M.recolor(red, id, '#e8b04a', '#e05a4a'), red)
+  assert.equal(M.recolor(red, id, '#e8b04a', '#e8b04a').items[0].colors, undefined, 'set back, the change is dropped')
+  const h = M.commit(M.history(s), M.recolor(s, id, '#e8b04a', '#e8b04a'))
+  assert.equal(h.past.length, 0)
+})
+
 test('smart guides snap a dragged box to edges, centers and equal gaps, and say where', () => {
   const a = { x: 0, y: 0, w: 100, h: 50 }, b = { x: 200, y: 0, w: 100, h: 50 }
   // Near the top of the others: it snaps the last 3 px and one line runs across all three.

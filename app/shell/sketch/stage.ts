@@ -16,6 +16,8 @@ import { describe, find, zoomOf } from '../comments/dom'
 import type { Box, El, Item, Recolor, Sketch } from './model'
 
 const HIDDEN = 'data-sketch-hidden'
+// Shown for a moment (to be read or pictured), at once: a `transition` would keep it hidden.
+const BARE = 'data-sketch-bare'
 const LAYER = 'data-sketch-layer'
 const SHEET = 'data-sketch-sheet'
 /** Properties a picture never copies: they would hide it, or place it as the original was placed. */
@@ -130,8 +132,8 @@ export function elOf(mount: HTMLElement, el: HTMLElement): El | null {
   // no innerText, and a draft restored with nothing hidden would no longer match it.
   if (el.closest(`[${HIDDEN}]`) || el.querySelector(`[${HIDDEN}]`)) {
     const off = [...mount.querySelectorAll<HTMLElement>(`[${HIDDEN}]`)]
-    for (const n of off) n.removeAttribute(HIDDEN)
-    try { t.text = describe(mount, el).text } finally { for (const n of off) n.setAttribute(HIDDEN, '') }
+    for (const n of off) { n.setAttribute(BARE, ''); n.removeAttribute(HIDDEN) }
+    try { t.text = describe(mount, el).text } finally { for (const n of off) { n.setAttribute(HIDDEN, ''); n.removeAttribute(BARE) } }
   }
   // The described box is the element's own; the item's box is what it draws, in the same px.
   const ink = inkRect(el), k = 1 / zoomOf(mount)
@@ -147,7 +149,7 @@ function ensure(mount: HTMLElement) {
   if (!sheet) {
     sheet = d.createElement('style')
     sheet.setAttribute(SHEET, '')
-    sheet.textContent = `[${HIDDEN}]{visibility:hidden!important}[${LAYER}]{position:absolute;pointer-events:none;overflow:visible;z-index:2147483000}[${LAYER}]>*{position:absolute;margin:0;box-sizing:border-box}[${LAYER}][data-sketch-still] *{animation-play-state:paused!important}`
+    sheet.textContent = `[${HIDDEN}]{visibility:hidden!important}[${HIDDEN}],[${HIDDEN}] *,[${BARE}],[${BARE}] *,[${LAYER}] *{transition:none!important}[${LAYER}]{position:absolute;pointer-events:none;overflow:visible;z-index:2147483000}[${LAYER}]>*{position:absolute;margin:0;box-sizing:border-box}[${LAYER}][data-sketch-still] *{animation-play-state:paused!important}`
     d.head.appendChild(sheet)
   }
   let layer = mount.querySelector<HTMLElement>(`:scope > [${LAYER}]`)
@@ -214,8 +216,28 @@ function picture(el: HTMLElement): HTMLElement {
   const copy = el.cloneNode(true) as HTMLElement
   // A part of a drawing is placed by the drawing (its transform is where it is in it).
   const own = !inSvg(el)
+  // The picture is the box its absolute parts are placed in: one placed by a box outside the element
+  // (it is static) is placed again, where it shows on the element.
+  const er = el.getBoundingClientRect(), k = er.width / (el.offsetWidth || er.width || 1)
+  const placedOutside = (o: Element) => {
+    if (!own || o === el || !(o instanceof win.HTMLElement) || !o.getClientRects().length) return false
+    const pos = win.getComputedStyle(o).position, by = o.offsetParent
+    return pos === 'fixed' || (pos === 'absolute' && !(by && el.contains(by)))
+  }
   const walk = (o: Element, c: Element) => {
     ;(c as HTMLElement).style.cssText = styleOf(o, own && o === el)
+    if (placedOutside(o)) {
+      const h = o as HTMLElement, cs = win.getComputedStyle(h), st = (c as HTMLElement).style
+      // Its box before its own transform (the picture copies that): measured from the same box as
+      // the element when they share one, from their boxes on screen otherwise.
+      const same = h.offsetParent && h.offsetParent === el.offsetParent
+      const r = h.getBoundingClientRect()
+      const x = same ? h.offsetLeft - el.offsetLeft : (r.left - er.left) / k, y = same ? h.offsetTop - el.offsetTop : (r.top - er.top) / k
+      st.setProperty('position', 'absolute')
+      st.setProperty('right', 'auto'); st.setProperty('bottom', 'auto')
+      st.setProperty('left', `${x - el.clientLeft - parseFloat(cs.marginLeft)}px`)
+      st.setProperty('top', `${y - el.clientTop - parseFloat(cs.marginTop)}px`)
+    }
     c.removeAttribute('id'); c.removeAttribute(HIDDEN); c.removeAttribute('data-shoot')
     if (o instanceof win.HTMLCanvasElement) {
       const cc = c as HTMLCanvasElement
@@ -568,7 +590,7 @@ export function createStage() {
     },
     /** For a picture of the variant as it was: everything hidden shows again for a moment. */
     pause(on: boolean, mount: HTMLElement) {
-      for (const n of hidden) on ? n.removeAttribute(HIDDEN) : n.setAttribute(HIDDEN, '')
+      for (const n of hidden) if (on) { n.setAttribute(BARE, ''); n.removeAttribute(HIDDEN) } else { n.setAttribute(HIDDEN, ''); n.removeAttribute(BARE) }
       const layer = mount.querySelector<HTMLElement>(`:scope > [${LAYER}]`)
       if (layer) layer.style.display = on ? 'none' : ''
     },

@@ -70,26 +70,39 @@ export function lift(s: Sketch, el: El, group?: Item | null): [Sketch, string] {
 /**
  * Takes a part out of a copy: another copy, of the part, where the copy shows it, in the copy (it
  * moves with it). The copy keeps its spot empty, even once the part is dragged away or deleted. Its
- * source is the copy's, so it is kept and sent as long as the copy is.
+ * source is the copy's, so it is kept and sent as long as the copy is. What the copy had taken out
+ * of the part before goes with it: its spots stay empty in the part too, and a part of it that was
+ * kept moves with it now. `holds` says whether an element is inside the part (the page knows; by
+ * default, whether its box is).
  */
-export function cut(s: Sketch, el: El, copy: Item): [Sketch, string] | null {
+export function cut(s: Sketch, el: El, copy: Item, holds: (o: El) => boolean = o => within(o.rect, el.rect)): [Sketch, string] | null {
   if (copy.kind !== 'copy' || !copy.to || !copy.of) return null
   const id = newId(s)
-  const item: Item = { id, kind: 'copy', el, to: round(inside(copy, el.rect)), of: copy.of, z: top(s) + 1, in: copy.id, ...(copy.colors ? { colors: copy.colors } : {}) }
+  const holes = copy.holes?.filter(h => h.selector !== el.selector && holds(h))
+  const item: Item = { id, kind: 'copy', el, to: round(inside(copy, el.rect)), of: copy.of, z: top(s) + 1, in: copy.id, ...(copy.colors ? { colors: copy.colors } : {}), ...(holes?.length ? { holes } : {}) }
   const has = copy.holes?.some(h => h.selector === el.selector)
   const items = has ? s.items : s.items.map(i => i.id === copy.id ? { ...i, holes: [...i.holes ?? [], el] } : i)
-  return [{ items: [...items, item], next: s.next + 1 }, id]
+  return [adopt({ ...s, items: [...items, item], next: s.next + 1 }, id, o => holds(o.el), copy.id), id]
 }
+
+/** Takes a part of a copy away: the copy leaves its spot empty, and the design keeps it. */
+export function cutAway(s: Sketch, el: El, copy: Item, holds?: (o: El) => boolean): Sketch | null {
+  const made = cut(s, el, copy, holds)
+  return made && remove(...made)
+}
+
+const within = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
 
 /**
  * After an element is lifted: what was lifted from inside it before (`holds`) stays drawn over it,
  * and what still sits on it becomes its part (it moves with it). Without this the newer picture
- * covers them, and a picture of the element leaves their spots empty.
+ * covers them, and a picture of the element leaves their spots empty. Parts put back in `among`
+ * (the copy a part was cut from) are the only ones that count then.
  */
-export function adopt(s: Sketch, id: string, holds: (other: Item) => boolean): Sketch {
+export function adopt(s: Sketch, id: string, holds: (other: Item) => boolean, among?: string): Sketch {
   const it = s.items.find(i => i.id === id)
   if (!it?.to) return s
-  const kids = s.items.filter(i => i.id !== id && i.kind !== 'hide' && i.to && !i.in && holds(i))
+  const kids = s.items.filter(i => i.id !== id && i.kind !== 'hide' && i.to && (among ? i.in === among : !i.in) && holds(i))
   if (!kids.length) return s
   // The element goes just under the lowest of them; the rest keep their order.
   const low = Math.min(...kids.map(k => k.z))
@@ -304,8 +317,14 @@ export function order(s: Sketch, id: string, dir: 1 | -1): Sketch {
   return { ...s, items: s.items.map(i => z.has(i.id) ? { ...i, z: z.get(i.id)! } : i) }
 }
 
-/** Changes one of an item's colors; changing it back to what it was drops the change. */
+/**
+ * Changes one of an item's colors; changing it back to what it was drops the change. A color it has
+ * already gives back the same sketch, so it makes no undo step.
+ */
 export function recolor(s: Sketch, id: string, from: string, to: string): Sketch {
+  const it = s.items.find(i => i.id === id)
+  const now = it?.colors?.find(c => c.from === from)?.to ?? from
+  if (!it || it.kind === 'hide' || now === to) return s
   return {
     ...s, items: s.items.map(i => {
       if (i.id !== id || i.kind === 'hide') return i
