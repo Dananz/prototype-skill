@@ -1,4 +1,4 @@
-// A comment on the variant as a whole: ⇧C puts the cursor in the Comments panel's box and outlines
+// A comment on the variant as a whole: C starts picking even with Caps Lock on, ⇧C puts the cursor in the Comments panel's box and outlines
 // the variant, a typed line becomes a draft on the variant's root (not on an element), the sidebar
 // row's menu comments on another variant, and the inbox says it is on the whole variant.
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -27,6 +27,12 @@ export async function commentWholeChecks({ proto, app, openPage, fail }) {
         const frame = document.querySelector('[data-view] iframe')
         return (frame ? frame.contentDocument : document)?.querySelector('[data-mount] [data-shoot=only]')
       })) return 'the variant never mounted'
+      // With Caps Lock on, C reads 'C' without Shift: it still starts picking, and only ⇧C comments on the whole variant.
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'C', code: 'KeyC', bubbles: true }))
+      if (!await until(() => document.querySelector('[data-picking]'))) return 'C with Caps Lock on did not start picking'
+      if (box() && document.activeElement === box()) return 'C with Caps Lock on opened the whole-variant box'
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', code: 'KeyC', bubbles: true }))
+      if (!await until(() => !document.querySelector('[data-picking]'))) return 'C did not stop picking'
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'C', shiftKey: true, bubbles: true }))
       if (!await until(() => box() && document.activeElement === box())) return '⇧C did not put the cursor in the whole-variant box'
       if (!await until(outline)) return 'the box has the focus but the variant is not outlined'
