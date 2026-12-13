@@ -345,6 +345,8 @@ html[data-tag-drag], html[data-tag-drag] * { user-select: none !important; -webk
   --dock-h: 0px !important;
 }
 [data-sketch-header]:not(:empty) + [data-zone] > :is([data-island-host], [data-pill], [data-motion-dock], [data-zoom-pill], [data-strip]) { display: none; }
+/* Sketch takes over the desktop stage, including the space used by the comment composer. */
+[data-zone]:has([data-sketch-bar]) > [data-island-host] { display: none; }
 [data-sketch-header]:not(:empty) + [data-zone].fixed { top: 55px; }
 @media (pointer: coarse), (max-width: 639px) {
   [data-sketch] { touch-action: none; overflow: clip; }

@@ -10,6 +10,8 @@ export default {
   'Drag in layout': 'גרור בתוך הפריסה',
   'Drag freely (absolute)': 'גרור במיקום חופשי',
   'No layout slot here. Choose Absolute to move freely.': 'אין כאן מקום אחר בפריסה. לגרירה חופשית בחר במיקום חופשי.',
+  'Arrange': 'סידור שכבות',
+  'Selection tools': 'כלי בחירה',
   'Sketch tools': 'כלי סקיצה',
   'Select multiple': 'בחירה מרובה',
   'Finish selection': 'סיים בחירה',

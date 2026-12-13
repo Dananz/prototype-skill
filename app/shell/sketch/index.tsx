@@ -6,7 +6,10 @@
 //
 // It is opened from a variant's menu (comments/decide.tsx), on desktop and phone. While it is on,
 // commenting and the copy picker are off, and the design hears no pointer or key (comments.busy()).
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as RPointerEvent } from 'react'
+import { Menu } from '@base-ui/react/menu'
+import { Popover } from '@base-ui/react/popover'
+import { uiBox } from '../portals'
 import { useNarrow } from '../comments/options'
 import { flexDrag } from './flex'
 import { DragMode } from './drag-mode'
@@ -1227,8 +1230,22 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
 const BTN = 'grid size-8 shrink-0 place-items-center rounded-lg text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 disabled:opacity-35 disabled:hover:bg-transparent dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white'
 const SEP = <span className="mx-0.5 h-5 w-px shrink-0 bg-black/10 dark:bg-white/10" />
 
-/** How many colors show in the bar before the rest go under "+n". */
-const FEW = 6
+const BAR_SURFACE = 'absolute left-1/2 m-0 w-max min-w-0 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-xl border border-black/10 bg-white p-0 text-zinc-900 shadow-lg dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100'
+const POPUP = 'rounded-xl border border-black/10 bg-white p-1 text-xs text-zinc-900 shadow-lg dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100'
+const MENU_ITEM = 'flex h-8 w-full items-center gap-2 whitespace-nowrap rounded-lg px-2 text-start data-[highlighted]:bg-zinc-900/[.06] data-[disabled]:opacity-35 dark:data-[highlighted]:bg-white/10'
+
+function SketchMenu({ id, name, icon, side = 'bottom', disabled, children }: {
+  id: string; name: string; icon: string; side?: 'top' | 'bottom'; disabled?: boolean; children: ReactNode
+}) {
+  return <Menu.Root modal={false}>
+    <Menu.Trigger data-sketch-menu={id} className={BTN} disabled={disabled} aria-label={name} title={name}><Icon name={icon} /></Menu.Trigger>
+    <Menu.Portal container={uiBox()}>
+      <Menu.Positioner side={side} align="start" sideOffset={8} collisionPadding={8} className="z-[260]">
+        <Menu.Popup className={POPUP}>{children}</Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  </Menu.Root>
+}
 
 /**
  * The sketches of the variant, to flip between and compare (with Show original, the variant as it
@@ -1257,7 +1274,7 @@ function Slots({ api, s, edit }: { api: SketchApi; s: SketchState; edit: boolean
 function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string }) {
   const pick = useRef<HTMLInputElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
-  const [more, setMore] = useState(false)
+  const [colorOpen, setColorOpen] = useState(false)
   const m = api.mount()
   const sel = s.sel
   const many = isMany(sel)
@@ -1274,14 +1291,14 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
     p.addEventListener('change', end)
     return () => p.removeEventListener('change', end)
   }, [api, hasColors])
-  useEffect(() => setMore(false), [el?.selector])
+  useEffect(() => { setColorOpen(false); setEditing(null) }, [el?.selector, item?.id])
   const shownColor = (c: string) => item?.colors?.find(x => x.from === c)?.to ?? c
   // A group's hidden parts are not counted apart: showing the group shows them.
   const hidden = s.h.now.items.filter(i => i.kind === 'hide' && !s.h.now.items.some(g => g.id === i.in && g.kind === 'hide'))
   const any = changed(s.h.now)
   const pending = api.pending()
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
-  // The first few colors show in the bar; the rest open below it (no scrollbar in the bar).
+  // The color picker edits a specific color already visible on the selection.
   const swatch = (c: string) => <button key={c} data-sketch-color={c} onClick={() => { setEditing(c); const p = pick.current; if (p) { p.value = shownColor(c); p.click() } }}
     aria-label={t('Change color {c}', { c })} title={t('Change this color')}
     className="size-5 shrink-0 rounded-full ring-1 ring-inset ring-black/15 dark:ring-white/20" style={{ background: shownColor(c) }} />
@@ -1291,38 +1308,46 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
       <Icon name="check" className="size-4 text-emerald-600" /><span>{api.listening() ? t('Sent to {agent}.', { agent }) : <>{t('Sketch sent.')} {t('It waits until {agent} listens, on its next turn.', { agent })}</>}</span>
     </div>
   )
-  return (
-    <fieldset disabled={s.sending} aria-busy={s.sending} data-sketch-bar onPointerDown={stop} onPointerMove={stop} className="absolute left-1/2 top-3 m-0 min-w-0 w-max p-0 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-xl border border-black/10 bg-white text-zinc-900 shadow-lg shadow-black/10 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
-      <div className="flex flex-wrap items-center justify-center gap-y-1 p-1">
+  const selectedLabel = many
+    ? tn(sel.items.length + sel.els.length, '1 selected', '{n} selected')
+    : el?.text.trim().replace(/\s+/g, ' ') || el?.component || el?.tag || ''
+
+  return <>
+    <fieldset disabled={s.sending} aria-busy={s.sending} data-sketch-bar onPointerDown={stop} onPointerMove={stop}
+      className={`${BAR_SURFACE} top-3`}>
+      <div className="flex flex-wrap items-center justify-center p-1">
         <DragMode api={api} s={s} />
         <Slots api={api} s={s} edit />
         {SEP}
-        <button className={BTN} onClick={() => api.undo()} disabled={!s.h.past.length} aria-label={t('Undo')} title={t('Undo')}><Icon name="undo" /></button>
-        <button className={BTN} onClick={() => api.redo()} disabled={!s.h.future.length} aria-label={t('Redo')} title={t('Redo')}><span className="-scale-x-100"><Icon name="undo" /></span></button>
+        <button className={BTN} onClick={api.undo} disabled={!s.h.past.length} aria-label={t('Undo')} title={t('Undo')}><Icon name="undo" /></button>
+        <button className={BTN} onClick={api.redo} disabled={!s.h.future.length} aria-label={t('Redo')} title={t('Redo')}><span className="-scale-x-100"><Icon name="undo" /></span></button>
         {SEP}
-        <button className={BTN} onClick={() => api.parent()} disabled={!sel || !('el' in sel)} aria-label={t('Select the part around it')} title={t('Select the part around it')}><Icon name="grow" /></button>
-        <button className={BTN} data-sketch-act="duplicate" onClick={() => api.duplicate()} disabled={!sel} aria-label={t('Duplicate')} title={t('Duplicate (Ctrl+D)')}><Icon name="copy" /></button>
-        <button className={BTN} data-sketch-act="hide" onClick={() => api.hide()} disabled={!sel} aria-label={t('Hide')} title={t('Hide (Delete)')}><Icon name="x" /></button>
-        <button className={BTN} data-sketch-act="group" onClick={() => api.group()} disabled={!many || !!api.savedOf(sel)} aria-label={t('Group')} title={t('Group (Ctrl+G)')}><Icon name="group" /></button>
-        <button className={BTN} data-sketch-act="ungroup" onClick={() => api.ungroup()} disabled={!api.inSaved(sel)} aria-label={t('Ungroup')} title={t('Ungroup (Ctrl+Shift+G)')}><Icon name="ungroup" /></button>
-        <button className={BTN} onClick={() => api.order(-1)} disabled={!sel || many} aria-label={t('Send backward')} title={t('Send backward ([)')}><Icon name="shrink" /></button>
-        <button className={BTN} onClick={() => api.order(1)} disabled={!sel || many} aria-label={t('Bring forward')} title={t('Bring forward (])')}><Icon name="layers" /></button>
-        {colors.length > 0 && <>{SEP}<span data-sketch-colors className="relative flex items-center gap-1 px-1" title={t('Every color it shows. A canvas is recolored by tint; a WebGL canvas cannot be.')}>
-          {colors.slice(0, FEW).map(swatch)}
-          {colors.length > FEW && <button data-sketch-more onClick={() => setMore(!more)} aria-expanded={more}
-            className="h-5 shrink-0 rounded-full px-1.5 text-[11px] font-medium text-zinc-600 ring-1 ring-inset ring-black/15 hover:bg-zinc-900/5 dark:text-zinc-300 dark:ring-white/20 dark:hover:bg-white/10"
-            title={t('More colors')}>+{colors.length - FEW}</button>}
-          {more && colors.length > FEW && <span data-sketch-more-colors className="absolute left-0 top-[calc(100%+10px)] z-10 grid grid-cols-6 gap-1.5 rounded-xl border border-black/10 bg-white p-2 shadow-lg dark:border-white/10 dark:bg-zinc-900">
-            {colors.slice(FEW).map(swatch)}
-          </span>}
-          <input ref={pick} type="color" className="sr-only" tabIndex={-1} aria-hidden="true"
-            onChange={e => { if (editing) api.recolorLive(editing, e.target.value.toLowerCase()) }} />
-        </span></>}
+        <Popover.Root modal={false} open={colorOpen && hasColors && !s.sending} onOpenChange={setColorOpen}>
+          <Popover.Trigger data-sketch-color-trigger className={BTN} disabled={!hasColors} aria-label={t('Color')} title={t('Color')}><Icon name="palette" /></Popover.Trigger>
+          <Popover.Portal container={uiBox()}>
+            <Popover.Positioner side="bottom" align="start" sideOffset={8} collisionPadding={8} className="z-[260]">
+              <Popover.Popup aria-label={t('Color')} className={`${POPUP} p-2`}>
+                <div data-sketch-colors className="grid max-h-56 grid-cols-6 gap-2 overflow-y-auto p-1"
+                  title={t('Every color it shows. A canvas is recolored by tint; a WebGL canvas cannot be.')}>
+                  {colors.map(swatch)}
+                </div>
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+        {hasColors && <input ref={pick} type="color" className="sr-only" tabIndex={-1} aria-hidden="true"
+          onChange={e => { if (editing) api.recolorLive(editing, e.target.value.toLowerCase()) }} />}
+        <SketchMenu id="arrange" name={t('Arrange')} icon="layers" disabled={!sel || many || s.sending}>
+          <Menu.Item className={MENU_ITEM} onClick={() => api.order(1)}><Icon name="layers" />{t('Bring forward')}</Menu.Item>
+          <Menu.Item className={MENU_ITEM} onClick={() => api.order(-1)}><Icon name="shrink" />{t('Send backward')}</Menu.Item>
+        </SketchMenu>
+        <SketchMenu id="tools" name={t('Sketch tools')} icon="dots" disabled={s.sending}>
+          {hidden.length > 0 && <Menu.Item data-sketch-restore className={MENU_ITEM} onClick={() => api.unhide(hidden.at(-1)!.id)}><Icon name="eye" />{tn(hidden.length, '1 hidden', '{n} hidden')}</Menu.Item>}
+          <Menu.Item className={MENU_ITEM} onClick={api.reset} disabled={!countParts(s.h.now)}>{t('Reset')}</Menu.Item>
+          <Menu.Item className={MENU_ITEM} onClick={api.cancel}>{t('Cancel')}</Menu.Item>
+        </SketchMenu>
         {SEP}
-        {hidden.length > 0 && <button className="h-8 shrink-0 rounded-lg px-2 text-xs text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.unhide(hidden.at(-1)!.id)} title={t('Show the last hidden part again')}>{tn(hidden.length, '1 hidden', '{n} hidden')}</button>}
-        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.reset()} disabled={!countParts(s.h.now)}>{t('Reset')}</button>
-        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.cancel()}>{t('Cancel')}</button>
-        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.done()} title={t('Stop editing; the sketch stays on the variant until you send it, edit it or show the original')}>{t('Done')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={api.done} title={t('Stop editing; the sketch stays on the variant until you send it, edit it or show the original')}>{t('Done')}</button>
         <button data-sketch-build className={`ms-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-40 ${PRIMARY}`} onClick={() => api.ask(!s.asking)} disabled={!any || pending || s.sending}
           title={pending ? t('This sketch is already waiting. Delete it in Comments to send it again, or add another sketch with +.') : undefined}>
           <Icon name="send" className="size-3.5" />{pending ? t('Requested') : t('Build from sketch')}
@@ -1330,7 +1355,19 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
       </div>
       <Feedback api={api} s={s} agent={agent} />
     </fieldset>
-  )
+    {sel && !s.asking && <fieldset disabled={s.sending} data-sketch-selection-bar aria-label={t('Selection tools')}
+      onPointerDown={stop} onPointerMove={stop} className={`${BAR_SURFACE} bottom-3 flex items-center gap-0.5 p-1`}>
+      <span className="max-w-36 truncate px-2 text-xs font-semibold" title={selectedLabel}>{selectedLabel}</span>
+      {SEP}
+      <button className={BTN} data-sketch-act="duplicate" onClick={api.duplicate} aria-label={t('Duplicate')} title={t('Duplicate (Ctrl+D)')}><Icon name="copy" /></button>
+      <button className={BTN} data-sketch-act="hide" onClick={api.hide} aria-label={t('Hide')} title={t('Hide (Delete)')}><Icon name="eyeoff" /></button>
+      <SketchMenu id="selection" name={t('Selection tools')} icon="dots" side="top" disabled={s.sending}>
+        <Menu.Item data-sketch-parent className={MENU_ITEM} onClick={api.parent} disabled={!('el' in sel)}><Icon name="grow" />{t('Select the part around it')}</Menu.Item>
+        <Menu.Item className={MENU_ITEM} data-sketch-act="group" onClick={api.group} disabled={!many || !!api.savedOf(sel)}><Icon name="group" />{t('Group')}</Menu.Item>
+        <Menu.Item className={MENU_ITEM} data-sketch-act="ungroup" onClick={api.ungroup} disabled={!api.inSaved(sel)}><Icon name="ungroup" />{t('Ungroup')}</Menu.Item>
+      </SketchMenu>
+    </fieldset>}
+  </>
 }
 
 function Feedback({ api, s, phone, agent }: { api: SketchApi; s: SketchState; phone?: boolean; agent: string }) {
