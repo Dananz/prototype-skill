@@ -21,12 +21,6 @@ export async function capture(mount: HTMLElement | null, target: Target, dark: b
   const ow = Math.max(o.width / z, root.scrollWidth), oh = Math.max(o.height / z, root.scrollHeight)
   // Twice the pixels, unless that passes what a canvas can hold (about 16k a side in Chrome, less in Safari).
   const scale = Math.min(2, 16000 / Math.max(ow, oh))
-  // Sized explicitly: left to measure the root, it takes its zoomed screen size and draws only that much of the design.
-  // Safari and Firefox redraw once per image to fill in images left blank; without a wait between redraws, not 100ms each.
-  // Scrolled boxes are drawn scrolled as they are: the crop below uses where things are now, so a box drawn back at its top would put other content under it.
-  const { domToCanvas } = await import('modern-screenshot')
-  const sleep = wakeLazy(root)
-  const full = await domToCanvas(root, { scale, width: ow, height: oh, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, fetchFn: remoteImage, features: { restoreScrollPosition: true } }).finally(sleep)
   // A region is kept where it is in its element, which may have moved since it was dragged out.
   const g = target.region
   const ex = (r.left - o.left) / z, ey = (r.top - o.top) / z
@@ -34,6 +28,26 @@ export async function capture(mount: HTMLElement | null, target: Target, dark: b
   const x = Math.max(0, g ? ex + g.x - target.rect.x : ex - m), y = Math.max(0, g ? ey + g.y - target.rect.y : ey - m)
   const w = Math.min(ow - x, g ? g.w : r.width / z + m * 2), h = Math.min(oh - y, g ? g.h : r.height / z + m * 2)
   if (w <= 0 || h <= 0) return null
+  // Only what falls in the picture is copied: an element wholly outside it, inside a parent also wholly outside it,
+  // is left out of the copy. Its parent stays, with its own size (the copy keeps every element's computed size), so
+  // nothing that is drawn moves. Copying a whole long page cost most of the time: 1.5-2 s for a page of 56 covers,
+  // about 0.45 s this way, the same pixels in the picture.
+  const l = o.left + x * z, t = o.top + y * z, rr = l + w * z, b = t + h * z
+  const outside = (e: Element) => {
+    const q = e.getBoundingClientRect()
+    return q.width + q.height > 0 && (q.bottom <= t || q.top >= b || q.right <= l || q.left >= rr)
+  }
+  const keep = (n: Node) => {
+    if (n.nodeType !== 1) return true
+    const p = n.parentElement
+    return !(p && p !== root && outside(p) && outside(n as Element))
+  }
+  // Sized explicitly: left to measure the root, it takes its zoomed screen size and draws only that much of the design.
+  // Safari and Firefox redraw once per image to fill in images left blank; without a wait between redraws, not 100ms each.
+  // Scrolled boxes are drawn scrolled as they are: the crop below uses where things are now, so a box drawn back at its top would put other content under it.
+  const { domToCanvas } = await import('modern-screenshot')
+  const sleep = wakeLazy(root, i => !outside(i))
+  const full = await domToCanvas(root, { scale, width: ow, height: oh, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, fetchFn: remoteImage, filter: keep, features: { restoreScrollPosition: true } }).finally(sleep)
   const c = document.createElement('canvas')
   c.width = Math.round(w * scale); c.height = Math.round(h * scale)
   c.getContext('2d')!.drawImage(full, x * scale, y * scale, w * scale, h * scale, 0, 0, c.width, c.height)

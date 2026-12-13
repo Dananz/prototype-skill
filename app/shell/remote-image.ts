@@ -24,13 +24,13 @@ export function remoteImage(url: string): Promise<string | false> {
 
 /**
  * Starts loading the images under `root` that wait to be scrolled to (loading="lazy"), and returns a
- * function that puts their attribute back. The screenshot library waits for every image under the
+ * function that puts their attribute back. `wanted` limits it to the images a picture will show. The screenshot library waits for every image under the
  * node it draws to load, up to 30 s: a lazy image off screen never starts, so a page with a long
  * wall of covers held every screenshot for those 30 s ("Capturing…" that seemed to never end).
  */
-export function wakeLazy(root: Element | null): () => void {
+export function wakeLazy(root: Element | null, wanted: (i: HTMLImageElement) => boolean = () => true): () => void {
   if (!root) return () => {}
-  const woken = [...root.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')].filter(i => !i.complete)
+  const woken = [...root.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')].filter(i => !i.complete && wanted(i))
   for (const i of woken) i.loading = 'eager'
   return () => { for (const i of woken) i.loading = 'lazy' }
 }
