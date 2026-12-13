@@ -674,6 +674,7 @@ export function RoundLayer() {
       <div className={`absolute flex justify-center ${phone ? 'inset-x-0' : 'inset-x-4'}`} style={{ bottom: phone ? g.foot - 12 : g.foot, top: 64 }}>
         <div className="flex h-full w-full flex-col items-center justify-end">
           <div ref={card} key={shown === 'step' ? 'step' : shown} data-round-card={shown}
+            data-preview-drawer={phone && !out && (shown === 'browse' || shown === 'summary') ? '' : undefined}
             className={`pointer-events-auto flex max-h-full min-h-0 flex-col overflow-hidden ${phone ? 'rounded-t-[22px] bg-white pb-3 text-zinc-900 shadow-[0_-12px_30px_-16px_rgb(0_0_0/.35)] ring-1 ring-black/[.06] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/10' : `rounded-[22px] ${CARD}`} ${enter}`}
             style={{ width }}>
             {phone && <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-zinc-300 dark:bg-zinc-700" />}

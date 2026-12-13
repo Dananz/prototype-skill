@@ -76,6 +76,9 @@ export async function commentPickInputChecks({ proto, app, local, openPage, fail
       assert(await page.run('!!document.querySelector("[data-inspect-ui] button[aria-label]")'), `Parent trail should carry into the composer (${lang})`)
       await page.screenshot(join(tmpdir(), 'comment-pick-input', `${lang}-composer.png`))
 
+      await tap('[data-cta]')
+      assert(await page.run('!!document.querySelector("[data-shoot=composer-sheet]")'), `a tap on the preview should keep the composer open (${lang})`)
+
       // Close the composer, select again, then turn picking off: pick-input must clear cleanly.
       await page.key('Escape')
       await until('!document.querySelector("[data-shoot=composer-sheet]")', 'composer did not close on Escape')

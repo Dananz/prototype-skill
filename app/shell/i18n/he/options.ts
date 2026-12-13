@@ -7,6 +7,7 @@ export default {
   'Hold to see the original': 'להחזיק כדי לראות את המצב הקודם',
   'This is the original': 'זה המצב הקודם',
   'Original': 'המצב הקודם',
+  'Resize changes': 'שנה את גובה רשימת השינויים',
   'Words': 'נוסח',
   '{agent} is adding options': '{agent} מכין עוד אפשרויות',
   'Color': 'צבע',

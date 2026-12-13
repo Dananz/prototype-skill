@@ -31,7 +31,8 @@ import { createMotion } from './motion/index'
 import { motion } from './motion/registry'
 import type { Action } from './comments/types'
 import { tabIcon } from './favicon'
-import { setShellRoot } from './portals'
+import { setShellRoot, uiBox } from './portals'
+import { observePreviewDrawers } from './preview-drawers'
 import { installTips } from './tip'
 import { installHotspots } from './hotspots'
 import { dropGhosts, leaveFade } from './leave-fade'
@@ -615,7 +616,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // on. The copy picker's phone sheet covers both. A device view covers the stage, under the edge
   // arrows, the spotlight and the comment layer.
   const stageInset = 'calc(var(--stage-b,var(--pill-h,0px)) + var(--dock-h,0px) + var(--copy-h,0px))'
-  const previewInset = `max(${stageInset}, var(--tweaks-inset,0px))`
+  const previewInset = `max(${stageInset}, var(--preview-drawer-inset,0px))`
   root.innerHTML = `<div ${framed ? '' : 'data-desk '}class="flex h-dvh bg-white text-[13px] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
     <aside data-side></aside>
     <aside data-tree-side hidden></aside>
@@ -629,7 +630,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         <div data-gallery-host hidden class="absolute inset-0 z-[4]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${stageInset}"></div>
         <div data-view hidden class="absolute inset-0 z-[5]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${previewInset}"></div>
         <div data-spot class="pointer-events-none absolute inset-0 z-[15] overflow-hidden" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${previewInset}"></div>
-        <div data-comments class="pointer-events-none absolute inset-0 z-[16] has-[[data-composer]]:z-[25]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${previewInset}"></div>
+        <div data-comments class="pointer-events-none absolute inset-0 z-[16] has-[[data-composer]]:z-[25]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${stageInset}"></div>
         <div data-island-host class="pointer-events-none absolute inset-0 z-[17]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px)"></div>
         <div data-strip data-tip-side hidden class="absolute start-3 top-3 z-[20]"></div>
         <div data-zoom-pill hidden class="absolute bottom-4 z-[21]" style="inset-inline-end:calc(var(--hw,0px) + 1rem)"></div>
@@ -1231,7 +1232,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         el.innerHTML = playView(proto, v)
         ;({ player, quit } = autoplay(proto, v))
       } else {
-        el.innerHTML = `<div class="h-full overflow-auto [[data-tweaks-up]_&]:overscroll-y-contain">${frameOf(proto)}</div>`
+        el.innerHTML = `<div class="h-full overflow-auto [[data-preview-drawer-open]_&]:overscroll-y-contain">${frameOf(proto)}</div>`
         mountAll([{ v, s }], false)
         // The motion dock mounts the design again to record its entrance (motion/).
         const host = el.querySelector<HTMLElement>('[data-mount]')!
@@ -1536,8 +1537,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function fitBox(box: HTMLElement) {
     box.style.setProperty('--stage-h', `${box.clientHeight}px`)
     const frames = box.querySelectorAll<HTMLElement>('[data-phone]')
-    // Fit against the usual stage height so opening Tweaks reveals scroll room at the same scale.
-    const covered = frames.length && tweaksUp ? Math.round(parseFloat(getComputedStyle(layers).bottom) - parseFloat(getComputedStyle(galleryHost).bottom)) : 0
+    // Keep the same fit while a drawer reduces the scroll viewport.
+    const covered = frames.length && zone.hasAttribute('data-preview-drawer-open') ? Math.round(parseFloat(getComputedStyle(layers).bottom) - parseFloat(getComputedStyle(galleryHost).bottom)) : 0
     for (const phone of frames) {
       const room = phone.closest<HTMLElement>('[data-fit]') ?? box
       const w = parseFloat(phone.style.width), h = parseFloat(phone.style.height)
@@ -3115,6 +3116,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Commenting lives in the stage's own layer (comments/), over a variant on the page and nowhere
   // else: not a lobby, all states or autoplay, not focus mode, not a shot. Side by side shares this layer across its panes.
   const phoneMq = matchMedia('(max-width: 639px)')
+  if (!framed) observePreviewDrawers(zone, uiBox(), phoneMq)
   const HANDLE = 'flex h-9 items-center gap-1.5 rounded-s-lg bg-white/95 ps-2.5 pe-3 text-xs font-medium text-zinc-900 shadow-lg shadow-black/10 ring-1 ring-black/10 backdrop-blur hover:bg-white dark:bg-zinc-900/95 dark:text-zinc-100 dark:ring-white/15 dark:hover:bg-zinc-900'
   // The page inside a device view has none of its own: the page outside comments on it.
   const compareHost = () => st.place.view === 'variant' && !!chosenHere() ? layer?.el.querySelector<HTMLElement>('[data-comment-compare]') ?? null : null
@@ -3145,7 +3147,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   let zoomedAt = 0
   listen(document, 'scroll', e => {
     const el = e.target === document ? document.scrollingElement : e.target as Element
-    if (!el || !layers.contains(el) || !phoneMq.matches || !commentHost() || zone.matches('[data-dock], [data-copy], [data-tweaks-up]')) return
+    if (!el || !layers.contains(el) || !phoneMq.matches || !commentHost() || zone.matches('[data-dock], [data-copy], [data-preview-drawer-open]')) return
     const y = el.scrollTop, was = scrolledTo.get(el) ?? y
     scrolledTo.set(el, y)
     if (performance.now() - zoomedAt < 300) return
@@ -4193,15 +4195,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const bottom = pill.firstElementChild?.getBoundingClientRect().height ?? 0
     // The bar's top flattens while the tweaks grow out of it, so the two read as one surface.
     zone.toggleAttribute('data-tweaks-up', tweaksUp)
-    drawTweaksDrawer({ ...props, open, bottom, stage: zone, anchor: () => islandHost.querySelector<HTMLElement>('[data-island]'),
-      onClose: (reason, event, cancel) => {
-        // Base UI can report focus leaving the drawer after the press has already been handled.
-        if (reason === 'outside-press' || reason === 'focus-out') {
-          // Base UI also dismisses during an outside swipe. Keep the drawer open while the page scrolls.
-          if (reason === 'outside-press' && (event?.type === 'touchmove' || event?.type === 'touchend')) return cancel()
-          const target = reason === 'focus-out' ? (event as FocusEvent | undefined)?.relatedTarget : event?.target
-          if ((target as Element | null)?.closest?.('[data-act=tweaks], [data-layers], [data-view]')) return cancel()
-        }
+    drawTweaksDrawer({ ...props, open, bottom, anchor: () => islandHost.querySelector<HTMLElement>('[data-island]'),
+      onClose: (reason, event) => {
         if (reason === 'escape-key') event?.preventDefault()
         tweaksOpen = false; render()
       },

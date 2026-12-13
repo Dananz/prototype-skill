@@ -9,6 +9,8 @@ import { ic, IB } from './ui'
 import { uiBox } from './portals'
 import { t, tn } from './i18n'
 
+import { dismissPreviewDrawer } from './preview-drawers'
+
 export type TweakControlsProps = {
   fields: Tweak[]
   onChange: (id: string, value: string | boolean) => void
@@ -25,8 +27,7 @@ export type TweaksDrawerProps = TweakControlsProps & {
   bottom: number
   /** The bar it grows out of: the comments island, whose top it sits on. */
   anchor: () => HTMLElement | null
-  stage: HTMLElement
-  onClose: (reason: string, event: Event | undefined, cancel: () => void) => void
+  onClose: (reason: string, event?: Event) => void
   onGone: () => void
   returnFocus: () => HTMLElement | null
 }
@@ -245,34 +246,22 @@ function TweaksDrawer(p: TweaksDrawerProps) {
   const [popup, setPopup] = useState<HTMLDivElement | null>(null)
   const changed = p.fields.filter(isChanged).length
   const grow = useGrowth(p, popup)
-  useLayoutEffect(() => {
-    if (!popup) return
-    const measure = () => {
-      const rect = popup.getBoundingClientRect()
-      const inset = rect.height ? Math.max(0, p.stage.getBoundingClientRect().bottom - rect.top) : 0
-      p.stage.style.setProperty('--tweaks-inset', `${inset}px`)
-    }
-    // Observe the rendered height so the preview follows the grip and both height transitions.
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(popup, { box: 'border-box' })
-    ro.observe(p.stage)
-    return () => { ro.disconnect(); p.stage.style.removeProperty('--tweaks-inset') }
-  }, [popup, p.stage, grow.bottom])
   return h(Drawer.Root, {
-    open: p.open, modal: false,
-    onOpenChange: (open: boolean, details: { reason: string; event?: Event; cancel: () => void }) => { if (!open) p.onClose(details.reason, details.event, details.cancel) },
+    open: p.open, modal: false, disablePointerDismissal: true,
+    onOpenChange: (open: boolean, details: { reason: string; event?: Event; cancel: () => void }) => {
+      if (!open) dismissPreviewDrawer(details, () => p.onClose(details.reason, details.event))
+    },
     onOpenChangeComplete: (open: boolean) => { if (!open) p.onGone() },
   },
     h(Drawer.Portal, { container: uiBox() },
       h(Drawer.Viewport, { className: 'pointer-events-none fixed inset-0 z-[200] flex items-end', style: { paddingBottom: `${grow.bottom}px` } },
         h(Drawer.Popup, {
-          ref: setPopup, 'data-tweaks-drawer': '', 'data-base-ui-swipe-ignore': '', finalFocus: p.returnFocus,
+          ref: setPopup, 'data-tweaks-drawer': '', 'data-preview-drawer': '', 'data-base-ui-swipe-ignore': '', finalFocus: p.returnFocus,
           initialFocus: () => popup?.querySelector<HTMLElement>('[data-tweaks-close]') ?? null,
           onKeyDownCapture: (e: KeyboardEvent) => {
             if (e.key !== 'Escape') return
             e.preventDefault(); e.stopPropagation()
-            p.onClose('escape-key', e.nativeEvent, () => {})
+            p.onClose('escape-key', e.nativeEvent)
           },
           style: { height: grow.height },
           className: `pointer-events-auto flex w-full flex-col overflow-hidden rounded-t-[22px] border-t border-black/10 bg-white text-zinc-900 shadow-[0_-10px_30px_-18px_rgb(0_0_0/.35)] outline-none touch-auto data-starting-style:!h-0 data-ending-style:!h-0 dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 ${grow.dragging ? '' : 'transition-[height] duration-300 ease-out motion-reduce:transition-none'}`,

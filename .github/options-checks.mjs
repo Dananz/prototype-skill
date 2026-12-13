@@ -408,6 +408,8 @@ export default function Variant() {
     }
     await until(phone, `document.querySelector('${sheet}').getAnimations().length === 0`, 'the phone sheet did not finish opening')
     const closed = await box(phone, sheet)
+    const preview = await box(phone, '[data-layers]')
+    assert(Math.abs(preview.y + preview.h - closed.y) < 2, 'the phone preview should end at the open options drawer')
     await phone.run(`(() => {
       const noteBox = document.querySelector('[data-option-more-box]')
       window.noteTransitions = []
@@ -427,7 +429,27 @@ export default function Variant() {
     const kb = await box(phone, '[data-options-sheet] [data-options-keep]')
     await phone.touch('touchStart', [[kb.cx, kb.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `!document.querySelector('[data-options-sheet]') && ${design('icon')} === 'Ring'`, 'Keep did not close the sheet with the choice kept')
-    await until(phone, `!document.querySelector('[data-option-dot="tweak:row-icon"]') && !document.querySelector('[data-options-chip]')`, 'Keep left the reviewed dot or choice on the phone')
+    const tray = '[data-options-tray]'
+    const toggle = `${tray} [data-options-tray-toggle]`
+    const expandedTo = open => `document.querySelector('${toggle}')?.getAttribute('aria-expanded') === '${open}'`
+    await until(phone, expandedTo(false), 'the phone changes tray should start compact')
+    const compact = await box(phone, tray)
+    assert(compact.h <= 56 && await box(phone, `${tray} [data-options-send]`), 'the compact tray should fit on one row with Send available')
+    const title = await box(phone, toggle)
+    await phone.touch('touchStart', [[title.cx, title.cy]]); await phone.touch('touchEnd', [])
+    await until(phone, expandedTo(true), 'tapping the count should expand the changes')
+    const dragTray = async dy => {
+      const grip = await box(phone, `${tray} [data-options-tray-grip]`)
+      await phone.touch('touchStart', [[grip.cx, grip.cy]])
+      for (let i = 1; i <= 6; i++) await phone.touch('touchMove', [[grip.cx, grip.cy + dy * i / 6]])
+      await phone.touch('touchEnd', [])
+    }
+    await dragTray(42)
+    await until(phone, expandedTo(false), 'dragging the grip down should collapse the tray')
+    await dragTray(-60)
+    await until(phone, expandedTo(true), 'dragging the grip up should expand the tray')
+    assert(await phone.run(design('icon')) === 'Ring', 'folding and dragging should preserve the pending choice')
+    await until(phone, `!document.querySelector('[data-option-dot="tweak:row-icon"]') && !document.querySelector('[data-options-chip]')?.offsetParent`, 'Keep left the reviewed dot or choice on the phone')
     const heading = await box(phone, '[data-option-dot="copy:heading tweak:heading-size"]')
     await phone.touch('touchStart', [[heading.cx, heading.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('1 מתוך 2')`, 'the phone sheet has no localized position')
