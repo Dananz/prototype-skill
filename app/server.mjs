@@ -3,6 +3,10 @@
 import { compression } from './compress.mjs'
 import { batchOwner, commentListener, listenerSids, listenerStatus } from './listener.mjs'
 import { execFile } from 'node:child_process'
+import { lookup } from 'node:dns/promises'
+import { get as httpGet } from 'node:http'
+import { get as httpsGet } from 'node:https'
+import { BlockList, isIP } from 'node:net'
 import { randomBytes } from 'node:crypto'
 import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync, statSync, watch } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -250,22 +254,56 @@ const MAX_BODY = 40 * 1024 * 1024
 // for the server's life (a page's covers are asked for again on every screenshot), up to 200 of them.
 const MAX_IMAGE = 20 * 1024 * 1024
 const images = new Map()
+// Keep screenshot requests on the public Internet, including every redirect.
+// Pin the checked address on the connection while retaining the URL's Host and TLS name.
+const excluded = new BlockList()
+for (const cidr of [
+  '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+  '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.88.99.0/24', '192.168.0.0/16',
+  '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3',
+  '2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20',
+]) {
+  const [ip, bits] = cidr.split('/')
+  excluded.addSubnet(ip, Number(bits), isIP(ip) === 6 ? 'ipv6' : 'ipv4')
+}
+const globalV6 = new BlockList()
+globalV6.addSubnet('2000::', 3, 'ipv6')
+async function readImage(u, signal, redirects = 0) {
+  if (redirects > 4 || !['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.port)
+    throw new Error('expected a public web image')
+  const host = u.hostname.replace(/^\[|\]$/g, '')
+  const { address, family } = await lookup(host)
+  if ((family === 6 && !globalV6.check(address, 'ipv6')) || excluded.check(address, family === 6 ? 'ipv6' : 'ipv4'))
+    throw new Error('expected a public address')
+  const get = u.protocol === 'https:' ? httpsGet : httpGet
+  const res = await new Promise((resolve, reject) => {
+    get(u, { signal, agent: false, family, lookup: (_, opts, done) => done(null, address, family) }, resolve).on('error', reject)
+  })
+  try {
+    if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location)
+      return readImage(new URL(res.headers.location, u), signal, redirects + 1)
+    if (res.statusCode !== 200) throw new Error('image unavailable')
+    const type = (res.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
+    if (!/^image\/[a-z0-9.+-]+$/.test(type)) throw new Error('not an image')
+    if (Number(res.headers['content-length']) > MAX_IMAGE) throw new Error('image too large')
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of res) {
+      bytes += chunk.length
+      if (bytes > MAX_IMAGE) throw new Error('image too large')
+      chunks.push(chunk)
+    }
+    return `data:${type};base64,${Buffer.concat(chunks).toString('base64')}`
+  } finally { res.destroy() }
+}
+
 export function imageFor(url) {
   let u
   try { u = new URL(String(url)) } catch { return Promise.reject(new Error('not a URL')) }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return Promise.reject(new Error('http(s) only'))
   const hit = images.get(u.href)
   if (hit) return hit
-  const p = (async () => {
-    const r = await fetch(u.href, { signal: AbortSignal.timeout(10_000), redirect: 'follow' })
-    if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
-    if (!type.startsWith('image/')) throw new Error('not an image')
-    if (Number(r.headers.get('content-length')) > MAX_IMAGE) throw new Error('image too large')
-    const buf = Buffer.from(await r.arrayBuffer())
-    if (buf.length > MAX_IMAGE) throw new Error('image too large')
-    return `data:${type};base64,${buf.toString('base64')}`
-  })()
+  const p = readImage(u, AbortSignal.timeout(10_000))
   images.set(u.href, p)
   p.catch(() => images.delete(u.href))
   if (images.size > 200) images.delete(images.keys().next().value)
