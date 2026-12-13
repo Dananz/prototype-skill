@@ -102,7 +102,7 @@ export type Inbox = {
   /** The last agent that ran proto commands here: still running, or gone (T3 Code restarted, the terminal closed). */
   agent?: 'alive' | 'gone' | null
   batches: { id: string; at: string; state: 'sent' | 'seen' | 'lost' | 'done'; reply: { text: string; at: string; by?: 'claude' | 'codex' | 'agent' } | null
-    comments: { n: number; route: string; action?: Action; done: boolean; withdrawn?: boolean; scoped?: boolean; reply: { text: string; at: string; by?: 'claude' | 'codex' | 'agent' } | null }[] }[]
+    comments: { n: number; route: string; action?: Action; slot?: number; done: boolean; withdrawn?: boolean; scoped?: boolean; reply: { text: string; at: string; by?: 'claude' | 'codex' | 'agent' } | null }[] }[]
 }
 /** An element a comment is on or tags. Rect is in CSS px from the variant root's top left; src and
  *  component say where it is written (`today/parts.tsx:30`, `PriceCard`). */
@@ -120,7 +120,7 @@ export type CommentBatch = {
     /** The tweaks changed from their defaults on its variant when it was written. */
     tweaks?: { id: string; label: string; value: string | boolean; was: string | boolean }[]
     /** A layout sketched in Sketch mode (sketch/): its stage and items (app/server.mjs sketchOf). */
-    sketch?: ReturnType<typeof import('./sketch/model').payload> }[]
+    sketch?: ReturnType<typeof import('./sketch/model').payload>; slot?: number }[]
   viewport?: { w: number; h: number; phone?: boolean }
   /** The design's own localStorage when it was sent (comments/dom.ts designStorage), for `proto shoot --pin`. */
   storage?: Record<string, string>

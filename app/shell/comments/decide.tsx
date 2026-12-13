@@ -191,7 +191,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       {pending('unslop') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>
     {polish.warning && <p className="px-2 pb-1 text-xs text-zinc-500">{polish.warning}</p>}
-    {!sheet && <button role="menuitem" data-request-extra="sketch" disabled={busy || !!pending('sketch')}
+    {!sheet && <button role="menuitem" data-request-extra="sketch" disabled={busy}
       onClick={() => {
         // Sketch acts on the variant on screen: go there first when the menu is about another one.
         const go = () => sketch.start(subject.proto, subject.variant)

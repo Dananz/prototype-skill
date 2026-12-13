@@ -304,7 +304,7 @@ export function inboxStatus() {
     const b = readJson(join(inbox, where, id, 'batch.json'), null)
     return b && {
       id, at: b.at, state: b.done ? 'done' : where === 'new' ? 'sent' : b.takenBy?.pid && !alive(b.takenBy.pid) ? 'lost' : 'seen', reply: b.reply ?? null,
-      comments: b.comments.map(c => ({ n: c.n, route: c.route, action: c.action, done: !!c.done, ...(c.withdrawn ? { withdrawn: true } : {}), ...(c.action && partOf(c) ? { scoped: true } : {}), ...(c.polishLabel ? { polishLabel: c.polishLabel } : {}), reply: c.reply ?? null })),
+      comments: b.comments.map(c => ({ n: c.n, route: c.route, action: c.action, done: !!c.done, ...(c.withdrawn ? { withdrawn: true } : {}), ...(c.action && partOf(c) ? { scoped: true } : {}), ...(c.polishLabel ? { polishLabel: c.polishLabel } : {}), ...(c.slot ? { slot: c.slot } : {}), reply: c.reply ?? null })),
     }
   }).filter(Boolean).sort((a, b) => a.at < b.at ? 1 : -1)
   return { polish: polishChoice(dir), intake: intakeView(), new: list('new').length, listening: listenerSids(dir).some(sid => listenerStatus(dir, sid).listening) || !!waiter && alive(waiter.pid), agent: agent?.pid ? (alive(agent.pid) ? 'alive' : 'gone') : null, batches: batches.filter((b, i) => i < 20 || b.comments.some(c => LASTING.has(c.action) && !c.done && !c.withdrawn)) }
@@ -395,7 +395,8 @@ const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'co
 // A layout the user sketched in the page's Sketch mode, from the variant's own elements (app/shell/sketch/):
 // the stage it was drawn at, and each item: an element moved or resized (move), another copy of one
 // (copy, of the item it copies), or one hidden (hide). Boxes are CSS px from the variant root's top
-// left. Recolors map a color the element had to the one the user chose. Items with the same `set` were
+// left. Recolors map a color the element had to the one the user chose. A copy's `holes` are its parts
+// the user took out of it: the copy is drawn without them. Items with the same `set` were
 // saved as one group by the user (Ctrl+G): they belong together.
 const HEX = /^#[0-9a-f]{6}$/
 const SKETCH_ID = /^s\d{1,15}$/
@@ -420,6 +421,8 @@ export const sketchOf = s => {
     if (kind === 'copy' && (typeof it.of !== 'string' || !SKETCH_ID.test(it.of))) invalid('invalid copy source', id)
     if (kind === 'copy' && it.of === id) invalid('cannot copy itself', id)
     if (it.in !== undefined && (kind === 'hide' || typeof it.in !== 'string' || !SKETCH_ID.test(it.in))) invalid('invalid group reference', id)
+    const holes = it.holes ?? []
+    if (!Array.isArray(holes) || holes.length > 64 || (holes.length && kind !== 'copy') || holes.some(h => !element(h)?.selector || !sized(h.rect, 0))) invalid('invalid holes', id)
     const colors = it.colors ?? []
     if (!Array.isArray(colors) || colors.length > 64 || colors.some(c => !c || !HEX.test(c.from) || !HEX.test(c.to))) invalid('invalid colors', id)
     byId.set(id, {
@@ -429,6 +432,7 @@ export const sketchOf = s => {
       ...(it.in ? { in: it.in } : {}),
       ...(kind !== 'hide' && typeof it.set === 'string' && /^g\d{1,15}$/.test(it.set) ? { set: it.set } : {}),
       ...(colors.length ? { colors: colors.map(c => ({ from: c.from, to: c.to })) } : {}),
+      ...(holes.length ? { holes: holes.map(element) } : {}),
     })
   }
   for (const it of byId.values()) {
@@ -501,11 +505,14 @@ export function receive(data, root = dir, { check = false } = {}) {
       if (c.target !== undefined || c.point !== undefined || c.region !== undefined) throw bad(i, ': polish acts on a whole variant')
       polish = polishChoice(root)
     }
-    let sketch
+    let sketch, slot
     if (c.action === 'sketch') {
       if (c.target !== undefined || c.point !== undefined || c.region !== undefined) throw bad(i, ': a sketch is of a whole variant')
       try { sketch = sketchOf(c.sketch) } catch (error) { throw bad(i, `: ${error.message}`) }
-    } else if (c.sketch !== undefined) throw bad(i, ': only a sketch action carries a sketch')
+      // A variant can have several sketches (1, 2, ...): each is its own request. 1 is left out.
+      if (c.slot !== undefined && !(Number.isInteger(c.slot) && c.slot >= 1 && c.slot <= 99)) throw bad(i, ': a sketch slot is a whole number from 1 to 99')
+      if (c.slot > 1) slot = c.slot
+    } else if (c.sketch !== undefined || c.slot !== undefined) throw bad(i, ': only a sketch action carries a sketch')
     const images = (Array.isArray(c.images) ? c.images : []).map(img => {
       const m = String(img?.dataUrl ?? img).match(/^data:image\/(png|jpeg|webp);base64,(.+)$/)
       if (!m) return null
@@ -519,6 +526,7 @@ export function receive(data, root = dir, { check = false } = {}) {
       ...(c.action ? { action: c.action } : {}),
       ...(polish ? { polishSkill: polish.key, polishLabel: polish.label } : {}),
       ...(sketch ? { sketch } : {}),
+      ...(slot ? { slot } : {}),
       ...(c.action === 'more-variants' ? { count: c.count } : {}),
       ...(c.action === 'pick' && typeof c.note === 'string' && c.note.trim() ? { note: c.note.trim().slice(0, 600) } : {}),
       point: c.point && { x: Math.round(+c.point.x || 0), y: Math.round(+c.point.y || 0) },
@@ -577,14 +585,14 @@ export function receive(data, root = dir, { check = false } = {}) {
   }
   const storage = !list.some(c => c.from) && storageOf(data.storage)
   const publish = () => {
-    // A request is unique per variant and capability until answered or withdrawn.
+    // A request is unique per variant and capability (a sketch: per sketch of it) until answered or withdrawn.
     if (wanted) {
       // One on highlighted words (it has an element) is about those words, so it is never the variant's request again.
       if (!wanted.target) for (const sub of ['new', 'taken']) {
         for (const folder of readdirSyncSafe(join(inbox, sub))) {
           const previous = readJson(join(inbox, sub, folder, 'batch.json'), null)
           // A previous one on highlighted words (including a legacy targeted Unslop) is not this variant's request.
-          if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && !partOf(c) && !c.done && !c.withdrawn)) {
+          if (previous?.comments.some(c => c.route === wanted.route && c.action === wanted.action && (c.slot ?? 1) === (wanted.slot ?? 1) && !partOf(c) && !c.done && !c.withdrawn)) {
             // A sketch carries the user's work: answering with the waiting one would drop it.
             if (wanted.action === 'sketch') throw Object.assign(bad(0, ': a sketch of this variant is already waiting'), { status: 409 })
             return { batch: previous, moved: false }

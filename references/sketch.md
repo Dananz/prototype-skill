@@ -5,6 +5,10 @@ the page's Sketch mode (moved, resized, duplicated, hid or recolored them) and a
 variant built from that arrangement. The sketch is the user's intent. Your job is precision, not
 a new design.
 
+The user can keep several sketches of one variant to compare layouts and send each one ("my
+sketch 2 of #1"). Each is its own request: build each into its own new variant, with its own
+`proto sketch --request`, and never merge two sketches into one variant.
+
 1. **Take the request and copy.** Run `proto inbox --ask` and `proto sketch <route> --request
    <batch>/<n>` with the actual IDs. The CLI makes the copy (or reuses it on a retry), prints its
    link, and writes `sketch.json`, `before.png` and `after.png` beside it under
@@ -32,7 +36,15 @@ a new design.
      in the group is empty in `after.png`); the rest of the group moves as the group's item says.
      A part with `in` was put back in that group at its new spot: build it inside the group, in
      the order and place its `to` shows. A copy can have parts too: a copied group comes with
-     copies of the parts put back in it, each with `in` naming the copied group.
+     copies of the parts put back in it, each with `in` naming the copied group. A copy's
+     `holes` are parts the user took out of that copy: build the copy without them. Each part
+     taken out is its own copy item (with `in` while it still sits on the copy), or is gone if
+     the user deleted it.
+   - An item can be a part of a drawing: its `tag` is an SVG element (`g`, `circle`, `text`) inside
+     an `<svg>`. Move it inside its drawing, in the drawing's own coordinates, to where its `to`
+     shows it (a handle dragged to a new level, a label moved off its line). If it moved outside
+     the drawing, make the drawing big enough or draw that part apart, whichever the design reads
+     as.
    - Items with the same `set` were saved as one group by the user (Ctrl+G): they belong
      together. Keep them in one container (a row, a card, a panel section) that moves as a unit,
      in the arrangement their `to` boxes show. A group saved without moving it still asks for

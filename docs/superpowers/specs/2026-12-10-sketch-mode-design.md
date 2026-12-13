@@ -54,7 +54,9 @@ into a clean, aligned, pixel-exact variant.
    - **Move:** drag it, or use the arrow keys (1 px, Shift for 10 px).
    - **Resize:** corner handles scale the element, so a knob stays round and its drawing stays
      sharp; the aspect ratio is kept unless Shift is held. The handle in the middle of an edge
-     changes that side only (width or height).
+     changes that side only (width or height). On a selection under 24 px in a direction, the
+     edge handles of that direction are left out, so they do not cover what they would resize. A
+     part resized inside its moved group stays in it.
    - **Duplicate:** Ctrl+D or the toolbar. The copy lands 16 px down and right of the original.
    - **Hide:** Delete or the toolbar. The toolbar counts hidden parts and shows the last one again.
    - **Order:** `[` and `]`, or the toolbar, send backward or bring forward.
@@ -72,12 +74,19 @@ into a clean, aligned, pixel-exact variant.
      selects the group. Dropped anywhere else, it is on its own. Its parts go with the group:
      hiding the group hides them (showing it shows them again), and a copy of the group comes
      with copies of them in the same places, carried by the copy.
-     A name chip on the selection says what it is (the component, and its text).
+     A name chip on the selection says what it is (the component, and its text). Each further
+     double-click goes one level deeper, also in a moved drawing or a moved part of one (the chart,
+     then a label group in it, then one label), and in a part already put back in its group once
+     that part is selected.
    - **Several at once:** drag a box on the page around the design (or Shift+drag from
-     anywhere) to select what is wholly inside it: the outermost elements and pictures in the box,
+     anywhere, even on a selected element) to select what is wholly inside it, in place of
+     what was selected: the outermost elements and pictures in the box,
      never an element together with one of its own parts. A row that only lays out components
      (it draws nothing and holds other components) is not picked itself: its components are, so a
-     box around three knobs selects the three knobs. Shift+click adds or takes out one part.
+     box around three knobs selects the three knobs. A box inside a drawing picks the parts of it
+     the box holds (dots, labels), and a box over part of a moved group picks the parts of it the
+     box holds, where its picture shows them (they stay in the group). Shift+click adds or takes
+     out one part.
      The chip says how many are selected. Dragging any of them moves them all, as one undo step;
      the arrow keys, Ctrl+D and Delete act on all of them. A part put back in a group that is also
      selected moves once, with the group. Each stays its own item in the request. The selection
@@ -99,9 +108,20 @@ into a clean, aligned, pixel-exact variant.
    variant take it off the page the same way. Nothing is sent until **Build from sketch**; **Reset** clears it as one undoable step; **Cancel** discards
    it and leaves. The variant is untouched
    either way. When the variant changed in between, parts whose element no longer matches (by tag
-   and text) are dropped and the toolbar says how many.
+   and text) are dropped and the toolbar says how many. Pictures stand still while editing and
+   after Done: following the running design cost every frame.
+   - **Several sketches of one variant**, to compare layouts: **+** in the toolbar makes a
+     **New blank sketch** or **Duplicate this sketch** (a copy of the one on screen). Once there
+     are two, numbered buttons flip between them, while editing and in the bar Done leaves (with
+     Show original, the variant as it is). Each is its own draft (sketch 1 at the key above,
+     sketch 2 and on at `<key>#<n>`); one left empty is not kept, and Cancel discards only the
+     one on screen. Edit and Continue sketch open the one last open.
 5. **Build from sketch** (enabled once something changed) asks for an optional note, then sends the
-   request. The row in the variant's menu shows **Requested** until the agent answers.
+   sketch on screen as its own request (a sketch after the first says which: `slot` in the
+   request, "my sketch 2 of #1" in its text). Each sketch waits one at a time, so another sketch
+   of the variant can be sent while the first waits; the agent builds each into its own new
+   variant. The row in the variant's menu shows **Requested** until the agent answers, and still
+   opens Sketch (with a new sketch, when the last one sent waits).
 
 Out of v1: rotation, a stretch resize that reflows contents, editing text, drawing new shapes,
 adding components that are not on the page, snapping guides while dragging. See "Later".
@@ -226,8 +246,9 @@ line, how far it moved, its size change, and any copy, hide or recolor.
 
 ## Later
 
-- **v2:** smart guides and spacing hints while dragging (edges, centers, equal gaps, as in Figma),
-  a stretch resize for containers, editing text in place.
+- **v2:** smart guides and spacing hints while dragging (edges, centers, equal gaps, as in Figma;
+  done: `app/shell/sketch/guides.ts`, Alt turns them off), double-click into a drawing's parts (done: `svgPart` in `stage.ts`), a stretch resize for containers, editing
+  text in place.
 - **v3:** adding parts that are not on the page from the variant's own components (an extra knob
   with a new label), and phone editing.
 
