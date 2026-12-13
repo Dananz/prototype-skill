@@ -10,13 +10,14 @@
 // changed facet on its element, for the agent to make it the default and keep the tweak available.
 // While sent, the dots of those elements wait; when the agent is done, the tray says it is set.
 // An element with no options can ask for some (its right-click menu), and waits for them.
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { Drawer } from '@base-ui/react/drawer'
 import { rtl, t, tn } from '../i18n'
 import { copy } from '../copy'
 import { tweaks } from '../tweaks'
 import { options, spotsOf, chosen, isChanged, nameOf, choiceOf, idsOf, MARKED, type Facet, type Spot } from '../options'
 import { listen } from '../quiet'
+import { dismissPreviewDrawer, revealDrawerTarget } from '../preview-drawers'
 import { useAgentName, useCtx, type Host } from './ctx'
 import { describe, find, frameOf, scaleOf } from './dom'
 import { drawFacet, keyOf, pictureOf, pictureStore, stillOf, stopDrawing, type Picture, type Still } from './pictures'
@@ -303,10 +304,7 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
 export type OptActions = ReturnType<typeof createOptionsActions>
 
 // ---------- moving the design out of the way ----------
-// One owner for every offset given to the design's layer (the stage's `[data-layers] > *`): a phone's
-// sheet lifts it above the sheet, a round lifts the element in hand above its card or moves the design
-// under its bar. They add up, written as the CSS translate (paging and the copy sheet use transform,
-// so neither overwrites the other), and all go when the stage changes.
+// Decision rounds can lift the design above the spotlight card or below the browse bar.
 /** How the design's layer moves, written whole by everyone who moves it (the lifts here, the copy
  *  sheet's transform), so one writing it never cuts the other's motion short. */
 export const LAYER_MOVE = 'translate 450ms cubic-bezier(0.32, 0.72, 0, 1), transform 450ms cubic-bezier(0.32, 0.72, 0, 1)'
@@ -923,36 +921,17 @@ export function OptionsLayer() {
     return () => { st.removeEventListener('pointerover', over); st.removeEventListener('pointerleave', out) }
   }, [st, on, narrow, optAct, roundAct])
 
-  // A click on an element with options opens its panel (again: closes it), as its dot does, when the
+  // A click on an element with options opens its panel, as its dot does, when the
   // element is not a control of its own (a link, a button, a field) nor inside one: those keep their
   // click and open from the dot. Only at rest: never while commenting, in copy mode or anywhere
   // options are off.
   useEffect(() => {
     if (!st || !on || mode !== 'idle') return
     const doc = st.ownerDocument
-    let touchedSheet: string | null = null
-    const resumePreview = () => {
-      const key = optStore.get().open
-      if (!narrow || !key || key === ASK || !spotsOf(st).some(sp => sp.key === key && optAct.reviewed(sp))) return false
-      touchedSheet = null
-      optAct.close()
-      return true
-    }
-    // Only a gesture that started with this sheet open can dismiss it. Drawing option tiles
-    // can also resize the preview and move its scroll position as the sheet opens.
-    const touch = (e: PointerEvent) => {
-      touchedSheet = e.pointerType === 'touch' && st.contains(e.target as Node) ? optStore.get().open : null
-    }
-    const scroll = (e: Event) => {
-      const target = e.target as Node | null
-      if (touchedSheet && touchedSheet === optStore.get().open &&
-          (target === doc || st.contains(target) || target?.contains(st))) resumePreview()
-    }
     const click = (e: MouseEvent) => {
-      touchedSheet = null
       if (e.button !== 0 || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
       // The end of selecting words (a drag, a double-click) is no click on the element.
-      if (doc.getSelection?.()?.isCollapsed === false || resumePreview()) return
+      if (doc.getSelection?.()?.isCollapsed === false) return
       const t = e.target as Element | null
       const m = t?.closest?.<HTMLElement>(MARKED)
       if (!m || !st.contains(m)) return
@@ -961,14 +940,10 @@ export function OptionsLayer() {
       const sp = spotsOf(st).find(x => x.els.includes(m))
       if (!sp || !optAct.visible(sp)) return
       if (optAct.markerOverride(sp) !== true && roundAct.clickSpot(sp.key)) return
-      if (optStore.get().open === sp.key) optAct.close()
-      else optAct.open(sp.key)
+      if (optStore.get().open !== sp.key) optAct.open(sp.key)
+      else if (!narrow) optAct.close()
     }
     st.addEventListener('click', click)
-    if (narrow) {
-      doc.addEventListener('pointerdown', touch, true)
-      doc.addEventListener('scroll', scroll, true)
-    }
     // It says so: a pointer over the elements a click opens.
     if (!doc.getElementById('proto-options-click')) {
       const css = doc.createElement('style')
@@ -978,8 +953,6 @@ export function OptionsLayer() {
     }
     return () => {
       st.removeEventListener('click', click)
-      doc.removeEventListener('pointerdown', touch, true)
-      doc.removeEventListener('scroll', scroll, true)
     }
   }, [st, on, mode, narrow, optAct, optStore, roundAct])
 
@@ -1255,33 +1228,13 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
   const s = useOptState(optStore)
   const narrow = useNarrow()
   useValues()
-  const sheet = useRef<HTMLDivElement>(null)
   // Kept while the sheet slides away.
   const [shown, setShown] = useState<{ key: string; el: HTMLElement | null } | null>(null)
   const spot = s.stage && s.open && s.open !== ASK ? spotsOf(s.stage).find(x => x.key === s.open) ?? null : null
   const open = narrow && !!s.stage && (!!spot || (s.open === ASK && !!s.askEl))
   useEffect(() => { if (open) setShown({ key: s.open!, el: s.askEl }) }, [open, s.open, s.askEl])
   const el = spot?.els[0] ?? (s.open === ASK ? s.askEl : null)
-  // The design moves up with the sheet until the element sits above it, and back down when it closes.
-  useEffect(() => {
-    const st = s.stage
-    if (!st) return
-    if (!open || !el) { liftDesign(st, 'sheet', 0); return }
-    const place = () => {
-      const top = container.getBoundingClientRect().bottom - (sheet.current?.offsetHeight ?? 0)
-      // Where it would be without this lift.
-      const r = drawn(el, el.getBoundingClientRect())
-      const by = Math.max(0, r.bottom - liftShown(st) + 24 - top)
-      liftDesign(st, 'sheet', -by)
-    }
-    const resize = new ResizeObserver(place)
-    const f = requestAnimationFrame(() => {
-      place()
-      if (sheet.current) resize.observe(sheet.current)
-    })
-    return () => { cancelAnimationFrame(f); resize.disconnect() }
-  }, [open, el, s.stage, container, s.tab])
-  useEffect(() => () => { if (s.stage) liftDesign(s.stage, 'sheet', 0) }, [s.stage])
+  useEffect(() => { if (open && el) return revealDrawerTarget(el) }, [open, el])
   const keep = spot ?? (shown && s.stage ? spotsOf(s.stage).find(x => x.key === shown.key) ?? null : null)
   const askEl = s.open === ASK ? s.askEl : shown?.key === ASK ? shown.el : null
   if (!keep && !askEl) return null
@@ -1289,10 +1242,10 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
   // A tap keeps an option at once: once the element differs from its original, the way out says so.
   const changed = !!keep && !!s.stage && keep.facets.some(f => isChanged(s.stage!, f))
   return (
-    <Drawer.Root open={open} onOpenChange={o => { if (!o) optAct.close() }} modal={false} disablePointerDismissal>
+    <Drawer.Root open={open} onOpenChange={(o, details) => { if (!o) dismissPreviewDrawer(details, optAct.close) }} modal={false} disablePointerDismissal>
       <Drawer.Portal container={container}>
         <Drawer.Viewport className="pointer-events-none absolute inset-0 flex items-end">
-          <Drawer.Popup ref={sheet} data-options-sheet="" initialFocus={false} finalFocus={false} className={DRAWER}>
+          <Drawer.Popup data-preview-drawer={open ? 'sheet' : undefined} data-options-sheet="" initialFocus={false} finalFocus={false} className={DRAWER}>
             <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             <Drawer.Content className="px-3">
               <div className="flex items-center gap-1.5 pb-2 ps-1.5">
@@ -1330,6 +1283,60 @@ export function useOptionsTray() {
 /** A round's card with its own Send on show (a step, the summary, see-all): the tray's changes wait under it. */
 const roundCard = (ra: { info(): { offered: boolean; hidden: boolean; mode: RoundMode | null } }) => { const i = ra.info(); return i.offered && !i.hidden && (i.mode === 'step' || i.mode === 'summary' || i.mode === 'browse') }
 
+/** Keep the pending actions within reach on a phone, with the list available on demand. */
+function PhoneChanges({ count, actions, children }: { count: number; actions: ReactNode; children: ReactNode }) {
+  const id = useId()
+  const list = useRef<HTMLUListElement>(null)
+  const drag = useRef<{ id: number; y: number; height: number; saved: number | null } | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [height, setHeight] = useState<number | null>(null)
+  const start = (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || drag.current) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = { id: e.pointerId, y: e.clientY, height: list.current?.offsetHeight ?? 0, saved: height }
+  }
+  const resize = (amount: number, saved: number | null) => {
+    const open = amount >= 24
+    setExpanded(open)
+    setHeight(open ? Math.max(40, amount) : saved)
+  }
+  const move = (e: RPointerEvent<HTMLDivElement>) => {
+    const from = drag.current
+    if (from?.id !== e.pointerId || Math.abs(from.y - e.clientY) < 4) return
+    resize(from.height + from.y - e.clientY, from.saved)
+  }
+  const end = (e: RPointerEvent<HTMLDivElement>) => {
+    if (drag.current?.id === e.pointerId) drag.current = null
+  }
+  return (
+    <>
+      <div data-options-tray-grip role="separator" aria-orientation="horizontal" aria-label={t('Resize changes')} tabIndex={0}
+        onPointerDown={start} onPointerMove={move} onLostPointerCapture={end}
+        onKeyDown={e => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+          e.preventDefault()
+          resize((list.current?.offsetHeight ?? 0) + (e.key === 'ArrowUp' ? 24 : -24), height)
+        }}
+        className="flex h-3 cursor-row-resize touch-none items-center justify-center">
+        <span className="pointer-events-none h-1 w-9 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+      </div>
+      <div className="flex min-h-10 items-center gap-1 px-2 pb-1">
+        <button type="button" data-options-tray-toggle aria-controls={id} aria-expanded={expanded}
+          onClick={() => setExpanded(v => !v)} className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-full px-2 text-start text-[12px] font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10">
+          <Icon name="chev" className={`size-3 shrink-0 ${expanded ? 'rotate-180' : ''}`} />
+          <span className="truncate">{tn(count, '{n} change', '{n} changes')}</span>
+        </button>
+        {actions}
+      </div>
+      <ul ref={list} id={id} data-options-tray-list hidden={!expanded} className="overflow-y-auto overscroll-contain px-2"
+        style={{ maxHeight: height == null ? 'min(22dvh, 120px)' : `min(32dvh, ${height}px)` }}>
+        {children}
+      </ul>
+    </>
+  )
+}
+
 export function OptionsTray({ phone = false }: { phone?: boolean }) {
   const { optStore, optAct, roundAct } = useCtx()
   const s = useOptState(optStore)
@@ -1343,13 +1350,24 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
   if (!pending.length && phase === 'idle' && !asks.length) return null
   const spots = spotsOf(st)
   const changedSpots = spots.filter(sp => pending.some(p => p.spot.key === sp.key))
-  const compact = pending.length > 0 && pending.every(p => !optAct.visible(p.spot))
-  const sendControls = <>
-    <HoldOriginal big={phone} />
-    <SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} />
-  </>
   const h = phone ? 'h-8 text-[12px]' : 'h-7 text-[12px]'
   const row = `flex items-center gap-1 px-2 ${phone ? 'overflow-x-auto py-2 [scrollbar-width:none]' : 'flex-wrap py-1.5'}`
+  const compact = !phone && pending.length > 0 && pending.every(p => !optAct.visible(p.spot))
+  const actions = <><HoldOriginal big={phone} compact={phone} /><SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} /></>
+  const changes = changedSpots.map(sp => {
+    const swatch = swatchOf(st, sp)
+    return (
+      <li key={sp.key}>
+        <button type="button" data-options-chip={sp.key} onClick={() => optAct.open(sp.key, Math.max(0, sp.facets.findIndex(f => isChanged(st, f))))}
+          className={`flex w-full items-center gap-2 rounded-lg px-2 text-start hover:bg-zinc-900/[.05] active:bg-zinc-900/[.05] dark:hover:bg-white/[.07] dark:active:bg-white/[.07] ${phone ? 'h-10 text-[13px]' : 'h-8 text-[12px]'}`}>
+          <span className="min-w-0 flex-1 truncate text-zinc-500 dark:text-zinc-400"><bdi>{sp.label}</bdi></span>
+          {swatch && <span className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15" style={{ background: swatch }} />}
+          <span className="max-w-[55%] shrink-0 truncate font-semibold"><bdi>{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</bdi></span>
+          <Icon name="right" className="size-3.5 shrink-0 text-zinc-400" />
+        </button>
+      </li>
+    )
+  })
   return (
     <div data-options-tray="" className="border-b border-black/[.06] dark:border-white/[.08]">
       {phase === 'sent' && s.rec.sent && (
@@ -1381,36 +1399,20 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
           <span dir="auto" className="min-w-0 truncate">{asks.map(a => a.kind === 'more' ? t('More options for {label}', { label: a.label }) : a.kind === 'promote' ? t('A prototype of {label}', { label: a.label }) : t('Options for {label}', { label: a.label })).join(' · ')}</span>
         </div>
       )}
-      {compact && (
+      {pending.length > 0 && (phone ? (
+        <PhoneChanges count={changedSpots.length} actions={actions}>{changes}</PhoneChanges>
+      ) : compact ? (
         <div className="flex flex-wrap items-center justify-end gap-1 px-2 py-1.5">
           <span className="me-auto px-1 text-xs font-medium text-zinc-500">{tn(changedSpots.length, '{n} change', '{n} changes')}</span>
-          {sendControls}
+          {actions}
         </div>
-      )}
-      {pending.length > 0 && !compact && (
+      ) : (
         <>
-          <p className={`font-medium text-zinc-500 ${phone ? 'px-4 pt-3 text-[12px]' : 'px-3 pt-2.5 text-[11px]'}`}>{tn(changedSpots.length, '{n} change', '{n} changes')}</p>
-          <ul className={`overflow-y-auto px-2 ${phone ? 'mb-2 max-h-40 pt-1' : 'mb-1.5 max-h-36 pt-0.5'}`}>
-            {changedSpots.map(sp => {
-              const swatch = swatchOf(st, sp)
-              return (
-                <li key={sp.key}>
-                  <button type="button" data-options-chip={sp.key} onClick={() => optAct.open(sp.key, Math.max(0, sp.facets.findIndex(f => isChanged(st, f))))}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 text-start hover:bg-zinc-900/[.05] active:bg-zinc-900/[.05] dark:hover:bg-white/[.07] dark:active:bg-white/[.07] ${phone ? 'h-10 text-[13px]' : 'h-8 text-[12px]'}`}>
-                    <span className="min-w-0 flex-1 truncate text-zinc-500 dark:text-zinc-400"><bdi>{sp.label}</bdi></span>
-                    {swatch && <span className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15" style={{ background: swatch }} />}
-                    <span className="max-w-[55%] shrink-0 truncate font-semibold"><bdi>{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</bdi></span>
-                    <Icon name="right" className="size-3.5 shrink-0 text-zinc-400" />
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-          <div className="flex items-center justify-end gap-1 px-2 pb-2">
-            {sendControls}
-          </div>
+          <p className="px-3 pt-2.5 text-[11px] font-medium text-zinc-500">{tn(changedSpots.length, '{n} change', '{n} changes')}</p>
+          <ul className="mb-1.5 max-h-36 overflow-y-auto px-2 pt-0.5">{changes}</ul>
+          <div className="flex items-center justify-end gap-1 px-2 pb-2">{actions}</div>
         </>
-      )}
+      ))}
       {s.error && !s.open && <p role="alert" className="mx-2 mb-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300">{s.error}</p>}
     </div>
   )

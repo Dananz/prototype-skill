@@ -408,6 +408,8 @@ export default function Variant() {
     }
     await until(phone, `document.querySelector('${sheet}').getAnimations().length === 0`, 'the phone sheet did not finish opening')
     const closed = await box(phone, sheet)
+    const preview = await box(phone, '[data-layers]')
+    assert(Math.abs(preview.y + preview.h - closed.y) < 2, 'the phone preview should end at the open options drawer')
     await phone.run(`(() => {
       const noteBox = document.querySelector('[data-option-more-box]')
       window.noteTransitions = []
@@ -427,7 +429,30 @@ export default function Variant() {
     const kb = await box(phone, '[data-options-sheet] [data-options-keep]')
     await phone.touch('touchStart', [[kb.cx, kb.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `!document.querySelector('[data-options-sheet]') && ${design('icon')} === 'Ring'`, 'Keep did not close the sheet with the choice kept')
-    await until(phone, `!document.querySelector('[data-option-dot="tweak:row-icon"]') && !document.querySelector('[data-options-chip]')`, 'Keep left the reviewed dot or choice on the phone')
+    const tray = '[data-options-tray]'
+    const toggle = `${tray} [data-options-tray-toggle]`
+    const expandedTo = open => `document.querySelector('${toggle}')?.getAttribute('aria-expanded') === '${open}'`
+    await until(phone, expandedTo(false), 'the phone changes tray should start compact')
+    const compact = await box(phone, tray)
+    assert(compact.h <= 56 && await box(phone, `${tray} [data-options-send]`), 'the compact tray should fit on one row with Send available')
+    const title = await box(phone, toggle)
+    await phone.touch('touchStart', [[title.cx, title.cy]]); await phone.touch('touchEnd', [])
+    await until(phone, expandedTo(true), 'tapping the count should expand the changes')
+    const dragTray = async dy => {
+      const grip = await box(phone, `${tray} [data-options-tray-grip]`)
+      await phone.touch('touchStart', [[grip.cx, grip.cy]])
+      for (let i = 1; i <= 6; i++) await phone.touch('touchMove', [[grip.cx, grip.cy + dy * i / 6]])
+      await phone.touch('touchEnd', [])
+    }
+    await dragTray(42)
+    await until(phone, expandedTo(false), 'dragging the grip down should collapse the tray')
+    await dragTray(-60)
+    await until(phone, expandedTo(true), 'dragging the grip up should expand the tray')
+    assert(await phone.run(design('icon')) === 'Ring', 'folding and dragging should preserve the pending choice')
+    const openedTitle = await box(phone, toggle)
+    await phone.touch('touchStart', [[openedTitle.cx, openedTitle.cy]]); await phone.touch('touchEnd', [])
+    await until(phone, expandedTo(false), 'tapping the count again should restore the compact tray')
+    await until(phone, `!document.querySelector('[data-option-dot="tweak:row-icon"]') && !document.querySelector('[data-options-chip]')?.offsetParent`, 'Keep left the reviewed dot or choice on the phone')
     const heading = await box(phone, '[data-option-dot="copy:heading tweak:heading-size"]')
     await phone.touch('touchStart', [[heading.cx, heading.cy]]); await phone.touch('touchEnd', [])
     await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('1 מתוך 2')`, 'the phone sheet has no localized position')
@@ -548,21 +573,21 @@ export default function Scrollable() {
       await wait(35)
     }
     await chart.touch('touchEnd', [])
-    await until(chart, `!document.querySelector('${sheet}') && ${scroller}.scrollLeft > ${scrollBefore} + 40`, 'resuming the chart swipe did not scroll and dismiss options')
-    await touch(dot)
-    await until(chart, `(() => {
-      const popup = document.querySelector('${sheet}'), host = document.querySelector('[data-copy-sheet]')
-      return popup && Math.abs(popup.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1
-    })()`, 'the sheet did not reopen for the page scroll')
+    await until(chart, `!!document.querySelector('${sheet}') && ${scroller}.scrollLeft > ${scrollBefore} + 40`, 'the chart swipe should scroll with options open')
     const scrollSurface = await dbox(chart, '[data-page-scroll]')
     const fingerX = scrollSurface.x + 50, fingerY = scrollSurface.y + 55
+    await chart.touch('touchStart', [[fingerX, fingerY]])
+    await chart.touch('touchEnd', [])
+    assert(await chart.run(`!!document.querySelector('${sheet}')`), 'an outside tap should keep reviewed options open')
     await chart.touch('touchStart', [[fingerX, fingerY]])
     for (const offset of [22, 44, 66, 88, 110]) {
       await chart.touch('touchMove', [[fingerX, fingerY - offset]])
       await wait(35)
     }
     await chart.touch('touchEnd', [])
-    await until(chart, `window.__protoDesign().parentElement.scrollTop > 30 && !document.querySelector('${sheet}')`, 'a swipe on the scrollable page did not scroll and dismiss options')
+    await until(chart, `window.__protoDesign().parentElement.scrollTop > 30 && !!document.querySelector('${sheet}')`, 'the page swipe should scroll with options open')
+    await chart.key('Escape')
+    await until(chart, `!document.querySelector('${sheet}')`, 'Escape should close options')
     await chart.run(`window.__protoDesign().parentElement.scrollTop = 0`)
     await touch(dock)
     await until(chart, drawerSettled, 'the phone drawer did not reopen')

@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 import { Drawer } from '@base-ui/react/drawer'
 import { Menu } from '@base-ui/react/menu'
 import { uiBox } from '../portals'
-import { listen } from '../quiet'
+import { dismissPreviewDrawer } from '../preview-drawers'
 import { useAgentName, useCtx } from './ctx'
 import { find } from './dom'
 import { useKeyboard } from './keyboard'
@@ -397,7 +397,7 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
   )
   return (
     <>
-      {sheet ? <Sheet onClose={() => act.close()} tagging={!!tagging}>{body}</Sheet> : body}
+      {sheet ? <Sheet onClose={() => act.close()}>{body}</Sheet> : body}
       {marking && <ShotEditor src={marking.src} onCancel={() => { setMarking(null); refocus() }} onDone={url => {
         const at = marking.at
         setShots(s => at < 0 ? (count() < MAX_SHOTS ? [...s, { src: url }] : s) : s.map((p, j) => j === at ? { src: url, ...(p.pasted ? { pasted: true } : {}), ...(p.tag !== undefined ? { tag: p.tag } : {}) } : p))
@@ -452,26 +452,14 @@ function AskPicker({ ask, onAsk, agent }: { ask: AskMode; onAsk: (k: AskMode) =>
 
 // The phone's composer: a drawer from the foot of the screen (Base UI's, like the shell's other
 // sheets) over the bar, riding the keyboard while it is up. It leaves the design free to touch,
-// for tagging another element and for Parent on the outline, so a swipe down or a tap on the page
-// puts it away, keeping what was typed for the next time (as Esc does).
-function Sheet({ children, onClose, tagging }: { children: ReactNode; onClose: () => void; tagging: boolean }) {
+// for scrolling the preview, tagging another element, and using Parent on the outline.
+function Sheet({ children, onClose }: { children: ReactNode; onClose: () => void }) {
   const kb = useKeyboard(true)
-  const now = useRef({ onClose, tagging })
-  now.current = { onClose, tagging }
-  useEffect(() => {
-    const down = (e: Event) => {
-      const t = e.target as Element
-      if (now.current.tagging || t.closest?.('[data-comments], [data-comment-ui], [data-composer], [data-pill]')) return
-      now.current.onClose()
-    }
-    listen(document, 'pointerdown', down, true)
-    return () => document.removeEventListener('pointerdown', down, true)
-  }, [])
   return (
-    <Drawer.Root open modal={false} disablePointerDismissal onOpenChange={(open: boolean) => { if (!open) onClose() }}>
+    <Drawer.Root open modal={false} disablePointerDismissal onOpenChange={(open, details) => { if (!open) dismissPreviewDrawer(details, onClose) }}>
       <Drawer.Portal container={uiBox()}>
         <Drawer.Viewport data-comment-ui="" className="pointer-events-none fixed inset-x-0 top-0 z-[200] flex items-end justify-center transition-[bottom] duration-300 ease-out" style={{ bottom: kb }}>
-          <Drawer.Popup data-shoot="composer-sheet" className="pointer-events-auto w-full rounded-t-[22px] border-t border-black/10 bg-white pt-2 shadow-[0_-12px_40px_-12px_rgb(0_0_0/.35)] outline-none [transform:translateY(var(--drawer-swipe-movement-y))] transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:select-none data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] dark:border-white/10 dark:bg-zinc-900"
+          <Drawer.Popup data-preview-drawer="sheet" data-shoot="composer-sheet" className="pointer-events-auto w-full rounded-t-[22px] border-t border-black/10 bg-white pt-2 shadow-[0_-12px_40px_-12px_rgb(0_0_0/.35)] outline-none [transform:translateY(var(--drawer-swipe-movement-y))] transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:select-none data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] dark:border-white/10 dark:bg-zinc-900"
             style={{ paddingBottom: kb ? 0 : 'max(.25rem, env(safe-area-inset-bottom))' }}>
             <div className="mx-auto h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             <Drawer.Title className="sr-only">{t('Comment')}</Drawer.Title>

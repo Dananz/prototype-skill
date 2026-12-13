@@ -15,7 +15,7 @@ import { copy, type Choice, type CopyLine } from '../copy'
 import { useAgentName, useCtx, type Host } from './ctx'
 import { describe, frameOf, scaleOf } from './dom'
 import { listen } from '../quiet'
-import { LAYER_MOVE } from './options'
+import { dismissPreviewDrawer, revealDrawerTarget } from '../preview-drawers'
 import { useStore, type Store } from './store'
 import { IB, Icon, Listening, PRIMARY, Reply } from './ui'
 
@@ -440,16 +440,15 @@ function CopyLayer() {
     return () => stage.removeEventListener('click', click, true)
   }, [stage, on, copyAct])
 
-  // A click anywhere but a line or the list closes the list (a click, not a press, so the design
-  // still scrolls under an open sheet), in a device view's frame too.
+  // The desktop popover dismisses on outside clicks, including in a device view’s frame.
   useEffect(() => {
-    if (!open) return
+    if (!open || narrow) return
     const out = (e: MouseEvent) => { if (!(e.target as Element).closest?.('[data-copy-list], [data-copy-mark]')) copyAct.close() }
     const inner = stage && stage.ownerDocument !== document ? stage.ownerDocument : null
     listen(document, 'click', out, true)
     inner?.addEventListener('click', out, true)
     return () => { document.removeEventListener('click', out, true); inner?.removeEventListener('click', out, true) }
-  }, [open, copyAct, stage])
+  }, [open, narrow, copyAct, stage])
 
   // A list whose line went away (its component unmounted) closes.
   useEffect(() => {
@@ -566,33 +565,18 @@ export function CopySheet({ container }: { container: HTMLElement }) {
   const s = useCopyState(copyStore)
   const lines = useLines(s.stage)
   const narrow = useNarrow()
-  const sheet = useRef<HTMLDivElement>(null)
   const open = s.on && narrow && !!s.open
   const line = lines.find(l => l.id === s.sheet)
   const el = s.stage && line ? s.stage.querySelector<HTMLElement>(`[data-copy="${CSS.escape(line.id)}"]`) : null
 
-  // The sheet covers the lower half: the design moves up with it until the line being chosen sits
-  // above it, and back down when it closes.
-  useEffect(() => {
-    const layer = s.stage?.closest<HTMLElement>('[data-layers] > *')
-    if (!layer) return
-    if (!open || !el) { layer.style.transform = ''; return }
-    const f = requestAnimationFrame(() => {
-      const top = container.getBoundingClientRect().bottom - (sheet.current?.offsetHeight ?? 0)
-      const by = Math.max(0, el.getBoundingClientRect().bottom + 20 - top)
-      layer.style.transition = LAYER_MOVE
-      layer.style.transform = by ? `translateY(${-Math.round(by)}px)` : ''
-    })
-    return () => cancelAnimationFrame(f)
-  }, [open, el, s.stage, container])
-  useEffect(() => () => { const layer = s.stage?.closest<HTMLElement>('[data-layers] > *'); if (layer) layer.style.transform = '' }, [s.stage])
+  useEffect(() => { if (open && el) return revealDrawerTarget(el) }, [open, el])
 
   if (!line) return null
   return (
-    <Drawer.Root open={open} onOpenChange={o => { if (!o) copyAct.close() }} modal={false} disablePointerDismissal>
+    <Drawer.Root open={open} onOpenChange={(o, details) => { if (!o) dismissPreviewDrawer(details, copyAct.close) }} modal={false} disablePointerDismissal>
       <Drawer.Portal container={container}>
         <Drawer.Viewport className="pointer-events-none absolute inset-0 flex items-end">
-          <Drawer.Popup ref={sheet} data-copy-list="" initialFocus={false} finalFocus={false} className={DRAWER}>
+          <Drawer.Popup data-preview-drawer={open ? 'sheet' : undefined} data-copy-list="" initialFocus={false} finalFocus={false} className={DRAWER}>
             <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             <Drawer.Content className="px-2">
               <div className="flex items-center gap-1.5 pb-1 ps-2.5">

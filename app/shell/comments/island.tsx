@@ -462,7 +462,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
   // the foot's while folded, and none while it rides the keyboard.
   if (phone) return (<>
     {open && <button type="button" aria-label={t('Collapse the comments')} onClick={() => act.openIsland(false)} className="pointer-events-auto absolute inset-0 bg-black/30" />}
-    <div ref={cap} data-island data-comment-ui="" data-open={open || undefined}
+    <div ref={cap} data-island data-comment-ui="" data-open={open || undefined} data-preview-drawer={!open && (optionsTray || roundTray) && !replyPicking ? '' : undefined}
       className="pointer-events-auto absolute inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[22px] border-t border-black/10 bg-white pb-[calc(var(--pill-h,0px)-var(--isl-h,0px))] text-zinc-900 shadow-[0_-10px_30px_-18px_rgb(0_0_0/.35)] transition-[padding-bottom,bottom,border-radius] duration-300 ease-out dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 [[data-fold]_&]:pb-[max(.5rem,env(safe-area-inset-bottom))] [[data-tweaks-up]_&]:rounded-t-none [[data-tweaks-up]_&]:border-t-transparent [[data-tweaks-up]_&]:shadow-none"
       style={{ ...(kb || phoneTyping ? { bottom: kb, paddingBottom: 4 } : {}), ...(edge ? { boxShadow: `inset 0 2px ${edge}, inset 2px 0 ${edge}, inset -2px 0 ${edge}` } : {}) }}>
       {list}
