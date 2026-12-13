@@ -1129,9 +1129,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     ? `<div data-thumb data-pthumb class="relative flex w-full items-center justify-center overflow-hidden bg-zinc-100 dark:bg-zinc-900 ${aspect}"><div inert class="pointer-events-none ${PHONE} [contain:layout_paint]" ${phoneSize(proto)}><div data-phone-screen class="h-full overflow-hidden"><div data-mount dir="ltr" class="h-full overflow-hidden"></div></div></div></div>`
     : `<div data-thumb class="relative w-full overflow-hidden bg-white dark:bg-zinc-950 ${aspect}"><div inert class="pointer-events-none overflow-hidden [contain:layout_paint]" style="width:1200px;height:750px"><div data-mount dir="ltr" class="h-full"></div></div></div>`
 
-  const frameOf = (proto: Proto) => proto.kind === 'phone' && !q.has('shot')
+  const frameOf = (proto: Proto, keepWebHeight = false) => proto.kind === 'phone' && !q.has('shot')
     ? `<div data-phones class="flex min-h-full p-6 sm:pt-12"><div class="relative m-auto"><div data-phone-placard class="absolute bottom-full start-1/2 mb-2 flex h-8 -translate-x-1/2 justify-center max-sm:hidden rtl:translate-x-1/2"></div><div data-phone class="${PHONE} [contain:layout_paint]" ${phoneSize(proto)}><div data-phone-screen class="h-full overflow-hidden"><div data-mount dir="ltr" class="h-full overflow-y-auto"></div></div></div></div></div>`
-    : '<div data-mount dir="ltr" class="h-full"></div>'
+    // Full-height web layouts keep their normal height inside the shortened scroll viewport.
+    : `<div data-mount dir="ltr" class="h-full"${keepWebHeight ? ` style="height:calc(100% + ${previewInset} - ${stageInset})"` : ''}></div>`
 
   const previewWindows = new Map<string, VirtualList<Variant>>()
   const cardFrames = new Set<Frame>()
@@ -1232,7 +1233,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         el.innerHTML = playView(proto, v)
         ;({ player, quit } = autoplay(proto, v))
       } else {
-        el.innerHTML = `<div class="h-full overflow-auto [[data-preview-drawer-open]_&]:overscroll-y-contain">${frameOf(proto)}</div>`
+        el.innerHTML = `<div class="h-full overflow-auto [[data-preview-drawer-open]_&]:overscroll-y-contain">${frameOf(proto, true)}</div>`
         mountAll([{ v, s }], false)
         // The motion dock mounts the design again to record its entrance (motion/).
         const host = el.querySelector<HTMLElement>('[data-mount]')!

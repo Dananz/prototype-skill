@@ -8,7 +8,7 @@ export async function commentDrawerChecks({ proto, app, local, openPage, fail })
   const wait = ms => new Promise(r => setTimeout(r, ms))
   const assert = (ok, why) => { if (!ok) fail(`comment drawer: ${why}`) }
   proto(['add', 'drawerfx', '--title', 'Comment drawer', '--variants', 'A:Plain'])
-  writeFileSync(join(app, 'src/protos/drawerfx/A.tsx'), 'export default function V() { return <main style={{padding:24}}><h1>Review this screen</h1><button data-shoot="reply-target">Preview target</button></main> }\n')
+  writeFileSync(join(app, 'src/protos/drawerfx/A.tsx'), 'export default function V() { return <main style={{position:"relative",height:"100%",padding:24}}><h1>Review this screen</h1><button data-shoot="reply-target">Preview target</button><button data-preview-footer style={{position:"absolute",bottom:8}}>Bottom control</button></main> }\n')
   await replyChecks({ proto, app, local, openPage, assert, wait })
   for (const [lang, tree] of [['en', '0'], ['he', '1']]) {
     const page = await openPage(`${local}drawerfx/A?lang=${lang}&tree=${tree}&theme=dark`, { width: 390, height: 844, phone: true })
@@ -90,6 +90,7 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
         await new Promise(r=>setTimeout(r,50))
       }
     }`
+    const initialHeight = await page.run(`document.querySelector('[data-layers] [data-mount]').offsetHeight`)
     const batch = await page.run(`(async () => {
       ${until}
       const box = await until(() => document.querySelector('[data-shoot=whole-input]'))
@@ -102,9 +103,38 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     assert(batch, 'the fixture comment must reach the agent')
     assert(proto(['inbox'], { stdout: true }).includes(`batch ${batch} `), 'the agent must take the fixture comment')
     proto(['reply', `${batch}/1`, 'הגדלתי את הרווח בין האפשרויות כדי שיהיה קל יותר לקרוא אותן. אפשר לבדוק את הגרסה המעודכנת ולהגיד לי אם גם הכותרת צריכה מרווח נוסף.', '--done', '--as', 'codex'])
+    const preview = await page.run(`(async () => {
+      ${until}
+      const news = await until(() => document.querySelector('[data-news=reply]'))
+      if (!news) return null
+      const mount = document.querySelector('[data-layers] [data-mount]')
+      const scroll = mount.parentElement
+      const island = news.closest('[data-island]')
+      return until(() => {
+        const edge = island.getBoundingClientRect().top
+        const r = scroll.getBoundingClientRect()
+        if (Math.abs(r.bottom - edge) > 1 || scroll.scrollHeight <= scroll.clientHeight) return null
+        return { height: mount.offsetHeight, x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })
+    })()`)
+    assert(preview && Math.abs(preview.height - initialHeight) <= 1, 'the reply banner must shorten the scroll viewport and preserve the web artboard height')
+    await page.touch('touchStart', [[preview.x, preview.y]])
+    for (const dy of [20, 40, 60, 80, 100, 120]) {
+      await page.touch('touchMove', [[preview.x, preview.y - dy]])
+      await wait(30)
+    }
+    await page.touch('touchEnd', [])
+    assert(await page.run(`(async () => {
+      ${until}
+      return !!(await until(() => {
+        const news = document.querySelector('[data-news=reply]')
+        const footer = document.querySelector('[data-layers] [data-preview-footer]')
+        return news && footer && footer.getBoundingClientRect().bottom < news.closest('[data-island]').getBoundingClientRect().top
+      }))
+    })()`), 'swiping the preview must reveal its bottom control above the reply banner')
     const ready = await page.run(`(async () => {
       ${until}
-      document.querySelector('[data-shoot=island-open]').click();
+      document.querySelector('[data-news=reply]').click();
       const row = await until(() => document.querySelector('[data-shoot=comment-row] button[aria-expanded]:not([aria-haspopup])'));
       row?.click();
       return !!(await until(() => document.querySelector('[data-shoot=comment-answer]')))
