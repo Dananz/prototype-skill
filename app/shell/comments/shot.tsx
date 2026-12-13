@@ -13,9 +13,14 @@ export async function capture(mount: HTMLElement | null, target: Target, dark: b
   mount = targetMount(mount, target)
   const root = (mount?.firstElementChild as HTMLElement | null) ?? mount, el = find(mount, target)
   if (!mount || !root || !el) return null
-  const scale = 2, z = zoomOf(mount)
+  const z = zoomOf(mount)
   const r = el.getBoundingClientRect(), o = root.getBoundingClientRect()
-  const ow = o.width / z, oh = o.height / z
+  // A root sized to the view (h-full) lets the rest of the design overflow it, scrolled by the shell's frame around
+  // the mount: the design reaches as far as the root's scroll size. Drawn only to the root's own box, an element
+  // scrolled below the first screen fell outside the picture and came back cut off or as other content.
+  const ow = Math.max(o.width / z, root.scrollWidth), oh = Math.max(o.height / z, root.scrollHeight)
+  // Twice the pixels, unless that passes what a canvas can hold (about 16k a side in Chrome, less in Safari).
+  const scale = Math.min(2, 16000 / Math.max(ow, oh))
   // Sized explicitly: left to measure the root, it takes its zoomed screen size and draws only that much of the design.
   // Safari and Firefox redraw once per image to fill in images left blank; without a wait between redraws, not 100ms each.
   // Scrolled boxes are drawn scrolled as they are: the crop below uses where things are now, so a box drawn back at its top would put other content under it.
