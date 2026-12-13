@@ -1343,8 +1343,8 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
         </SketchMenu>
         <SketchMenu id="tools" name={t('Sketch tools')} icon="dots" disabled={s.sending}>
           {hidden.length > 0 && <Menu.Item data-sketch-restore className={MENU_ITEM} onClick={() => api.unhide(hidden.at(-1)!.id)}><Icon name="eye" />{tn(hidden.length, '1 hidden', '{n} hidden')}</Menu.Item>}
-          <Menu.Item className={MENU_ITEM} onClick={api.reset} disabled={!countParts(s.h.now)}>{t('Reset')}</Menu.Item>
-          <Menu.Item className={MENU_ITEM} onClick={api.cancel}>{t('Cancel')}</Menu.Item>
+          <Menu.Item className={MENU_ITEM} onClick={api.reset} disabled={!countParts(s.h.now)}><Icon name="refresh" />{t('Reset')}</Menu.Item>
+          <Menu.Item className={MENU_ITEM} onClick={api.cancel}><Icon name="x-simple" />{t('Cancel')}</Menu.Item>
         </SketchMenu>
         {SEP}
         <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={api.done} title={t('Stop editing; the sketch stays on the variant until you send it, edit it or show the original')}>{t('Done')}</button>
