@@ -438,10 +438,19 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
         const dark = host.dark()
         const viewport = { w: innerWidth, h: innerHeight, phone: innerWidth < 640 }
         stage.pause(true, m)
+        // Stops the send when the page changed under the pictures. Leaving Sketch mode or the variant is the
+        // user's own choice and needs no word; a reload of the variant (an edit landing) would otherwise drop
+        // the send without a sign, so it says so. The draft stays in storage either way, ready to send again.
+        const gone = () => {
+          if (active()) return false
+          const reloaded = state.on && route() === requestRoute
+          set({ sending: false, error: reloaded ? t('The page reloaded while sending. Press Build from sketch again.') : '' })
+          return true
+        }
         const before = await capture(m, dark).finally(() => stage.pause(false, m))
-        if (!active()) { set({ sending: false }); return }
+        if (gone()) return
         const after = await capture(m, dark)
-        if (!active()) { set({ sending: false }); return }
+        if (gone()) return
         await host.send({
           theme: dark ? 'dark' : 'light',
           viewport,

@@ -14,6 +14,7 @@
 // apart from one attribute on each hidden element.
 import { describe, find, zoomOf } from '../comments/dom'
 import type { Box, El, Item, Recolor, Sketch } from './model'
+import { remoteImage, wakeLazy } from '../remote-image'
 
 const HIDDEN = 'data-sketch-hidden'
 // Shown for a moment (to be read or pictured), at once: a `transition` would keep it hidden.
@@ -608,6 +609,7 @@ export async function capture(mount: HTMLElement, dark: boolean): Promise<string
   // The screenshot inlines computed styles, and a slider's thumb or a progress bar's value has none
   // to read: its stylesheet rules (the design's, and a picture's recolor) go in with the copy, on
   // the elements they match, marked for the time of the shot.
+  const sleep = wakeLazy(mount)
   let css = '', n = 0
   const marked: Element[] = []
   for (const e of mount.querySelectorAll('input, progress, meter')) {
@@ -621,12 +623,13 @@ export async function capture(mount: HTMLElement, dark: boolean): Promise<string
   try {
     // The mount, so the sketch layer is drawn too; sized to the root, from its corner.
     const c = await domToCanvas(mount, {
-      scale: 1, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, features: { restoreScrollPosition: true },
+      scale: 1, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, fetchFn: remoteImage, features: { restoreScrollPosition: true },
       onCloneNode: css ? root => { const s = mount.ownerDocument.createElement('style'); s.textContent = css; (root as Element).appendChild(s) } : null,
     })
     return c.toDataURL('image/png')
   } finally {
     for (const e of marked) e.removeAttribute('data-sketch-shot')
+    sleep()
   }
 }
 

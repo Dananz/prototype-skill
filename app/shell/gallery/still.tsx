@@ -1,6 +1,7 @@
 // A design's page as a picture, for a gallery card.
 import { useEffect, useState } from 'react'
 import type { Variant } from '../shell'
+import { remoteImage, wakeLazy } from '../remote-image'
 
 type Mount = (el: HTMLElement, component: unknown) => () => void
 // A gallery card shows its page as a still, once its entrance settled, instead of the live page: a page
@@ -79,9 +80,10 @@ function stillOf(key: string, route: string, v: Variant, w: number, h: number, s
       off = mount(box, await Promise.race([v.load(), late]))
       await Promise.race([settle(box), late])
       const { domToCanvas } = await import('modern-screenshot')
+      wakeLazy(box)
       const canvas = await Promise.race([domToCanvas(box, {
         scale, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff',
-        style: { opacity: '1', position: 'static', zIndex: 'auto' },
+        style: { opacity: '1', position: 'static', zIndex: 'auto' }, fetchFn: remoteImage,
         filter: n => !(n.nodeType === 1 && (n as Element).matches('[data-proto-ui], vite-error-overlay')),
       }), late])
       const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/webp', 0.9))
