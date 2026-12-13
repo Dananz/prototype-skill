@@ -244,6 +244,33 @@ function fav({ proto, variant, on }) {
 // so two readers never both get it). Replies are written into the taken batch.
 const inbox = join(dir, '.proto', 'inbox')
 const MAX_BODY = 40 * 1024 * 1024
+
+// Images from other sites for the page's own screenshots (POST /__proto/image): read by the server, which
+// CORS doesn't stop, and handed back as data URLs. Only http(s) images, at most 20 MB, 10 s each; kept
+// for the server's life (a page's covers are asked for again on every screenshot), up to 200 of them.
+const MAX_IMAGE = 20 * 1024 * 1024
+const images = new Map()
+export function imageFor(url) {
+  let u
+  try { u = new URL(String(url)) } catch { return Promise.reject(new Error('not a URL')) }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return Promise.reject(new Error('http(s) only'))
+  const hit = images.get(u.href)
+  if (hit) return hit
+  const p = (async () => {
+    const r = await fetch(u.href, { signal: AbortSignal.timeout(10_000), redirect: 'follow' })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
+    if (!type.startsWith('image/')) throw new Error('not an image')
+    if (Number(r.headers.get('content-length')) > MAX_IMAGE) throw new Error('image too large')
+    const buf = Buffer.from(await r.arrayBuffer())
+    if (buf.length > MAX_IMAGE) throw new Error('image too large')
+    return `data:${type};base64,${buf.toString('base64')}`
+  })()
+  images.set(u.href, p)
+  p.catch(() => images.delete(u.href))
+  if (images.size > 200) images.delete(images.keys().next().value)
+  return p
+}
 // Windows keeps a directory busy while a scanner or a watcher has a file in it, so a rename can
 // fail with EPERM or EBUSY for a moment. Try again for a couple of seconds, and copy as the last resort.
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES'])
@@ -895,6 +922,17 @@ export function prototypeServer(session) {
                 res.setHeader('content-type', 'application/json')
                 res.end(JSON.stringify(body))
               }, e => fail(e.status || 500, String(e?.message || e).slice(0, 300)))
+              return
+            }
+            // Screenshots taken in the page (a comment's camera, Sketch's before and after, stills) read every
+            // image again with fetch. An image from another site that sends no CORS header can't be read that
+            // way: each one fails only after its download, which on a page of 50 covers held "Capturing…" for
+            // half a minute or more. The page asks here instead; the server, which has no CORS, reads it.
+            if (route === '/image') {
+              imageFor(data.url).then(dataUrl => {
+                res.setHeader('content-type', 'application/json')
+                res.end(JSON.stringify({ dataUrl }))
+              }, e => fail(502, String(e?.message || e).slice(0, 200)))
               return
             }
             if (route === '/ping') { activity = Date.now(); shares?.ping() }

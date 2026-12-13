@@ -3,6 +3,7 @@ import { domToCanvas } from 'modern-screenshot'
 import { designIn, frameUrl } from './view/frame'
 import { ORDER, SIZES as VIEW_SIZES } from './view/sizes'
 import { t } from './i18n'
+import { remoteImage, wakeLazy } from './remote-image'
 
 export type Look = 'bare' | 'named' | 'canvas'
 export type Tone = 'soft' | 'dark' | 'brand'
@@ -43,11 +44,12 @@ async function renderRoute(path: string, size: ShotSize, dark: boolean, signal: 
     // Let the shell's entry crossfade and the design's state setters finish.
     await wait(300)
     await d.fonts.ready
+    wakeLazy(d.body)
     await Promise.all([...d.images].map(image => image.decode().catch(() => {})))
     signal.throwIfAborted()
     // The whole viewport is the design in ?dv, so portals (drawers, dialogs) are included too.
     // drawImageInterval: Safari's redraws, one per image, run back to back instead of 100ms apart (see comments/shot.tsx).
-    const canvas = await domToCanvas(d.body, { scale: 2, width: size.w, height: size.h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, filter: node => !(node.nodeType === 1 && (node as Element).matches('[data-proto-ui], vite-error-overlay')) })
+    const canvas = await domToCanvas(d.body, { scale: 2, width: size.w, height: size.h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, fetchFn: remoteImage, filter: node => !(node.nodeType === 1 && (node as Element).matches('[data-proto-ui], vite-error-overlay')) })
     signal.throwIfAborted()
     // modern-screenshot creates its canvas in the frame's document. Move the pixels to
     // a live document before removing that frame, so toBlob can finish afterwards.

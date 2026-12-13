@@ -6,6 +6,7 @@ import { Icon, MOD, PRIMARY } from './ui'
 import type { Target } from './types'
 import { listen } from '../quiet'
 import { t } from '../i18n'
+import { remoteImage, wakeLazy } from '../remote-image'
 
 /** The variant, drawn as it is and cropped to a margin around `target` (to exactly its region, for a dragged-out one), as a PNG data URL. Null when it can't be found. */
 export async function capture(mount: HTMLElement | null, target: Target, dark: boolean) {
@@ -19,7 +20,8 @@ export async function capture(mount: HTMLElement | null, target: Target, dark: b
   // Safari and Firefox redraw once per image to fill in images left blank; without a wait between redraws, not 100ms each.
   // Scrolled boxes are drawn scrolled as they are: the crop below uses where things are now, so a box drawn back at its top would put other content under it.
   const { domToCanvas } = await import('modern-screenshot')
-  const full = await domToCanvas(root, { scale, width: ow, height: oh, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, features: { restoreScrollPosition: true } })
+  const sleep = wakeLazy(root)
+  const full = await domToCanvas(root, { scale, width: ow, height: oh, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, fetchFn: remoteImage, features: { restoreScrollPosition: true } }).finally(sleep)
   // A region is kept where it is in its element, which may have moved since it was dragged out.
   const g = target.region
   const ex = (r.left - o.left) / z, ey = (r.top - o.top) / z
