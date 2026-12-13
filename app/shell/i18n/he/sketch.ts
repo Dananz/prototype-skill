@@ -49,4 +49,5 @@ export default {
   'Ungroup (Ctrl+Shift+G)': 'פרק קבוצה (Ctrl+Shift+G)',
   'The variant changed: {n} part of your sketch no longer matched and was dropped.': 'הגרסה השתנתה: {n} חלק מהסקיצה כבר לא התאים והוסר.',
   'The variant changed: {n} parts of your sketch no longer matched and were dropped.': 'הגרסה השתנתה: {n} חלקים מהסקיצה כבר לא התאימו והוסרו.',
+  'The page reloaded while sending. Press Build from sketch again.': 'הדף נטען מחדש בזמן השליחה. לחץ שוב על "לבנות מהסקיצה".',
 }
