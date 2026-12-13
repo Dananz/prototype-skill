@@ -9,6 +9,7 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from 'react'
 import { useNarrow } from '../comments/options'
 import { flexDrag } from './flex'
+import { DragMode } from './drag-mode'
 import { PhoneBar } from './phone'
 import { t, tn } from '../i18n'
 import type { Host } from '../comments/ctx'
@@ -150,7 +151,7 @@ export function createSketch(host: Host, comments: Store, sessionId: string, sto
       // With none kept, a new one: not one already sent and waiting (its draft went with it).
       if (slot === undefined && !stored.length) while (waiting(r, n)) n++
       lastSlot.set(r, n)
-      set({ absolute: state.proto === proto && state.variant === variant && state.absolute, on: !view, kept: view, proto, variant, sel: null, error: '', asking: false, sent: false, lost: 0, h: history(), slot: n, slots: [...new Set([...stored, n])].sort((a, b) => a - b) })
+      set({ on: !view, kept: view, proto, variant, sel: null, error: '', asking: false, sent: false, lost: 0, h: history(), slot: n, slots: [...new Set([...stored, n])].sort((a, b) => a - b) })
       let draft: ReturnType<typeof readDraft> = null
       try { draft = readDraft(localStorage.getItem(slotKey(r, n))) } catch { /* none */ }
       draw()
@@ -1292,11 +1293,8 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
   )
   return (
     <fieldset disabled={s.sending} aria-busy={s.sending} data-sketch-bar onPointerDown={stop} onPointerMove={stop} className="absolute left-1/2 top-3 m-0 min-w-0 w-max p-0 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-xl border border-black/10 bg-white text-zinc-900 shadow-lg shadow-black/10 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
-      <div className="flex items-center gap-0.5 p-1">
-        <button data-sketch-mode aria-pressed={s.absolute} title={s.absolute ? t('Drag in layout') : t('Drag freely (absolute)')}
-          className="flex h-8 items-center gap-1.5 rounded-lg bg-zinc-500/10 px-2 text-xs font-semibold" onClick={() => api.setAbsolute(!s.absolute)}>
-          <Icon name="sketch" className="size-4" />{s.absolute ? t('Absolute') : t('Layout')}
-        </button>
+      <div className="flex flex-wrap items-center justify-center gap-y-1 p-1">
+        <DragMode api={api} s={s} />
         <Slots api={api} s={s} edit />
         {SEP}
         <button className={BTN} onClick={() => api.undo()} disabled={!s.h.past.length} aria-label={t('Undo')} title={t('Undo')}><Icon name="undo" /></button>
@@ -1322,9 +1320,9 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
         </span></>}
         {SEP}
         {hidden.length > 0 && <button className="h-8 shrink-0 rounded-lg px-2 text-xs text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.unhide(hidden.at(-1)!.id)} title={t('Show the last hidden part again')}>{tn(hidden.length, '1 hidden', '{n} hidden')}</button>}
-        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.reset()} disabled={!countParts(s.h.now)}>{t('Reset')}</button>
-        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.cancel()}>{t('Cancel')}</button>
-        <button className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.done()} title={t('Stop editing; the sketch stays on the variant until you send it, edit it or show the original')}>{t('Done')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 disabled:opacity-35 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.reset()} disabled={!countParts(s.h.now)}>{t('Reset')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.cancel()}>{t('Cancel')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.done()} title={t('Stop editing; the sketch stays on the variant until you send it, edit it or show the original')}>{t('Done')}</button>
         <button data-sketch-build className={`ms-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-40 ${PRIMARY}`} onClick={() => api.ask(!s.asking)} disabled={!any || pending || s.sending}
           title={pending ? t('This sketch is already waiting. Delete it in Comments to send it again, or add another sketch with +.') : undefined}>
           <Icon name="send" className="size-3.5" />{pending ? t('Requested') : t('Build from sketch')}

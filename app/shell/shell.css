@@ -371,6 +371,8 @@ html[data-tag-drag], html[data-tag-drag] * { user-select: none !important; -webk
   transition: transform 120ms ease, background-color 120ms ease;
 }
 [data-sketch-phone] { font-size: 14px; }
+[data-sketch-phone] [data-sketch-modes] { margin-inline-end: auto; border-radius: 12px; }
+[data-sketch-phone] [data-sketch-modes] button { border-radius: 10px; padding-inline: 6px; }
 [data-sketch-phone] [data-sketch-build] { min-height: 38px; }
 [data-sketch-panel] .grid > button { justify-content: start; padding: 4px 8px; text-align: start; }
 [data-sketch-panel] [aria-pressed=true] > span { outline: 2px solid var(--color-indigo-500); outline-offset: 3px; }

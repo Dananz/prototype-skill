@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Drawer } from '@base-ui/react/drawer'
 import { Icon, PRIMARY } from '../comments/ui'
 import { t } from '../i18n'
+import { DragMode } from './drag-mode'
 import { uiBox } from '../portals'
 import type { SketchApi, SketchState } from './index'
 import { countParts, type Box } from './model'
@@ -69,7 +70,7 @@ export function PhoneBar({ api, s, header, boxes, bounds, dragging, multi, setMu
             {pending ? t('Requested') : t('Build from sketch')}
           </button>
         </> : <>
-          <span className="me-auto flex items-center gap-2 ps-1 text-base font-semibold"><Icon name="sketch" className="size-5 text-indigo-500" />{s.absolute ? t('Absolute') : t('Sketch')}</span>
+          <DragMode api={api} s={s} />
           {!tools && more}
           <button aria-label={t('Undo')} disabled={!h.past.length || s.sending || s.sent} onClick={api.undo}><Icon name="undo" className="size-5" /></button>
           <button aria-label={t('Redo')} disabled={!h.future.length || s.sending || s.sent} onClick={api.redo}><Icon name="undo" className="size-5 -scale-x-100" /></button>
@@ -114,13 +115,6 @@ export function PhoneBar({ api, s, header, boxes, bounds, dragging, multi, setMu
                   </label>
                 </div>
               </> : panel === 'more' && <div className="grid grid-cols-2 gap-x-1">
-                <div className="col-span-2 mb-1 flex rounded-xl bg-zinc-500/10 p-0.5" role="group" aria-label={t('Drag mode')}>
-                  {[false, true].map(absolute => <button key={String(absolute)} data-sketch-mode={absolute ? 'absolute' : 'layout'}
-                    className="flex-1 aria-pressed:bg-white aria-pressed:shadow-sm dark:aria-pressed:bg-zinc-700"
-                    aria-pressed={s.absolute === absolute} onClick={() => { api.setAbsolute(absolute); setPanel(null) }}>
-                    {s.absolute === absolute && <Icon name="check" className="size-4" />}{absolute ? t('Absolute') : t('Layout')}
-                  </button>)}
-                </div>
                 <button disabled={!sel || !('el' in sel)} onClick={() => action(api.parent)}><Icon name="grow" />{t('Select the part around it')}</button>
                 <button onClick={() => { setPanel(null); setMulti?.(!multi) }}><Icon name="select" />{multi ? t('Finish selection') : t('Select multiple')}</button>
                 <button disabled={!many || !!api.savedOf(sel)} onClick={() => action(api.group)}><Icon name="group" />{t('Group')}</button>

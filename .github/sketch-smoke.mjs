@@ -282,7 +282,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       finally { api.pending = pending }`)
     assert.ok(idleRenders < 3, `idle toolbar rendered ${idleRenders} times in ten frames`)
     // These checks exercise free pictures. Opt in explicitly, including after a reload.
-    const absolute = () => run(`(await wait(() => document.querySelector('[data-sketch-mode][aria-pressed=false]'))).click()
+    const absolute = () => run(`(await wait(() => document.querySelector('[data-sketch-mode=absolute][aria-pressed=false]'))).click()
       await wait(() => document.__prototypeComments.sketch.get().absolute)`)
     await absolute()
     // Drag the first knob's dial out of the panel that clips it: it shows where it was dropped.
