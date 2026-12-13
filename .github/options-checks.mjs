@@ -573,21 +573,21 @@ export default function Scrollable() {
       await wait(35)
     }
     await chart.touch('touchEnd', [])
-    await until(chart, `!document.querySelector('${sheet}') && ${scroller}.scrollLeft > ${scrollBefore} + 40`, 'resuming the chart swipe did not scroll and dismiss options')
-    await touch(dot)
-    await until(chart, `(() => {
-      const popup = document.querySelector('${sheet}'), host = document.querySelector('[data-copy-sheet]')
-      return popup && Math.abs(popup.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom) < 1
-    })()`, 'the sheet did not reopen for the page scroll')
+    await until(chart, `!!document.querySelector('${sheet}') && ${scroller}.scrollLeft > ${scrollBefore} + 40`, 'the chart swipe should scroll with options open')
     const scrollSurface = await dbox(chart, '[data-page-scroll]')
     const fingerX = scrollSurface.x + 50, fingerY = scrollSurface.y + 55
+    await chart.touch('touchStart', [[fingerX, fingerY]])
+    await chart.touch('touchEnd', [])
+    assert(await chart.run(`!!document.querySelector('${sheet}')`), 'an outside tap should keep reviewed options open')
     await chart.touch('touchStart', [[fingerX, fingerY]])
     for (const offset of [22, 44, 66, 88, 110]) {
       await chart.touch('touchMove', [[fingerX, fingerY - offset]])
       await wait(35)
     }
     await chart.touch('touchEnd', [])
-    await until(chart, `window.__protoDesign().parentElement.scrollTop > 30 && !document.querySelector('${sheet}')`, 'a swipe on the scrollable page did not scroll and dismiss options')
+    await until(chart, `window.__protoDesign().parentElement.scrollTop > 30 && !!document.querySelector('${sheet}')`, 'the page swipe should scroll with options open')
+    await chart.key('Escape')
+    await until(chart, `!document.querySelector('${sheet}')`, 'Escape should close options')
     await chart.run(`window.__protoDesign().parentElement.scrollTop = 0`)
     await touch(dock)
     await until(chart, drawerSettled, 'the phone drawer did not reopen')
