@@ -490,8 +490,14 @@ export const sketchOf = s => {
     if (!Array.isArray(holes) || holes.length > 64 || (holes.length && kind !== 'copy') || holes.some(h => !element(h)?.selector || !sized(h.rect, 0))) invalid('invalid holes', id)
     const colors = it.colors ?? []
     if (!Array.isArray(colors) || colors.length > 64 || colors.some(c => !c || !HEX.test(c.from) || !HEX.test(c.to))) invalid('invalid colors', id)
+    const f = it.flex
+    if (f !== undefined && (!f || kind !== 'move' || typeof f !== 'object' ||
+      (f.order !== undefined && (!Number.isInteger(f.order) || f.order < 0 || f.order >= 200)) ||
+      [f.width, f.height].some(n => n !== undefined && (!Number.isInteger(n) || n < 1 || n > 20000)) ||
+      [f.width, f.height, f.order].every(n => n === undefined))) invalid('invalid flex layout', id)
     byId.set(id, {
       id, kind, el, z,
+      ...(f ? { flex: Object.fromEntries(['order', 'width', 'height'].filter(k => f[k] !== undefined).map(k => [k, f[k]])) } : {}),
       ...(kind !== 'hide' ? { to: box(it.to) } : {}),
       ...(kind === 'copy' ? { of: it.of } : {}),
       ...(it.in ? { in: it.in } : {}),

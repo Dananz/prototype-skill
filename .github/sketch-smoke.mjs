@@ -281,6 +281,10 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       try { for (let n = 0; n < 10; n++) await new Promise(requestAnimationFrame); return calls }
       finally { api.pending = pending }`)
     assert.ok(idleRenders < 3, `idle toolbar rendered ${idleRenders} times in ten frames`)
+    // These checks exercise free pictures. Opt in explicitly, including after a reload.
+    const absolute = () => run(`(await wait(() => document.querySelector('[data-sketch-mode][aria-pressed=false]'))).click()
+      await wait(() => document.__prototypeComments.sketch.get().absolute)`)
+    await absolute()
     // Drag the first knob's dial out of the panel that clips it: it shows where it was dropped.
     const k = await boxOf('.knob svg')
     await page.drag([k.x + k.w / 2, k.y + k.h / 2], [k.x + k.w / 2 + 420, k.y + k.h / 2 + 260])
@@ -327,6 +331,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`location.reload()`).catch(() => {})
     await run(`await wait(() => document.__prototypeComments?.mount()); document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     assert.equal((await sketch()).length, 3)
+    await absolute()
     // A part that misses the retry window is left out of the live sketch. Its saved edit survives.
     assert.deepEqual(await run(`const c = document.__prototypeComments, api = c.sketch
       const key = Object.keys(localStorage).find(k => k.startsWith('proto-sketch:'))

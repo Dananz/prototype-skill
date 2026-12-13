@@ -171,6 +171,24 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
     </div>
   )
 
+  const hasDraft = sketch.hasDraft(subject.proto, subject.variant)
+  const sketchLabel = hasDraft ? t('Continue sketch') : t('Sketch a new layout')
+  const openSketch = () => {
+    // Sketch acts on the variant on screen: go there first when the menu is about another one.
+    const go = () => sketch.start(subject.proto, subject.variant)
+    const here = state.place && state.place.proto === subject.proto && state.place.variant === subject.variant
+    if (here) go(); else { host.go(subject.proto, subject.variant); requestAnimationFrame(() => requestAnimationFrame(go)) }
+    onDone?.()
+  }
+  const sketchRow = (
+    <button role={sheet ? undefined : 'menuitem'} data-request-extra="sketch" disabled={busy} onClick={openSketch}
+      title={t('Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant', { agent })}
+      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
+      <Icon name="sketch" className="size-4" /><span className="flex-1">{sketchLabel}</span>
+      {pending('sketch') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
+    </button>
+  )
+
   const extras = <div className="mt-2 border-t border-black/[.06] pt-1.5 dark:border-white/10">
     {(['try-it', 'copy-options'] as const).map(a => {
       const ready = a === 'try-it' ? subject.hints : subject.copy
@@ -191,19 +209,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       {pending('unslop') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>
     {polish.warning && <p className="px-2 pb-1 text-xs text-zinc-500">{polish.warning}</p>}
-    {!sheet && <button role="menuitem" data-request-extra="sketch" disabled={busy}
-      onClick={() => {
-        // Sketch acts on the variant on screen: go there first when the menu is about another one.
-        const go = () => sketch.start(subject.proto, subject.variant)
-        const here = state.place && state.place.proto === subject.proto && state.place.variant === subject.variant
-        if (here) go(); else { host.go(subject.proto, subject.variant); requestAnimationFrame(() => requestAnimationFrame(go)) }
-        onDone?.()
-      }}
-      title={t('Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant', { agent })}
-      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
-      <Icon name="sketch" className="size-4" /><span className="flex-1">{sketch.hasDraft(subject.proto, subject.variant) ? t('Continue sketch') : t('Sketch a new layout')}</span>
-      {pending('sketch') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
-    </button>}
+    {sketchRow}
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
       onClick={() => void openBrief()}
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
@@ -225,6 +231,18 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
     const asks = [
       { id: 'more' as const, icon: 'more', label: t('More like this'), what: t('{agent} makes new versions in this direction', { agent }) },
       { id: 'build' as const, icon: 'code', label: t('Build in the app'), what: t('{agent} puts this design into the real code', { agent }) },
+    ]
+    const tools = [
+      { id: 'try-it', icon: tourReady ? 'key' : 'help', label: t('Guided tour of the screen'),
+        what: t('{agent} adds a step-by-step explanation to this version', { agent }),
+        status: tourReady ? t('Ready') : tourWaiting ? t('Requested') : null,
+        open: () => { field.clear(); setError(''); setAsk('try-it') } },
+      { id: 'unslop', icon: 'eraser', label: polishLabel,
+        what: isUnslop ? t('{agent} runs unslop on a copy; this version stays as it is', { agent }) : t('{agent} uses {skill} on a copy', { agent, skill: polish.label }),
+        status: pending('unslop') ? t('Requested') : null, open: openPolish },
+      { id: 'sketch', icon: 'sketch', label: sketchLabel,
+        what: hasDraft ? t('Pick up where you left off in your draft') : t('Move, resize and recolor parts of this version'),
+        status: null, open: openSketch },
     ]
     return (
       <div data-decide-tiles className="px-2">
@@ -249,16 +267,12 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
             <span className="text-[14px] font-semibold">{a.label}</span>
             <span className="text-[12px] leading-snug text-zinc-500">{a.what}</span>
           </button>)}
-          <button data-tile="try-it" data-request-extra="try-it" onClick={() => { field.clear(); setError(''); setAsk('try-it') }} disabled={busy || tourReady || tourWaiting} className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
-            <span className="text-sky-700 dark:text-sky-400"><Icon name={tourReady ? 'key' : 'help'} className="size-5" /></span>
-            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{t('Guided tour of the screen')}</span><span className="block text-[12px] text-zinc-500">{t('{agent} adds a step-by-step explanation to this version', { agent })}</span></span>
-            {(tourReady || tourWaiting) && <span className="shrink-0 text-xs text-zinc-500">{tourReady ? t('Ready') : t('Requested')}</span>}
-          </button>
-          <button data-tile="unslop" data-request-extra="unslop" onClick={openPolish} disabled={busy || !!pending('unslop')} className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
-            <span className="text-sky-700 dark:text-sky-400"><Icon name="eraser" className="size-5" /></span>
-            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{polishLabel}</span><span className="block text-[12px] text-zinc-500">{isUnslop ? t('{agent} runs unslop on a copy; this version stays as it is', { agent }) : t('{agent} uses {skill} on a copy', { agent, skill: polish.label })}</span></span>
-            {pending('unslop') && <span className="shrink-0 text-xs text-zinc-500">{t('Requested')}</span>}
-          </button>
+          {tools.map(tool => <button key={tool.id} data-tile={tool.id} data-request-extra={tool.id} onClick={tool.open} disabled={busy || !!tool.status}
+            className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
+            <span className="text-sky-700 dark:text-sky-400"><Icon name={tool.icon} className="size-5" /></span>
+            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{tool.label}</span><span className="block text-[12px] text-zinc-500">{tool.what}</span></span>
+            {tool.status && <span className="shrink-0 text-xs text-zinc-500">{tool.status}</span>}
+          </button>)}
         </div>
         {polish.warning && <p className="mt-2 text-xs text-zinc-500">{polish.warning}</p>}
         <div className="mt-3 flex flex-wrap items-center gap-x-1 border-t border-black/[.06] pt-2 dark:border-white/10">
