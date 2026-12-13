@@ -83,6 +83,8 @@ export type Ref = { proto: string; variant: string }
 // arrow keys and slides that go along the line are mirrored by X.
 const X = rtl ? -1 : 1
 const FWD = rtl ? 'ArrowLeft' : 'ArrowRight', BACK = rtl ? 'ArrowRight' : 'ArrowLeft'
+/** The C key, whatever its case (Caps Lock) or keyboard layout: on a Hebrew layout the key reads ב, so its place (KeyC) counts too. */
+const isC = (e: KeyboardEvent) => e.key === 'c' || e.key === 'C' || (!/^[a-z]$/i.test(e.key) && e.code === 'KeyC')
 // The Tweaks button says the design has tweaks before any changed: a dot where the count goes.
 const tweaksDot = '<span data-tweaks-dot aria-hidden="true" class="pointer-events-none absolute end-1.5 top-1.5 size-1.5 rounded-full bg-sky-500 dark:bg-sky-400"></span>'
 export type Session = { agent?: Agent; id: string; conversation?: string; name: string; lang?: string; path: string; createdAt: string; url?: string; localUrl?: string; work?: (Ref & { at?: string }) | null; works?: Record<string, (Ref & { at?: string; before?: Ref[] }) | null>; before?: Ref[]; asks?: Record<string, { at: string; text: string }[]>; building?: Record<string, string> }
@@ -2993,8 +2995,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if ((e.key === FWD || e.key === BACK) && st.place.view === 'variant' && tour) { e.preventDefault(); act('tour', e.key === FWD ? 'next' : 'prev', '') }
     else if ((e.key === FWD || e.key === BACK) && st.place.view === 'variant') { e.preventDefault(); step(e.key === FWD ? 1 : -1) }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') stateKey(e, t)
-    else if (e.key === 'c' && commentHost()) { e.preventDefault(); toggleComment() }
-    else if (e.key === 'C' && (commentHost() && st.place.view === 'variant' || cardOn())) { e.preventDefault(); commentWhole() }
+    // Shift decides, not the letter's case: with Caps Lock on, C still starts a comment (isC, shift).
+    else if (isC(e) && !e.shiftKey && commentHost()) { e.preventDefault(); toggleComment() }
+    else if (isC(e) && e.shiftKey && (commentHost() && st.place.view === 'variant' || cardOn())) { e.preventDefault(); commentWhole() }
     // Focus mode and the design's actions are the page outside's, when this page is in its view (viewKey).
     else if (e.key === 'r' && canReplay() && !framed) act('replay', '', '')
     else if (e.key === 'f' && st.place.view === 'variant' && !framed) act(st.focus ? 'unfocus' : 'focus', '', '')
@@ -3414,7 +3417,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       return !t.closest('[data-settings-drawer]') || (e.type !== 'pointerup' && e.type !== 'touchend')
     }
     const k = e as KeyboardEvent
-    return (e.type === 'keydown' || e.type === 'keyup') && k.key === 'c' && !k.metaKey && !k.ctrlKey && !k.altKey && !st.sheet && !st.states && !!commentHost() && !t?.closest(INTERACTIVE)
+    return (e.type === 'keydown' || e.type === 'keyup') && isC(k) && !k.shiftKey && !k.metaKey && !k.ctrlKey && !k.altKey && !st.sheet && !st.states && !!commentHost() && !t?.closest(INTERACTIVE)
   })
 
   // Where to click (hotspots.ts): a press on the design that does nothing lights what can be pressed.
@@ -3560,8 +3563,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (resetViewKey(e)) return
     const t = e.target as Element
     if (e.metaKey || e.ctrlKey || e.altKey || t.closest?.('input, textarea, select, [contenteditable]')) return
-    if (e.key === 'c' && commentHost()) { e.preventDefault(); toggleComment() }
-    else if (e.key === 'C' && commentHost() && st.place.view === 'variant') { e.preventDefault(); commentWhole() }
+    if (isC(e) && !e.shiftKey && commentHost()) { e.preventDefault(); toggleComment() }
+    else if (isC(e) && e.shiftKey && commentHost() && st.place.view === 'variant') { e.preventDefault(); commentWhole() }
     else if (e.key === 'f' && st.place.view === 'variant') act(st.focus ? 'unfocus' : 'focus', '', '')
     else if (e.key === 'p' && decideOf() && !phoneMq.matches) act('open', 'decide', '')
     else if (e.key === 's' && st.place.view === 'variant') act('fav', st.place.proto, st.place.variant)
