@@ -20,6 +20,7 @@ import { listen } from '../quiet'
 import { dismissPreviewDrawer, revealDrawerTarget } from '../preview-drawers'
 import { useAgentName, useCtx, type Host } from './ctx'
 import { describe, find, frameOf, scaleOf } from './dom'
+import { notifyLayoutBurst, watchLayout } from './layout-watch'
 import { drawFacet, keyOf, pictureOf, pictureStore, stillOf, stopDrawing, type Picture, type Still } from './pictures'
 import type { Store } from './store'
 import type { Target } from './types'
@@ -316,13 +317,21 @@ const layerOf = (stage: HTMLElement | null) => stage ? ((frameOf(stage) ?? stage
 export const liftShown = (stage: HTMLElement | null) => { const l = layerOf(stage); if (!l) return 0; const v = getComputedStyle(l).translate; const y = v && v !== 'none' ? parseFloat(v.split(/\s+/)[1] ?? '0') : 0; return Number.isFinite(y) ? y : 0 }
 export function liftDesign(stage: HTMLElement | null, who: string, by: number) {
   const layer = layerOf(stage)
-  if (lifted && lifted !== layer) { lifted.style.translate = ''; lifts.clear() }
+  if (lifted && lifted !== layer) {
+    const was = lifted.style.translate
+    lifted.style.translate = ''
+    lifts.clear()
+    if (was) notifyLayoutBurst(lifted, 550)
+  }
   lifted = layer
   if (!layer || !who) return
   if (Math.round(by)) lifts.set(who, Math.round(by)); else lifts.delete(who)
   const y = [...lifts.values()].reduce((a, b) => a + b, 0)
+  const next = y ? `0px ${y}px` : ''
+  if (layer.style.translate === next) return
   layer.style.transition = LAYER_MOVE
-  layer.style.translate = y ? `0 ${y}px` : ''
+  layer.style.translate = next
+  notifyLayoutBurst(layer, 550)
 }
 
 // ---------- measuring ----------
@@ -835,24 +844,22 @@ export function OptionsLayer() {
     if (st && options.comparing() === st) options.compare(st, false)
   }, [on]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Measured every frame while the dots show, as the copy marks are, and drawn only when something
-  // moved: a phone sheet lifting the design, a device view's zoom, paging, the design's own motion all
-  // move elements without a resize or a scroll. Which elements and how each is shaped are read again
-  // only when the design changes; a frame reads boxes. Nothing to measure (no elements with options,
-  // or a round's card has the design and the dots wait): no frames until the design or its values change.
+  // Measured on layout, scroll, resize, DOM mutation, zoom, and active transitions (layout-watch.ts):
+  // stays locked to phone sheets, lifts, device-view zooms, and design motion while doing zero work
+  // when idle. Which elements and how each is shaped are read again only when the design changes.
   const [origin, setOrigin] = useState<Origin>({ x: 0, y: 0, k: 1 })
+  const [askBox, setAskBox] = useState<Box | null>(null)
   const quiet = !!st && on && roundAct.up()
   // A panel opened while the dots wait (from the right-click menu) is placed by its element's mark.
   const resting = quiet && !s.open && !Object.values(s.rec.markers ?? {}).some(m => m.shown)
   useEffect(() => {
-    if (!st || !on) { setMarks([]); return }
+    if (!st || !on) { setMarks([]); setAskBox(null); return }
     if (resting) return
     const layer = host.layer
     const clickable = new Set<HTMLElement>()
-    let raf = 0, last = '', dirty = true, list: Spot[] = [], words = new WeakMap<HTMLElement, boolean>(), W = -1, H = -1, paused = false
-    const tick = () => {
-      raf = 0
-      if (dirty) {
+    let last = '', dirty = true, list: Spot[] = [], words = new WeakMap<HTMLElement, boolean>(), dirs = new WeakMap<HTMLElement, boolean>(), W = layer.clientWidth, H = layer.clientHeight
+    const measure = () => {
+      if (dirty || list.some(sp => sp.els.some(el => !el.isConnected))) {
         dirty = false
         const spots = spotsOf(st)
         const shown = spots.filter(spot => optAct.visible(spot, quiet))
@@ -860,52 +867,55 @@ export function OptionsLayer() {
         const measured = new Set([...shown.map(sp => sp.key), s.open])
         list = spots.filter(sp => measured.has(sp.key) || waiting?.has(sp.key))
         words = new WeakMap()
+        dirs = new WeakMap()
         const next = new Set(shown.flatMap(sp => sp.els))
         for (const el of clickable) if (!next.has(el)) el.removeAttribute('data-options-clickable')
         for (const el of next) if (!clickable.has(el)) el.setAttribute('data-options-clickable', '')
         clickable.clear()
         for (const el of next) clickable.add(el)
       }
-      if (!list.length) {
-        paused = true
-        if (last !== '[]') { last = '[]'; setMarks([]) }
+      const askTarget = s.open === ASK && s.askEl?.isConnected ? s.askEl : null
+      if (!list.length && !askTarget) {
+        if (last !== '[]') { last = '[]'; setMarks([]); setAskBox(null) }
         return
       }
       if (layer.clientWidth !== W || layer.clientHeight !== H) { W = layer.clientWidth; H = layer.clientHeight; moved.current = true }
       const next: Mark[] = []
       const r = (n2: number) => Math.round(n2 * 2) / 2
       for (const sp of list) sp.els.forEach((el, n) => {
-        if (!el.isConnected) { dirty = true; return }
+        if (!el.isConnected) return
         let wd = words.get(el)
         if (wd === undefined) { wd = wordy(el); words.set(el, wd) }
+        let isRtl = dirs.get(el)
+        if (isRtl === undefined) { isRtl = styleOf(el).direction === 'rtl'; dirs.set(el, isRtl) }
         const box = shapeIn(el, layer, wd)
         if ((!box.w && !box.h && !el.dataset.tweak) || !shownOn(box, W, H)) return
-        next.push({ key: sp.key, n, box: { x: r(box.x), y: r(box.y), w: r(box.w), h: r(box.h) }, rtl: styleOf(el).direction === 'rtl' })
+        next.push({ key: sp.key, n, box: { x: r(box.x), y: r(box.y), w: r(box.w), h: r(box.h) }, rtl: isRtl })
       })
+      const askRaw = askTarget ? boxIn(askTarget, layer) : null
+      const askNext = askRaw ? { x: r(askRaw.x), y: r(askRaw.y), w: r(askRaw.w), h: r(askRaw.h) } : null
       const o = boxIn(st, layer), k = scaleOf(st)
       const at = { x: r(o.x), y: r(o.y), k: Math.round(k * 1000) / 1000 }
-      const sig = JSON.stringify([next, at])
-      if (sig !== last) { last = sig; setMarks(next); setOrigin(was => was.x === at.x && was.y === at.y && was.k === at.k ? was : at) }
-      raf = requestAnimationFrame(tick)
+      const sig = JSON.stringify([next, at, askNext])
+      if (sig !== last) { last = sig; setMarks(next); setAskBox(askNext); setOrigin(was => was.x === at.x && was.y === at.y && was.k === at.k ? was : at) }
     }
-    const changed = () => { dirty = true; if (paused) { paused = false; raf = requestAnimationFrame(tick) } }
-    const scrolled = () => { moved.current = true }
-    tick()
-    const doc = st.ownerDocument, win = doc.defaultView ?? window
-    const mo = new MutationObserver(changed)
-    mo.observe(st, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-tweak', 'data-copy', 'aria-hidden', 'style', 'class', 'dir'], characterData: true })
-    doc.addEventListener('scroll', scrolled, true)
-    if (doc !== document) document.addEventListener('scroll', scrolled, true)
-    win.addEventListener('resize', scrolled)
-    if (win !== window) addEventListener('resize', scrolled)
-    const offs = [tweaks.subscribe(changed), copy.subscribe(changed)]
+    const watch = watchLayout({
+      stage: st,
+      layer,
+      measure,
+      onMutate: () => { dirty = true },
+      onScrollOrResize: () => { moved.current = true },
+      observeDynamic: () => [...list.flatMap(sp => sp.els), s.open === ASK ? s.askEl : null],
+      subscribe: trigger => {
+        const changed = () => { dirty = true; trigger() }
+        return [tweaks.subscribe(changed), copy.subscribe(changed), options.subscribe(changed)]
+      },
+    })
     return () => {
-      cancelAnimationFrame(raf); mo.disconnect(); offs.forEach(o => o())
+      watch.stop()
       for (const el of clickable) el.removeAttribute('data-options-clickable')
-      doc.removeEventListener('scroll', scrolled, true); document.removeEventListener('scroll', scrolled, true)
-      win.removeEventListener('resize', scrolled); removeEventListener('resize', scrolled)
     }
-  }, [st, on, host, resting, optAct, phase, quiet, s.rec, s.round, s.open])
+  }, [st, on, host, resting, optAct, phase, quiet, s.rec, s.round, s.open, s.askEl])
 
   // Pointing at an element with options outlines it and names it.
   useEffect(() => {
@@ -1012,7 +1022,7 @@ export function OptionsLayer() {
   if (!s.open) pin.current = null
   else if (openMark && (!pin.current || pin.current.key !== s.open || moved.current)) { pin.current = { key: s.open, box: openMark.box, at: origin }; moved.current = false }
   const pinned = s.open && pin.current?.key === s.open ? carried(pin.current.box, pin.current.at, origin) : undefined
-  const askBox = s.open === ASK && s.askEl ? boxIn(s.askEl, host.layer) : undefined
+  const askShown = s.open === ASK && s.askEl ? (askBox ?? boxIn(s.askEl, host.layer)) : undefined
   const sent = phase === 'sent' ? s.rec.sent : undefined
   const sentKeys = new Set(sent?.items.map(i => i.key) ?? [])
   const applied = phase === 'applied' ? s.rec.sent : undefined
@@ -1037,7 +1047,7 @@ export function OptionsLayer() {
         const g = inside ? -2 : 4
         return <div aria-hidden data-option-outline={inside ? 'inside' : 'outside'} className="absolute rounded-[8px] ring-[1.5px] ring-proto-primary" style={{ left: pinned.x - g, top: pinned.y - g, width: pinned.w + g * 2, height: pinned.h + g * 2 }} />
       })()}
-      {askBox && <div aria-hidden className="absolute rounded-[8px] border-[1.5px] border-dashed border-proto-primary" style={{ left: askBox.x - 4, top: askBox.y - 4, width: askBox.w + 8, height: askBox.h + 8 }} />}
+      {askShown && <div aria-hidden className="absolute rounded-[8px] border-[1.5px] border-dashed border-proto-primary" style={{ left: askShown.x - 4, top: askShown.y - 4, width: askShown.w + 8, height: askShown.h + 8 }} />}
       {s.cover && (() => {
         const k = s.cover.box.w / (s.cover.w || 1)
         return <div aria-hidden data-option-cover="" className="absolute overflow-hidden" style={{ left: s.cover.box.x, top: s.cover.box.y, width: s.cover.box.w, height: s.cover.box.h }}>
@@ -1083,7 +1093,7 @@ export function OptionsLayer() {
         </div>
       })}
       {!narrow && openSpot && pinned && <Popover spot={openSpot} box={pinned} design={boxIn(st, host.layer)} />}
-      {!narrow && s.open === ASK && s.askEl && askBox && <Popover el={s.askEl} box={askBox} />}
+      {!narrow && s.open === ASK && s.askEl && askShown && <Popover el={s.askEl} box={askShown} />}
     </div>
   )
 }

@@ -15,8 +15,11 @@
 // a framed view, a still (?hints=0) or comment mode, like the dots.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { rtl, t, tn } from '../i18n'
+import { copy } from '../copy'
 import { options, spotsOf, chosen, isChanged, nameOf, choiceOf, type Facet, type Spot } from '../options'
+import { tweaks } from '../tweaks'
 import { useAgentName, useCtx } from './ctx'
+import { watchLayout } from './layout-watch'
 import { keyOf, pictureOf, stillOf, type Picture, type Still } from './pictures'
 import {
   CARD, HoldOriginal, Pic, SendButton, Strip, Tile, backdropOf, boxIn, fitOf, liftDesign, liftShown, shellBusy, still, useFacetPictures,
@@ -552,12 +555,13 @@ export function RoundLayer() {
     }
     return held.current
   }
-  // Measured every frame while a card shows: the island's place, the element in hand, the design.
+  // Measured on layout, scroll, resize, lift, island motion, and DOM changes while a card shows.
   useEffect(() => {
     if (!mode || !st) return
-    let raf = 0, last = ''
+    let last = ''
     held.current = null
-    const tick = () => {
+    const islandHost = document.querySelector<HTMLElement>('[data-island-host]')
+    const measure = () => {
       const layer = host.layer, top = islandTop(layer)
       const el = elOf()
       const focus = el ? boxIn(el, layer) : null
@@ -565,10 +569,16 @@ export function RoundLayer() {
       const next = { foot: top === null ? 16 : Math.max(16, layer.clientHeight - top + 12), focus: focus && { x: r(focus.x), y: r(focus.y), w: r(focus.w), h: r(focus.h) }, design: (b => ({ x: r(b.x), y: r(b.y), w: r(b.w), h: r(b.h) }))(boxIn(st, layer)), W: layer.clientWidth, H: layer.clientHeight }
       const sig = JSON.stringify(next)
       if (sig !== last) { last = sig; setGeo(next) }
-      raf = requestAnimationFrame(tick)
     }
-    tick()
-    return () => cancelAnimationFrame(raf)
+    const watch = watchLayout({
+      stage: st,
+      layer: host.layer,
+      measure,
+      extraRoots: [islandHost],
+      observeDynamic: () => [held.current, islandHost?.querySelector<HTMLElement>('[data-island]')],
+      subscribe: trigger => [tweaks.subscribe(trigger), copy.subscribe(trigger), options.subscribe(trigger)],
+    })
+    return () => watch.stop()
   }, [mode, st, spotKey, host]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The design moves out of the way, from where it would be without the round: the element in hand

@@ -14,6 +14,7 @@ import { t, tn } from '../i18n'
 import { copy, type Choice, type CopyLine } from '../copy'
 import { useAgentName, useCtx, type Host } from './ctx'
 import { describe, frameOf, scaleOf } from './dom'
+import { watchLayout, type LayoutWatch } from './layout-watch'
 import { listen } from '../quiet'
 import { dismissPreviewDrawer, revealDrawerTarget } from '../preview-drawers'
 import { useStore, type Store } from './store'
@@ -384,14 +385,15 @@ function CopyLayer() {
     }
   }, [stage, on])
 
-  // Every frame while copy mode is on, the lines are measured where they are now (a scroll, a
-  // resize, a new choice changing their width), and drawn only when something moved.
+  // Measured on scroll, resize, DOM mutation, zoom, and copy changes while copy mode is on, and
+  // drawn only when something moved. Zero idle frames when nothing is changing.
   useEffect(() => {
     if (!stage || !on) { setMarks([]); return }
     const want = new Set(ids.split('\n'))
     const stop = stage.closest('[data-layers] > *')
-    let raf = 0, last = '', bottom = -1
-    const tick = () => {
+    let last = '', bottom = -1
+    let watch: LayoutWatch | null = null
+    const measureLine = () => {
       const o = host.layer.getBoundingClientRect()
       const next: Mark[] = []
       els.current.clear()
@@ -408,22 +410,31 @@ function CopyLayer() {
       // The bar coming in (or growing) takes room from the stage: a line it now covers moves up with
       // its design, just enough for its mark to stay whole above it.
       if (bottom >= 0 && o.bottom < bottom - 0.5 && !copyStore.get().open) {
+        let scrolled = false
         for (const m of next) {
           const el = els.current.get(m.key)!, by = m.box.y + m.box.h + 10 - o.height
           if (m.box.y >= o.height || by <= 0) continue
           const sc = scrollerOf(el, stop)
           if (!sc) continue
           if (!lifted.current || lifted.current.el !== sc) lifted.current = { el: sc, top: sc.scrollTop }
+          const beforeTop = sc.scrollTop
           sc.scrollTop += by
+          if (sc.scrollTop !== beforeTop) scrolled = true
         }
+        if (scrolled) watch?.schedule()
       }
       bottom = o.bottom
       const sig = JSON.stringify(next)
       if (sig !== last) { last = sig; setMarks(next) }
-      raf = requestAnimationFrame(tick)
     }
-    tick()
-    return () => cancelAnimationFrame(raf)
+    watch = watchLayout({
+      stage,
+      layer: host.layer,
+      measure: measureLine,
+      observeDynamic: () => [...els.current.values()],
+      subscribe: trigger => [copy.subscribe(trigger)],
+    })
+    return () => watch?.stop()
   }, [stage, on, ids, host, copyStore])
 
   // A programmatic click on a line (proto shoot's --click, a script) opens its list the way a click

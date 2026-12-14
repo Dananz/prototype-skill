@@ -8,6 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useCtx } from './ctx'
 import { describe, rectIn } from './dom'
+import { watchLayout } from './layout-watch'
 import { frameSelections } from '../view/frame'
 import { useStore } from './store'
 import type { Box, Target } from './types'
@@ -75,20 +76,24 @@ export function Selection() {
     return () => { clearTimeout(timer); document.removeEventListener('selectionchange', soon); frameSelections.delete(soon) }
   }, [on, host, copyAct])
 
-  // Where it is, kept in step with scrolling and resizing.
+  // Where it is, kept in step with scrolling, resizing, device-view transforms, and layout changes.
   useEffect(() => {
     if (!sel) { setBox(null); return }
-    let raf = 0, last = ''
-    const tick = () => {
+    const mount = host.mount()
+    if (!mount) { setBox(null); return }
+    let last = ''
+    const measure = () => {
       const r = range.current, doc = host.mount()?.ownerDocument
-      if (r && doc) {
-        const b = rectIn(r.getBoundingClientRect(), doc, host.layer), k = `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.w)},${Math.round(b.h)}`
-        if (k !== last) { last = k; setBox(b) }
-      }
-      raf = requestAnimationFrame(tick)
+      if (!r || !doc) return
+      const b = rectIn(r.getBoundingClientRect(), doc, host.layer), k = `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.w)},${Math.round(b.h)}`
+      if (k !== last) { last = k; setBox(b) }
     }
-    tick()
-    return () => cancelAnimationFrame(raf)
+    const watch = watchLayout({
+      stage: mount,
+      layer: host.layer,
+      measure,
+    })
+    return () => watch.stop()
   }, [sel, host])
 
   // Above the words on a pointer, below them on a finger; kept inside the layer.
