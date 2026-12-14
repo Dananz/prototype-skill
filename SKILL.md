@@ -17,7 +17,7 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
 4. **Comment listener (`references/listener.md`):**
    - **If `proto up` or `proto inbox` prints `not listening`, `hostAction`, or `retrying`, OR you are closing/finishing/reopening feedback → read `references/listener.md` immediately** before building or ending the turn.
    - **If it already prints `persistent listener (...); listening` (or an active background wait) → keep it active; do NOT read `references/listener.md`, do NOT run `proto inbox --reconcile`, and never add polling, a second listener, or a helper thread.**
-5. **Send one live link for the current task** as soon as `proto add` prints it (keep `?c=`). Never repeat links unless asked.
+5. **Start the final chat answer for every new or updated live prototype with one clickable Markdown link to that prototype.** Copy the direct URL from `proto add` unchanged, including `?c=`. For follow-up edits, reuse the existing direct URL. Progress updates can collapse on mobile, so always include the link in the final answer even if you sent it earlier. Omit dashboard and unrelated URLs.
 6. **Visual/interaction QA uses `proto shoot` only:** Use `proto shoot <route> [--click "<css>"] [--state <id>] [--size WxH] [--theme dark]` to test clicks, toggles, forms, and layouts (<1 s). **Never** launch Playwright/Puppeteer MCP, probe local ports, `rg scripts/`, or read unrelated memory/team files during a prototype run.
 
 ## Live options on the canvas
@@ -85,7 +85,7 @@ Check `proto kit` and follow `references/current-match.md` through matching Curr
    proto skill --for design --print && proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
    ```
    (Preserve exploration count: user's count if given; else **5 for a screen or a flow**, 3 for a component/section, 2 for a binary choice.)
-   - **Send the printed direct prototype link immediately** (keep `?c=`).
+   - Send the direct link immediately for live review. Keep the same URL for the first line of the final answer.
    - Do **not** `cat meta.ts` or `cat A.tsx`—paths and `brief <path>` are already printed.
 
 ### Turn 2: Brief + shared `data.ts` + `proto plan` + Variant #1 live (HMR)
@@ -118,7 +118,7 @@ Never skip visual QA, contact sheets, critic, or perf checks:
    proto shoot <slug> --sheet && proto done <slug> && proto recommend <slug> <number> --why "<<=140 chars>" 1 "<take <=70 chars>" 2 "<take>" …
    ```
    (Never pick Current. Run `proto perf <slug>/<letter> [--drag "<css>"]` **only** when a variant has continuous animation, canvas, chart, ticker, or pointer-dragged controls—keep `"smooth"`. Skip `proto perf` on static pages/cards/forms. Do **not** run a trailing `proto inbox` at the end of a new build.)
-3. Reply concisely with: direct link (if not sent yet), `-vs-ref.png` (if Current) + final `-sheet.png` (absolute path), one short line per variant, and your pick in plain language.
+3. **Check the final answer before sending.** Its first line must be a clickable link such as `[Open the prototype](DIRECT_URL)` using the actual URL, even after a live preview update. Then include `-vs-ref.png` (if Current), the final `-sheet.png` (absolute path), one short line per variant, and your pick in plain language.
 
 ---
 

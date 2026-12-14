@@ -2,7 +2,7 @@
 
 When changing something that already exists (a screen, tab, or component), variant **A is "Current"**: a faithful rebuild of what ships today, close enough that the user cannot tell it from a screenshot of the real app at a glance. Every other variant starts as a copy of Current and changes only what its direction is about.
 
-> **Speed rule:** Skip the design guide while matching Current or building alternatives within the product’s design system. For a new visual direction after Current, resolve `proto skill --for design --print` as described in SKILL.md. Chain `proto up … && proto add …` in one command, send the live link immediately, and skip `proto perf` unless a variant has animation, canvas, or drag.
+> **Speed rule:** Skip the design guide while matching Current or building alternatives within the product’s design system. For a new visual direction after Current, resolve `proto skill --for design --print` as described in SKILL.md. Chain `proto up … && proto add …` in one command, send the live link immediately and again as the first line of the final answer, and skip `proto perf` unless a variant has animation, canvas, or drag.
 
 ## 1. Check the project's design kit first
 
