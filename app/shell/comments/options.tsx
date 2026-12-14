@@ -625,11 +625,12 @@ export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
       onPreview={preview(i)} onPick={pick(i)} />
   ))
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-h-0 flex-col gap-2">
       {spot.facets.length > 1 && (
         <FacetStepper facet={f} index={tab} count={spot.facets.length} changed={isChanged(st, f)} big={big} onStep={optAct.setTab} />
       )}
-      <div onPointerLeave={() => { if (pv?.key === f.key) options.preview(st, null) }}>
+      <div className={big && words ? 'min-h-14 overflow-y-auto overscroll-contain' : undefined}
+        onPointerLeave={() => { if (pv?.key === f.key) options.preview(st, null) }}>
         {words
           ? <div className="flex flex-col gap-0.5">{tiles}</div>
           : n > 4 && !big
@@ -1238,16 +1239,18 @@ export function OptionsSheet({ container }: { container: HTMLElement }) {
   const keep = spot ?? (shown && s.stage ? spotsOf(s.stage).find(x => x.key === shown.key) ?? null : null)
   const askEl = s.open === ASK ? s.askEl : shown?.key === ASK ? shown.el : null
   if (!keep && !askEl) return null
-  const n = keep ? keep.facets[Math.min(s.tab, keep.facets.length - 1)].options.length : 0
+  const facet = keep?.facets[Math.min(s.tab, keep.facets.length - 1)]
+  const n = facet?.options.length ?? 0
+  const words = facet?.kind === 'words'
   // A tap keeps an option at once: once the element differs from its original, the way out says so.
   const changed = !!keep && !!s.stage && keep.facets.some(f => isChanged(s.stage!, f))
   return (
     <Drawer.Root open={open} onOpenChange={(o, details) => { if (!o) dismissPreviewDrawer(details, optAct.close) }} modal={false} disablePointerDismissal>
       <Drawer.Portal container={container}>
         <Drawer.Viewport className="pointer-events-none absolute inset-0 flex items-end">
-          <Drawer.Popup data-preview-drawer={open ? 'sheet' : undefined} data-options-sheet="" initialFocus={false} finalFocus={false} className={DRAWER}>
-            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
-            <Drawer.Content className="px-3">
+          <Drawer.Popup data-preview-drawer={open ? 'sheet' : undefined} data-options-sheet="" initialFocus={false} finalFocus={false} className={words ? `${DRAWER} flex max-h-[50%] flex-col` : DRAWER}>
+            <div className="mx-auto mb-1 h-1 w-10 shrink-0 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+            <Drawer.Content className={words ? 'flex min-h-0 flex-col overflow-y-auto overscroll-contain px-3 [@media(max-height:480px)]:block' : 'px-3'}>
               <div className="flex items-center gap-1.5 pb-2 ps-1.5">
                 <Drawer.Title className="min-w-0 truncate text-[15px] font-semibold">{keep && keep.facets.length === 1 ? keep.label : t('Options for this element')}</Drawer.Title>
                 {keep && <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{keep.facets.length > 1 ? tn(keep.facets.length, '{n} property', '{n} properties') : tn(n, '{n} option', '{n} options')}</span>}
