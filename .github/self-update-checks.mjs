@@ -1,11 +1,11 @@
 // The skill keeping itself current (scripts/self-update.mjs), on throwaway git repositories.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { skillUpdate } from '../scripts/self-update.mjs'
+import { scheduleSkillUpdate, skillUpdate, skillUpdateCached } from '../scripts/self-update.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'proto-update-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -103,4 +103,76 @@ test('a plugin install behind main is told to update, and one at main is not', (
   assert.match(r.lines[0], /run `claude plugin update prototype@prototype-skill` now/)
   record(s.latest)
   assert.deepEqual(skillUpdate(plugin, opts(s)), { lines: [], updated: false })
+})
+
+const waitFor = async (fn, ms = 5000) => {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (fn()) return true
+    await new Promise(r => setTimeout(r, 25))
+  }
+  return false
+}
+
+test('skillUpdateCached + scheduleSkillUpdate fast-forward a clean clone in the background and show the notice once', async () => {
+  const s = setup()
+  const now = Date.now()
+  const first = skillUpdateCached(s.skill, { ...opts(s), now })
+  assert.deepEqual(first, { lines: [], due: true })
+  assert.equal(scheduleSkillUpdate(s.skill, { ...opts(s), now }), true)
+  // Pre-stamped checkedAt prevents concurrent or immediate re-spawns.
+  assert.equal(scheduleSkillUpdate(s.skill, { ...opts(s), now: now + 1000 }), false)
+  const done = await waitFor(() => git(s.skill, 'rev-parse', 'HEAD') === s.latest && !!JSON.parse(readFileSync(s.stateFile, 'utf8'))[s.skill]?.notice)
+  assert.equal(done, true, 'background git pull did not finish and record notice')
+  // Next cached read returns the update notice once and clears it.
+  const next = skillUpdateCached(s.skill, { ...opts(s), now: now + 2000 })
+  assert.equal(next.due, false)
+  assert.match(next.lines[0], /^skill: updated the prototype skill \w{7} -> \w{7}: re-read SKILL\.md/)
+  assert.deepEqual(skillUpdateCached(s.skill, { ...opts(s), now: now + 3000 }), { lines: [], due: false })
+})
+
+test('skillUpdateCached + scheduleSkillUpdate refresh a plugin install in the background', async () => {
+  const s = setup()
+  const plugin = join(s.dir, 'cache', 'prototype')
+  mkdirSync(join(plugin, '.claude-plugin'), { recursive: true })
+  mkdirSync(join(s.configDir, 'plugins'), { recursive: true })
+  writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ repository: join(s.dir, 'prototype-skill.git') }))
+  writeFileSync(join(s.configDir, 'plugins', 'installed_plugins.json'), JSON.stringify({
+    version: 2, plugins: { 'prototype@prototype-skill': [{ scope: 'user', installPath: plugin, gitCommitSha: '0'.repeat(40) }] },
+  }))
+  const now = Date.now()
+  assert.deepEqual(skillUpdateCached(plugin, { ...opts(s), now }), { lines: [], due: true })
+  assert.equal(scheduleSkillUpdate(plugin, { ...opts(s), now }), true)
+  const done = await waitFor(() => JSON.parse(readFileSync(s.stateFile, 'utf8'))[plugin]?.latest === s.latest)
+  assert.equal(done, true, 'background plugin check did not populate latest')
+  const cached = skillUpdateCached(plugin, { ...opts(s), now: now + 1000 })
+  assert.equal(cached.due, false)
+  assert.match(cached.lines[0], /run `claude plugin update prototype@prototype-skill` now/)
+})
+
+test('PROTO_NO_UPDATE=1 disables cached and background update checks', () => {
+  const s = setup()
+  const noUpdate = { ...opts(s), env: { ...env, PROTO_NO_UPDATE: '1' } }
+  assert.deepEqual(skillUpdateCached(s.skill, noUpdate), { lines: [], due: false })
+  assert.equal(scheduleSkillUpdate(s.skill, noUpdate), false)
+})
+
+test('a failed background pull records its warning for the next cached read', async () => {
+  const s = setup()
+  const now = Date.now()
+  git(s.skill, 'remote', 'set-url', 'origin', join(s.dir, 'gone', 'prototype-skill.git'))
+  assert.equal(scheduleSkillUpdate(s.skill, { ...opts(s), now }), true)
+  const done = await waitFor(() => !!JSON.parse(readFileSync(s.stateFile, 'utf8'))[s.skill]?.notice)
+  assert.equal(done, true, 'background pull failure did not record notice')
+  const next = skillUpdateCached(s.skill, { ...opts(s), now: now + 1000 })
+  assert.equal(next.due, false)
+  assert.match(next.lines[0], /^skill: could not update the prototype skill \(.+\); carrying on with \w{7}$/)
+  assert.deepEqual(skillUpdateCached(s.skill, { ...opts(s), now: now + 2000 }), { lines: [], due: false })
+})
+
+test('a future checkedAt timestamp is treated as due', () => {
+  const s = setup()
+  const now = Date.now()
+  writeFileSync(s.stateFile, JSON.stringify({ [s.skill]: { checkedAt: now + 3600_000 } }) + '\n')
+  assert.deepEqual(skillUpdateCached(s.skill, { ...opts(s), now }), { lines: [], due: true })
 })

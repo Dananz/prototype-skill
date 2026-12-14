@@ -122,8 +122,105 @@ test('gc never deletes the project app', () => projectFixture(({ project, app, c
   // No tailscale on the PATH: gc's tailnet sweep must never see this Mac's real rules from a test.
   const r = call(['gc', '--session', 'one'], { PROTO_NO_GC: '', PATH: '/usr/bin:/bin' })
   ok(r)
+  assert.match(r.stdout, /gc done/)
   assert.ok(existsSync(join(app, 'session.json')))
+  assert.ok(existsSync(join(project, '.prototypes', 'gc.json')))
 }))
+
+test('gc --quiet cleans expired legacy sessions without printing', () => projectFixture(({ project, call }) => {
+  const legacy = join(project, '.prototypes', 'expired-legacy')
+  const old = new Date(Date.now() - 30 * 864e5)
+  mkdirSync(join(legacy, 'src', 'protos', 'old'), { recursive: true })
+  writeFileSync(join(legacy, 'session.json'), JSON.stringify({ id: 'expired-legacy', stack: 'react', createdAt: old.toISOString(), deleteDays: 1 }))
+  writeFileSync(join(legacy, 'src', 'protos', 'old', 'meta.ts'), 'export default {}\n')
+  utimesSync(join(legacy, 'src', 'protos', 'old', 'meta.ts'), old, old)
+  mkdirSync(join(project, '.prototypes'), { recursive: true })
+  writeFileSync(join(project, '.prototypes', 'sessions.json'), JSON.stringify([legacy]))
+  const r = call(['gc', '--quiet'], { PROTO_NO_GC: '', PATH: '/usr/bin:/bin' })
+  ok(r)
+  assert.equal(r.stdout, '')
+  assert.equal(existsSync(legacy), false)
+  assert.ok(existsSync(join(project, '.prototypes', 'gc.json')))
+}))
+
+const waitFor = async (fn, ms = 5000) => {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (fn()) return true
+    await new Promise(r => setTimeout(r, 25))
+  }
+  return false
+}
+
+test('up schedules background GC, skips reviving expired legacy sessions, throttles, and respects PROTO_NO_GC=1', async () => {
+  const project = mkdtempSync(join(tmpdir(), 'proto project bg-gc '))
+  const env = { ...process.env, PROTO_NO_UPDATE: '1', HOME: project, USERPROFILE: project, PATH: '/usr/bin:/bin' }
+  identityVars.forEach(k => delete env[k])
+  delete env.PROTO_NO_GC
+  const call = (args, extra = {}) => spawnSync(process.execPath, [join(skill, 'scripts/proto.mjs'), ...args, '--project', project], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 20_000 })
+  try {
+    const app = appOf(project)
+    const legacy = join(project, '.prototypes', 'expired-old')
+    const old = new Date(Date.now() - 30 * 864e5)
+    mkdirSync(join(legacy, 'src', 'protos', 'hero'), { recursive: true })
+    writeFileSync(join(legacy, 'session.json'), JSON.stringify({ id: 'expired-old', name: 'Old', stack: 'react', createdAt: old.toISOString(), deleteDays: 1 }))
+    writeFileSync(join(legacy, 'src', 'protos', 'hero', 'meta.ts'), `export default ${JSON.stringify({ title: 'Hero', variants: { A: 'One' } })}\n`)
+    writeFileSync(join(legacy, 'src', 'protos', 'hero', 'A.tsx'), 'export default function A() { return null }\n')
+    for (const f of ['meta.ts', 'A.tsx']) utimesSync(join(legacy, 'src', 'protos', 'hero', f), old, old)
+    writeFileSync(join(project, '.prototypes', 'sessions.json'), JSON.stringify([legacy]))
+
+    // With PROTO_NO_GC=1: gc.json is not created.
+    ok(call(['up', '--session', 'one', '--no-serve'], { PROTO_NO_GC: '1' }))
+    assert.equal(existsSync(join(project, '.prototypes', 'gc.json')), false)
+
+    // Remove _project so up tests expired legacy skip + background GC together.
+    rmSync(app, { recursive: true, force: true })
+    const r = call(['up', '--session', 'one', '--no-serve'])
+    ok(r)
+    // Expired legacy session must NOT be revived into _project.
+    assert.equal(existsSync(join(app, 'src', 'protos', 'hero')), false)
+    assert.ok(existsSync(join(project, '.prototypes', 'gc.json')))
+    const stamp1 = JSON.parse(readFileSync(join(project, '.prototypes', 'gc.json'), 'utf8')).at
+    // Background GC deletes the expired legacy session.
+    const gone = await waitFor(() => !existsSync(legacy))
+    assert.equal(gone, true, 'background GC did not delete expired legacy session')
+
+    // Second immediate up is throttled (does not re-run GC for a fresh expired session).
+    const legacy2 = join(project, '.prototypes', 'expired-second')
+    mkdirSync(join(legacy2, 'src', 'protos', 'old'), { recursive: true })
+    writeFileSync(join(legacy2, 'session.json'), JSON.stringify({ id: 'expired-second', stack: 'react', createdAt: old.toISOString(), deleteDays: 1 }))
+    writeFileSync(join(legacy2, 'src', 'protos', 'old', 'meta.ts'), 'export default {}\n')
+    utimesSync(join(legacy2, 'src', 'protos', 'old', 'meta.ts'), old, old)
+    const idx = JSON.parse(readFileSync(join(project, '.prototypes', 'sessions.json'), 'utf8'))
+    writeFileSync(join(project, '.prototypes', 'sessions.json'), JSON.stringify([...idx, legacy2]))
+    ok(call(['up', '--session', 'one', '--no-serve']))
+    await new Promise(r => setTimeout(r, 150))
+    assert.equal(existsSync(legacy2), true, 'throttled up should not spawn another GC immediately')
+    assert.ok(JSON.parse(readFileSync(join(project, '.prototypes', 'gc.json'), 'utf8')).at >= stamp1)
+
+    // Even when up fails via die(), maintenance is still scheduled when due.
+    rmSync(join(project, '.prototypes', 'gc.json'), { force: true })
+    const fail = call(['up', '--session', 'one', '--lang', 'invalid'])
+    assert.notEqual(fail.status, 0)
+    const goneAfterFail = await waitFor(() => !existsSync(legacy2))
+    assert.equal(goneAfterFail, true, 'failed up did not schedule background GC')
+
+    // An expired legacy session missing from sessions.json (e.g. moved project) is still imported rather than stranded.
+    const unindexed = join(project, '.prototypes', 'expired-unindexed')
+    mkdirSync(join(unindexed, 'src', 'protos', 'moved'), { recursive: true })
+    writeFileSync(join(unindexed, 'session.json'), JSON.stringify({ id: 'expired-unindexed', name: 'Moved', stack: 'react', createdAt: old.toISOString(), deleteDays: 1 }))
+    writeFileSync(join(unindexed, 'src', 'protos', 'moved', 'meta.ts'), `export default ${JSON.stringify({ title: 'Moved', variants: { A: 'One' } })}\n`)
+    writeFileSync(join(unindexed, 'src', 'protos', 'moved', 'A.tsx'), 'export default function A() { return null }\n')
+    for (const f of ['meta.ts', 'A.tsx']) utimesSync(join(unindexed, 'src', 'protos', 'moved', f), old, old)
+    const imp = call(['up', '--session', 'one', '--no-serve'])
+    ok(imp)
+    assert.match(imp.stdout, /imported Moved \(1 prototype\)/)
+    assert.ok(existsSync(join(app, 'src', 'protos', 'moved', 'meta.ts')))
+  } finally {
+    await new Promise(r => setTimeout(r, 100))
+    rmSync(project, { recursive: true, force: true })
+  }
+})
 
 test("rm removes only this conversation's prototypes", () => twoSessions(({ app, call }) => {
   ok(call(['add', 'cart', '--variants', 'A:One', '--session', 'two']))
