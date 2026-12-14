@@ -583,3 +583,24 @@ test('smart guides snap a dragged box to edges, centers and equal gaps, and say 
   assert.deepEqual(r.guides, [{ axis: 'x', at: 200, from: 0, to: 140 }])
   assert.deepEqual(G.snapEdges({ x: 205, y: 100, w: 50, h: 40 }, { x: 'start' }, [b], 6).box, { x: 200, y: 100, w: 55, h: 40 })
 })
+
+test('flex layout survives a viewport change, history, mixed edits and the build request', () => {
+  const stage = { w: 390, h: 740 }
+  const flex = [{ el: knob, order: 1, width: 120 }, { el: meter, order: 0 }]
+  const now = { ...M.empty(), flex }
+  const h = M.commit(M.history(), now)
+  assert.ok(M.changed(now))
+  assert.deepEqual(M.redo(M.undo(h)).now, now)
+  const draft = M.readDraft(JSON.stringify({ ...now, stage }))
+  const resumed = M.restore(draft, { w: 375, h: 620 }, el => el)
+  assert.deepEqual(resumed, { sketch: now, lost: 0 })
+  const [hidden] = M.hide(now, knob)
+  assert.deepEqual(hidden.flex, flex)
+  const request = M.payload(now, stage, el => ({ ...el.rect, x: 88 }))
+  assert.deepEqual(sketchOf(request).items.map(i => i.flex), [{ order: 1, width: 120 }, { order: 0 }])
+  assert.equal(request.items[0].to.x, 88)
+  for (const bad of [{ order: -1 }, { width: '50px' }, { height: Infinity }, {}]) {
+    assert.throws(() => sketchOf({ stage, items: [{ ...request.items[0], flex: bad }] }), /invalid flex/)
+    assert.equal(M.readDraft(JSON.stringify({ ...now, flex: [{ el: knob, ...bad }] })), null)
+  }
+})

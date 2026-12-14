@@ -20,6 +20,12 @@ sketch 2 of #1"). Each is its own request: build each into its own new variant, 
    copy any shared component or CSS you need to change under new names, scope edited selectors to
    the copy's mount, and leave the source variant and shared files untouched.
 3. **Read the intent, then make it exact.**
+   - For an item with `flex`, preserve its place in the responsive layout. Read `order` relative
+     to siblings in the same container and use any supplied `width` or `height` as a sizing
+     target. Preserve the existing flex or grid rules where possible. Prefer reordering the
+     source when reading and keyboard order should follow the new arrangement. Check the
+     measured `to` box against the screenshot at the sketch viewport and test wrapping at a
+     second width. A sibling can have an order entry simply because another item moved.
    - Items whose edges or centers are within about 6 px of each other were meant to line up: align
      them exactly.
    - Gaps that differ by less than about 15 % in one row or column were meant to be equal: make

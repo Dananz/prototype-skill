@@ -31,7 +31,10 @@ export type Item = {
   set?: string
   colors?: Recolor[]
 }
-export type Sketch = { items: Item[]; next: number }
+/** Native layout edits are separate from detached pictures. CSS order never changes DOM paths. */
+export type FlexEdit = { el: El; order?: number; width?: number; height?: number }
+export type Sketch = { items: Item[]; next: number; flex?: FlexEdit[] }
+export const countParts = (s: Sketch) => s.items.length + (s.flex?.length ?? 0)
 export const empty = (): Sketch => ({ items: [], next: 1 })
 
 const round = (b: Box): Box => ({ x: Math.round(b.x), y: Math.round(b.y), w: Math.max(1, Math.round(b.w)), h: Math.max(1, Math.round(b.h)) })
@@ -64,7 +67,7 @@ export function lift(s: Sketch, el: El, group?: Item | null): [Sketch, string] {
   }
   if (had) return [s, had.id]
   const id = newId(s)
-  return [{ items: [...s.items, { id, kind: 'move', el, to: at, z: top(s) + 1 }], next: s.next + 1 }, id]
+  return [{ ...s, items: [...s.items, { id, kind: 'move', el, to: at, z: top(s) + 1 }], next: s.next + 1 }, id]
 }
 
 /**
@@ -216,7 +219,7 @@ export function group(s: Sketch, ids: string[]): Sketch {
   const list = roots(s, ids).filter(id => s.items.find(i => i.id === id)?.kind !== 'hide')
   if (list.length < 2) return s
   const set = `g${s.next}`
-  return tidy({ items: s.items.map(i => list.includes(i.id) ? { ...i, set } : i), next: s.next + 1 })
+  return tidy({ ...s, items: s.items.map(i => list.includes(i.id) ? { ...i, set } : i), next: s.next + 1 })
 }
 
 /** Breaks up the saved groups these items are in (Ctrl+Shift+G). */
@@ -255,7 +258,7 @@ export function duplicate(s: Sketch, id: string, offset = 16): [Sketch, string |
       ...(group ? { in: group } : {}), ...(it.colors ? { colors: it.colors } : {}), ...(it.holes ? { holes: it.holes } : {}),
     }
   })
-  return [{ items: [...s.items, ...made], next: s.next + made.length }, made[0].id]
+  return [{ ...s, items: [...s.items, ...made], next: s.next + made.length }, made[0].id]
 }
 
 /**
@@ -283,7 +286,7 @@ export function hide(s: Sketch, el: El): [Sketch, string] {
   const had = itemOf(s, el.selector)
   if (had) return [remove(s, had.id), had.id]
   const id = newId(s)
-  return [{ items: [...s.items, { id, kind: 'hide', el, z: 0 }], next: s.next + 1 }, id]
+  return [{ ...s, items: [...s.items, { id, kind: 'hide', el, z: 0 }], next: s.next + 1 }, id]
 }
 
 /** Shows a hidden element again, where it was. */
@@ -337,7 +340,7 @@ export function recolor(s: Sketch, id: string, from: string, to: string): Sketch
 }
 
 /** Whether a sketch changes anything: an item moved, resized, copied, hidden, recolored or saved in a group. */
-export const changed = (s: Sketch) => s.items.some(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !!i.in || !same(i.to!, i.el.rect))
+export const changed = (s: Sketch) => !!s.flex?.length || s.items.some(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !!i.in || !same(i.to!, i.el.rect))
 const same = (a: Box, b: Box) => Math.round(a.x) === Math.round(b.x) && Math.round(a.y) === Math.round(b.y) && Math.round(a.w) === Math.round(b.w) && Math.round(a.h) === Math.round(b.h)
 
 /** Undo and redo over whole sketches (they are small). */
@@ -348,14 +351,27 @@ export const undo = (h: History): History => h.past.length ? { past: h.past.slic
 export const redo = (h: History): History => h.future.length ? { past: [...h.past, h.now], now: h.future[0], future: h.future.slice(1) } : h
 
 /** What is sent: the stage it was drawn on and the items that change something, in order. */
-export function payload(s: Sketch, stage: Size) {
+export function payload(s: Sketch, stage: Size, measure?: (el: El) => Box | undefined) {
   const items = s.items.filter(i => i.kind !== 'move' || !!i.colors?.length || !!i.set || !!i.in || !same(i.to!, i.el.rect) || s.items.some(c => c.of === i.id || c.in === i.id))
+  // Send the browser's final layout in the same coordinates as ordinary edits.
+  const layout = new Map<string, Omit<FlexEdit, 'el'>>()
+  let next = s.next
+  for (const { el, ...edit } of s.flex ?? []) {
+    const to = measure?.(el)
+    if (!to) continue
+    const existing = items.find(i => i.kind !== 'copy' && i.el.selector === el.selector)
+    if (existing?.kind === 'hide') continue
+    const id = existing?.id ?? `s${next++}`
+    if (!existing) items.push({ kind: 'move', id, el, to, z: 0 })
+    layout.set(id, edit)
+  }
   const visible = new Set(items.filter(i => i.kind !== 'hide').map(i => i.id))
   const order = top(s) > 1000 ? new Map([...items].sort((a, b) => a.z - b.z).map((i, n) => [i.id, n + 1])) : null
   return {
     stage: { w: Math.max(1, Math.round(stage.w)), h: Math.max(1, Math.round(stage.h)) },
     items: items.map(i => ({
       id: i.id, kind: i.kind, el: i.el,
+      ...(layout.has(i.id) ? { flex: layout.get(i.id) } : {}),
       ...(i.to ? { to: round(i.to) } : {}),
       ...(i.of ? { of: i.of } : {}),
       ...(i.in && i.kind !== 'hide' && visible.has(i.in) ? { in: i.in } : {}),
@@ -378,7 +394,12 @@ export function readDraft(raw: string | null): Draft | null {
     const items = (d.items as Item[]).slice(0, 200).filter(i => i && /^s\d{1,15}$/.test(i.id) && ['move', 'copy', 'hide'].includes(i.kind) && i.el && typeof i.el.selector === 'string' && box(i.el.rect) && (i.kind === 'hide' || box(i.to)))
       .map(i => i.set === undefined || /^g\d{1,15}$/.test(i.set) ? i : (({ set: _, ...rest }) => rest)(i))
       .map(i => i.holes === undefined || (i.kind === 'copy' && Array.isArray(i.holes) && i.holes.every(h => h && typeof h.selector === 'string' && box(h.rect))) ? i : (({ holes: _, ...rest }) => rest)(i))
-    if (!items.length || new Set(items.map(i => i.id)).size !== items.length) return null
+    const flex: FlexEdit[] = Array.isArray(d.flex) ? d.flex.slice(0, 200 - items.length).filter((f: FlexEdit) =>
+      f && typeof f.el?.selector === 'string' && box(f.el.rect) &&
+      (f.order === undefined || (Number.isInteger(f.order) && f.order >= 0 && f.order < 200)) &&
+      [f.width, f.height].every(n => n === undefined || (Number.isInteger(n) && n >= 1 && n <= 20000)) &&
+      (f.order !== undefined || f.width !== undefined || f.height !== undefined)) : []
+    if ((!items.length && !flex.length) || new Set(items.map(i => i.id)).size !== items.length) return null
     for (const i of items) {
       const seen = new Set([i.id])
       for (let parent = i.in; parent; parent = items.find(g => g.id === parent)?.in) {
@@ -387,7 +408,7 @@ export function readDraft(raw: string | null): Draft | null {
       }
     }
     const stage = d.stage
-    return { ...tidy({ items, next: d.next }), ...(stage && Number.isInteger(stage.w) && Number.isInteger(stage.h) ? { stage } : {}) }
+    return { ...tidy({ items, next: d.next, ...(flex.length ? { flex } : {}) }), ...(stage && Number.isInteger(stage.w) && Number.isInteger(stage.h) ? { stage } : {}) }
   } catch { return null }
 }
 
@@ -397,9 +418,14 @@ export function readDraft(raw: string | null): Draft | null {
  * Copies go with the item they were copied from.
  */
 export function restore(d: Draft, stage: Size, found: (el: El) => El | null): { sketch: Sketch; lost: number } {
-  if (d.stage?.w !== stage.w || d.stage.h !== stage.h) return { sketch: empty(), lost: d.items.length }
+  // CSS layout survives a viewport change. Free pictures use absolute stage coordinates.
+  const sameStage = d.stage?.w === stage.w && d.stage.h === stage.h
+  const flex = (d.flex ?? []).flatMap(f => {
+    const el = found(f.el)
+    return el && el.tag === f.el.tag && el.text === f.el.text ? [{ ...f, el }] : []
+  })
   const byId = new Map<string, Item>()
-  for (const i of d.items) {
+  for (const i of sameStage ? d.items : []) {
     const el = found(i.el)
     if (!el || el.tag !== i.el.tag || el.text !== i.el.text) continue
     // A hole whose part is gone from the design is dropped: the copy draws all it still has.
@@ -417,5 +443,5 @@ export function restore(d: Draft, stage: Size, found: (el: El) => El | null): { 
     const { in: _, ...rest } = i
     return rest
   })
-  return { sketch: tidy({ items, next: d.next }), lost: d.items.length - items.length }
+  return { sketch: tidy({ items, next: d.next, ...(flex.length ? { flex } : {}) }), lost: countParts(d) - items.length - flex.length }
 }

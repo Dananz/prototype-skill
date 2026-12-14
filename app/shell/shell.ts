@@ -627,6 +627,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     </div>
     <div class="flex min-w-0 flex-1 flex-col">
       <header data-bar class="relative z-30 ${framed ? 'hidden' : 'flex'} h-12 shrink-0 items-center gap-1 border-b border-black/[.07] px-2 dark:border-white/10"></header>
+      <div data-sketch-header class="empty:hidden"></div>
       <div data-zone>
         <div data-layers class="absolute inset-0 overflow-hidden" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${previewInset}"></div>
         <div data-gallery-host hidden class="absolute inset-0 z-[4]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${stageInset}"></div>
@@ -2262,6 +2263,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       // Getting around and what this design holds. Jump is the phone's way around the project with the tree on.
       [treeOn && !framed ? menuRow({ act: 'jump', shoot: 'menu-jump', icon: 'search', label: t('Jump to') }) : '',
         menuRow({ act: 'lobby:proto', shoot: 'all-variants', icon: 'grid', label: t('All variants'), detail: String(visible(p).length), on: st.place.view === 'proto' }),
+        !framed && st.place.view === 'variant'
+          ? menuRow({ act: 'sketch', shoot: 'sketch-mode', icon: 'share-pencil', label: t('Sketch Mode') }) : '',
         c.lines ? menuRow({ act: 'copymode', shoot: 'copy-mode', icon: 'text', label: t('Copy options'), detail: tn(c.lines, '{n} line', '{n} lines') }) : '',
         n ? menuRow({ act: 'try', shoot: 'try-it', icon: 'key', tint: 'text-amber-600 dark:text-amber-300', label: t('Try it'), detail: t('{n} to try', { n }) }) : '',
         hasMotion() ? menuRow({ act: 'motion', shoot: 'motion', icon: 'curves', label: st.motion ? t('Hide motion') : t('Motion'), detail: st.motion ? '' : t('Timeline'), on: st.motion }) : ''],
@@ -2336,6 +2339,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (atEnd) el.style.right = `${z.right - b.right}px`
     else el.style.left = `${b.left - z.left}px`
     el.style.bottom = `${z.bottom - b.top + 8}px`
+    el.style.maxHeight = `${Math.max(0, b.top - z.top - 16)}px`
+    el.style.overflowY = 'auto'
+    el.style.overscrollBehavior = 'contain'
     card = { el, phase: 'open', anims: [] }
     markCardBtn()
     if (reduceMotion()) return
@@ -2659,6 +2665,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       case 'comment': if (arg === 'tap') { comments.copy.off(); return comments.tap() } return toggleComment()
       // The phone's Try it key: the sheet up, or down. Brought back from away, the spot goes out.
       case 'try': { const to = trySheet === 'open' ? 'closed' : 'open'; trySheet = to; setTry(null); return setTrySheet(to) }
+      case 'sketch': {
+        if (!here || framed) return
+        closeCard(true)
+        return comments.sketch.start(here.proto, here.variant)
+      }
       case 'copymode': comments.sketch.stop(); return comments.copy.toggle()
       case 'round': return comments.options.round.toggle()
       case 'motion': st.motion = !st.motion; return render()

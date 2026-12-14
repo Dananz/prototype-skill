@@ -2,6 +2,7 @@ import eraser from '@phosphor-icons/core/assets/regular/eraser.svg?raw'
 // Small HTML building blocks for the shell chrome. Everything here returns strings.
 import { SIZE_PATHS } from './view/sizes'
 import { t, time } from './i18n'
+import palette from '@phosphor-icons/core/assets/regular/palette.svg?raw'
 import dotsThree from '@phosphor-icons/core/assets/bold/dots-three-bold.svg?raw'
 import checkCircle from '@phosphor-icons/core/assets/regular/check-circle.svg?raw'
 import checkCircleFill from '@phosphor-icons/core/assets/fill/check-circle-fill.svg?raw'
@@ -54,6 +55,7 @@ import chatCircle from '@phosphor-icons/core/assets/regular/chat-circle.svg?raw'
 import gitFork from '@phosphor-icons/core/assets/regular/git-fork.svg?raw'
 import magnifyingGlass from '@phosphor-icons/core/assets/regular/magnifying-glass.svg?raw'
 import signpost from '@phosphor-icons/core/assets/regular/signpost.svg?raw'
+import arrowsOutCardinal from '@phosphor-icons/core/assets/regular/arrows-out-cardinal.svg?raw'
 import squaresFour from '@phosphor-icons/core/assets/regular/squares-four.svg?raw'
 import hammer from '@phosphor-icons/core/assets/regular/hammer.svg?raw'
 import flowArrow from '@phosphor-icons/core/assets/regular/flow-arrow.svg?raw'
@@ -63,7 +65,7 @@ import arrowUUpLeft from '@phosphor-icons/core/assets/regular/arrow-u-up-left.sv
 import listChecks from '@phosphor-icons/core/assets/regular/list-checks.svg?raw'
 import plusIcon from '@phosphor-icons/core/assets/regular/plus.svg?raw'
 /** Icons that are Phosphor's own files, never drawn here: the ⋯, the pick's check circle, the favorite's star. */
-const PHOSPHOR: Record<string, string> = { eraser, build: hammer, links: flowArrow, 'zoom-out': minusIcon, 'zoom-in': plusIcon, select: cursor, 'select-on': cursorFill, tap: handTap, 'tap-on': handTapFill, chats: chatsCircle, 'chat-text': chatText, 'grip-v': gripV, 'fold-right': foldRight, 'caret-up': caretUp, 'caret-down': caretDown, spinner: circleNotch, 'share-stage': shotStage, 'share-phone': shotPhone, 'share-tablet': shotTablet, 'share-desktop': shotDesktop, 'share-pencil': shotPencil, share, download, eyeoff, dots: dotsThree, pick: checkCircle, picked: checkCircleFill, settings, keyboard, eye, tweaks: tweaksIcon, translate, globe, star, 'star-fill': starFill, sparkle: sparkleFill, center: shotStage, replay: arrowClockwise, 'link-simple': linkSimple, 'hash-id': hashIcon, qr: qrCode, 'open-out': squareOut, 'copy-simple': copySimple, 'trash-simple': trashSimple, 'check-simple': checkSimple, 'x-simple': xSimple, house, 'house-fill': houseFill, 'send-plane': paperPlane, 'reply-back': bendBack, warning, terminal, refresh: arrowClockwise, 'github-fill': githubFill, 'chat-circle': chatCircle, 'git-fork': gitFork, search: magnifyingGlass, signpost, map: squaresFour, stack: stackIcon, original: arrowUUpLeft, 'list-checks': listChecks }
+const PHOSPHOR: Record<string, string> = { palette, eraser, build: hammer, links: flowArrow, 'zoom-out': minusIcon, 'zoom-in': plusIcon, select: cursor, 'select-on': cursorFill, tap: handTap, 'tap-on': handTapFill, chats: chatsCircle, 'chat-text': chatText, 'grip-v': gripV, 'fold-right': foldRight, 'caret-up': caretUp, 'caret-down': caretDown, spinner: circleNotch, 'share-stage': shotStage, 'share-phone': shotPhone, 'share-tablet': shotTablet, 'share-desktop': shotDesktop, 'share-pencil': shotPencil, share, download, eyeoff, dots: dotsThree, pick: checkCircle, picked: checkCircleFill, settings, keyboard, eye, tweaks: tweaksIcon, translate, globe, star, 'star-fill': starFill, sparkle: sparkleFill, center: shotStage, replay: arrowClockwise, 'link-simple': linkSimple, 'hash-id': hashIcon, qr: qrCode, 'open-out': squareOut, 'copy-simple': copySimple, 'trash-simple': trashSimple, 'check-simple': checkSimple, 'x-simple': xSimple, house, 'house-fill': houseFill, 'send-plane': paperPlane, 'reply-back': bendBack, warning, terminal, refresh: arrowClockwise, 'github-fill': githubFill, 'chat-circle': chatCircle, 'git-fork': gitFork, search: magnifyingGlass, signpost, map: squaresFour, 'arrows-out-cardinal': arrowsOutCardinal, stack: stackIcon, original: arrowUUpLeft, 'list-checks': listChecks }
 
 const PATHS: Record<string, string> = {
   ...SIZE_PATHS,

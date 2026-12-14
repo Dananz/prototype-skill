@@ -249,7 +249,14 @@ if (process.argv.includes('--skill-polish-only')) {
   process.exit(0)
 }
 
-if (process.argv.includes('--sketch-only')) {
+if (process.argv.includes('--sketch-flex') || process.argv.includes('--sketch-only')) {
+  const { sketchFlex } = await import('./sketch-flex.mjs')
+  await sketchFlex({ proto, app, local, openPage })
+  if (process.argv.includes('--sketch-flex')) {
+    proto(['rm', '--all'])
+    rmSync(scratch, { recursive: true, force: true })
+    process.exit(0)
+  }
   await sketchSmoke({ proto, app, local, openPage, evidence: process.env.PROTO_SKETCH_EVIDENCE || keepShots })
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })

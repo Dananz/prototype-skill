@@ -89,14 +89,16 @@ async function sketchHebrew({ local, openPage, evidence }) {
     })()`)
     assert.ok(point, page.errors().join('\n') || 'the Hebrew artboard mounted')
     await page.press(...point)
+    const labels = await page.run(`(() => {
+      const hide = document.querySelector('[data-sketch-selection-bar] [data-sketch-act=hide]')
+      return [hide.getAttribute('aria-label'), hide.title]
+    })()`)
+    assert.deepEqual(labels, ['להסתיר', 'להסתיר (Delete)'])
     await page.key('Delete')
     await page.screenshot(join(evidence, 'sketch-he-hidden.png'))
-    const labels = await page.run(`(() => {
-      const bar = document.querySelector('[data-sketch-bar]'), hide = bar.querySelector('[data-sketch-act=hide]')
-      return [hide.getAttribute('aria-label'), hide.title, [...bar.querySelectorAll('button')].map(b => b.textContent)]
-    })()`)
-    assert.deepEqual(labels.slice(0, 2), ['להסתיר', 'להסתיר (Delete)'])
-    assert.ok(labels[2].includes('מוסתר אחד'))
+    await page.run(`document.querySelector('[data-sketch-menu=tools]').click()`)
+    assert.equal(await page.run(`document.querySelector('[data-sketch-restore]')?.textContent`), 'מוסתר אחד')
+    await page.key('Escape')
     await page.run('document.__prototypeComments.sketch.done()')
     await page.screenshot(join(evidence, 'sketch-he-kept.png'))
     assert.equal(await page.run("document.querySelector('[data-sketch-edit]').textContent"), 'ערוך את הסקיצה')
@@ -274,6 +276,14 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`(await wait(() => document.querySelector('[data-request-extra="sketch"]'))).click()
       await wait(() => document.querySelector('[data-sketch-bar]'))`)
     await shot('2-open')
+    assert.equal(await run(`return !!document.querySelector('[data-sketch-selection-bar]')`), false)
+    const toolbarMeter = await boxOf('.meter')
+    await page.press(toolbarMeter.x + toolbarMeter.w / 2, toolbarMeter.y + 10)
+    assert.ok(await run(`return !!document.querySelector('[data-sketch-selection-bar] [data-sketch-act=duplicate]')`))
+    await run(`document.querySelector('[data-sketch-menu=arrange]').click(); await wait(() => document.querySelector('[data-sketch-menu=arrange][aria-expanded=true]'))`)
+    await page.key('Escape')
+    assert.deepEqual(await run(`return [!!document.querySelector('[data-sketch-selection-bar]'), document.querySelector('[data-sketch-menu=arrange]').getAttribute('aria-expanded')]`), [true, 'false'])
+    await run(`document.__prototypeComments.sketch.select(null)`)
     // With nothing moving, geometry checks shouldn't render the toolbar on every frame.
     const idleRenders = await run(`const api = document.__prototypeComments.sketch, pending = api.pending
       let calls = 0
@@ -281,6 +291,10 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       try { for (let n = 0; n < 10; n++) await new Promise(requestAnimationFrame); return calls }
       finally { api.pending = pending }`)
     assert.ok(idleRenders < 3, `idle toolbar rendered ${idleRenders} times in ten frames`)
+    // These checks exercise free pictures. Opt in explicitly, including after a reload.
+    const absolute = () => run(`(await wait(() => document.querySelector('[data-sketch-mode=absolute][aria-pressed=false]'))).click()
+      await wait(() => document.__prototypeComments.sketch.get().absolute)`)
+    await absolute()
     // Drag the first knob's dial out of the panel that clips it: it shows where it was dropped.
     const k = await boxOf('.knob svg')
     await page.drag([k.x + k.w / 2, k.y + k.h / 2], [k.x + k.w / 2 + 420, k.y + k.h / 2 + 260])
@@ -327,6 +341,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await run(`location.reload()`).catch(() => {})
     await run(`await wait(() => document.__prototypeComments?.mount()); document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     assert.equal((await sketch()).length, 3)
+    await absolute()
     // A part that misses the retry window is left out of the live sketch. Its saved edit survives.
     assert.deepEqual(await run(`const c = document.__prototypeComments, api = c.sketch
       const key = Object.keys(localStorage).find(k => k.startsWith('proto-sketch:'))
@@ -423,8 +438,8 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     await page.key('Delete')
     items = await sketch()
     assert.deepEqual(items.filter(i => i.kind === 'hide').map(i => i.id).sort(), [items[0].id, items[1].id].sort(), JSON.stringify(items))
-    assert.equal(await run(`return [...document.querySelectorAll('[data-sketch-bar] button')].find(b => /hidden/.test(b.textContent))?.textContent`), '1 hidden')
-    await run(`[...document.querySelectorAll('[data-sketch-bar] button')].find(b => /hidden/.test(b.textContent)).click()`)
+    assert.equal(await run(`document.querySelector('[data-sketch-menu=tools]').click(); return (await wait(() => document.querySelector('[data-sketch-restore]'))).textContent`), '1 hidden')
+    await run(`document.querySelector('[data-sketch-restore]').click()`)
     items = await sketch()
     assert.equal(items.some(i => i.kind === 'hide'), false, JSON.stringify(items))
     await run(`document.__prototypeComments.sketch.cancel()`)
@@ -434,7 +449,7 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     const osc2 = await boxOf('.osc'), lastBox = await boxOf('.scope')
     await page.press(osc2.x + 6, osc2.y + 6)
     const selW = () => run(`const r = document.querySelector('[data-sketch-sel]')?.getBoundingClientRect(); return r ? Math.round(r.width) : 0`)
-    for (let i = 0; i < 4 && await selW() < osc2.w * 1.3; i++) await run(`document.querySelector('[aria-label="Select the part around it"]').click()`)
+    for (let i = 0; i < 4 && await selW() < osc2.w * 1.3; i++) await run(`document.querySelector('[data-sketch-menu=selection]').click(); (await wait(() => document.querySelector('[data-sketch-parent]'))).click()`)
     const rowW = await selW(), rowFull = await run(`const r = document.__prototypeComments.mount().querySelector('.osc').parentElement.getBoundingClientRect(), f = document.querySelector('[data-view] iframe'); return r.width * f.getBoundingClientRect().width / f.offsetWidth`)
     assert.ok(rowW > osc2.w * 1.3 && rowW < lastBox.x + lastBox.w + 4 - osc2.x + 6, `the row's box is what it draws: ${rowW} of ${rowFull}`)
     assert.ok(rowW < rowFull * 0.6, `not the row's whole width: ${rowW} of ${rowFull}`)
@@ -699,7 +714,11 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
 
     // Every color an element shows can change: gradient stops, a slider's own color, a canvas's pixels.
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
-    const swatches = () => run(`return [...document.querySelectorAll('[data-sketch-color]')].map(b => b.dataset.sketchColor)`)
+    const swatches = () => run(`
+      const trigger = await wait(() => document.querySelector('[data-sketch-color-trigger]:not([disabled])'))
+      if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click()
+      const palette = await wait(() => document.querySelector('[data-sketch-colors]'))
+      return [...palette.querySelectorAll('[data-sketch-color]')].map(b => b.dataset.sketchColor)`)
     const recolor = (from, to) => run(`const k = document.__prototypeComments.sketch; k.recolorLive(${JSON.stringify(from)}, ${JSON.stringify(to)}); k.recolorEnd()`)
     const gr = await boxOf('.grad')
     await page.press(gr.x + gr.w / 2, gr.y + gr.h / 2)
@@ -712,13 +731,10 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     // Many picker inputs in one frame are drawn once, with the last color.
     await run(`const k = document.__prototypeComments.sketch; for (const c of ['#111111', '#222222', '#333333']) k.recolorLive('#3fbf7f', c); k.recolorEnd()`)
     assert.match(await run(`return document.__prototypeComments.mount().querySelector('[data-sketch-item] .grad')?.style.backgroundImage ?? ''`), /51, 51, 51/)
-    assert.equal(await run(`const s = document.querySelector('[data-sketch-colors]'); return s.scrollWidth <= s.clientWidth + 1`), true, 'the colors never scroll in the bar')
-    // An element with many colors shows the first few in the bar and the rest under +n.
-    await run(`const k = document.__prototypeComments.sketch, m = document.__prototypeComments.mount(), r = m.firstElementChild.getBoundingClientRect(); k.select({ el: { selector: ':scope > div:nth-child(1)', tag: 'div', text: '', rect: { x: 0, y: 0, w: Math.round(r.width), h: Math.round(r.height) } } }); await wait(() => document.querySelector('[data-sketch-more]'))`)
-    const few = await run(`return [document.querySelectorAll('[data-sketch-colors] > [data-sketch-color]').length, document.querySelector('[data-sketch-more]').textContent]`)
-    assert.equal(few[0], 6, 'six colors in the bar: ' + few)
-    await run(`document.querySelector('[data-sketch-more]').click(); await wait(() => document.querySelector('[data-sketch-more-colors]'))`)
-    assert.equal(await run(`return '+' + document.querySelectorAll('[data-sketch-more-colors] [data-sketch-color]').length`), few[1], 'the rest open under the bar')
+    assert.equal(await run(`const s = document.querySelector('[data-sketch-colors]'); return s.scrollWidth <= s.clientWidth + 1`), true, 'the palette has no horizontal scroll')
+    // Elements with many colors expose every swatch in the palette.
+    await run(`const k = document.__prototypeComments.sketch, m = document.__prototypeComments.mount(), r = m.firstElementChild.getBoundingClientRect(); k.select({ el: { selector: ':scope > div:nth-child(1)', tag: 'div', text: '', rect: { x: 0, y: 0, w: Math.round(r.width), h: Math.round(r.height) } } }); await new Promise(requestAnimationFrame)`)
+    assert.ok((await swatches()).length > 6, 'the palette shows colors beyond the first six')
     await shot('19-more-colors')
     await run(`document.__prototypeComments.sketch.select(null)`)
     const fd = await boxOf('.fad')

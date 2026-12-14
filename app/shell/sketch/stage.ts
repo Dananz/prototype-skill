@@ -10,8 +10,9 @@
 // keeps its place, as in a picture with a part cut out.
 //
 // The layer and its stylesheet live in the mount, which the shell owns: the design never renders
-// over them, and `capture` draws them with the variant. Nothing in the design's own DOM changes
-// apart from one attribute on each hidden element.
+// over them, and `capture` draws them with the variant. Flex children stay in their layout
+// with temporary CSS overrides (flex.ts) instead of being lifted out of it.
+import { flexLayer } from './flex'
 import { describe, find, zoomOf } from '../comments/dom'
 import type { Box, El, Item, Recolor, Sketch } from './model'
 import { remoteImage, wakeLazy } from '../remote-image'
@@ -473,6 +474,8 @@ const strip = (e: Element) => { e.removeAttribute('id'); e.removeAttribute(HIDDE
  * while the sketch is edited and once it is done: following the running design cost every frame.
  */
 export function createStage() {
+  const layout = flexLayer()
+  let last: Sketch | null = null
   const cache = new Map<string, Entry>()
   let hidden = new Set<HTMLElement>()
   // The mount drawn on last: a device view or another state of the variant is another mount.
@@ -496,6 +499,8 @@ export function createStage() {
     show(mount: HTMLElement, s: Sketch) {
       if (at && at !== mount) off(at)
       at = mount
+      last = s
+      layout.show(mount, s)
       const layer = ensure(mount)
       layer.setAttribute('data-sketch-still', '')
       const nowHidden = new Set<HTMLElement>()
@@ -581,6 +586,8 @@ export function createStage() {
     },
     /** Takes all of it off the design: the variant is as it was. */
     clear(mount: HTMLElement | null) {
+      layout.clear()
+      last = null
       for (const n of hidden) n.removeAttribute(HIDDEN)
       hidden = new Set()
       for (const c of cache.values()) drop(c)
@@ -591,6 +598,8 @@ export function createStage() {
     },
     /** For a picture of the variant as it was: everything hidden shows again for a moment. */
     pause(on: boolean, mount: HTMLElement) {
+      if (on) layout.clear()
+      else if (last) layout.show(mount, last)
       for (const n of hidden) if (on) { n.setAttribute(BARE, ''); n.removeAttribute(HIDDEN) } else { n.setAttribute(HIDDEN, ''); n.removeAttribute(BARE) }
       const layer = mount.querySelector<HTMLElement>(`:scope > [${LAYER}]`)
       if (layer) layer.style.display = on ? 'none' : ''

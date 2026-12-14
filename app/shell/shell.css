@@ -331,3 +331,66 @@ html[data-tag-drag], html[data-tag-drag] * { user-select: none !important; -webk
 [data-proto-tip][data-explainer] > b { font-weight: 600; }
 [data-proto-tip][data-explainer] > span { font-weight: 400; color: var(--color-zinc-400, #a1a1aa); }
 @media (prefers-reduced-motion: reduce) { [data-proto-tip], [data-proto-tip][data-open] { transform: none; } }
+
+/* Sketch takes the phone's header slot. The stage gets the space normally reserved for comments. */
+[data-bar]:has(+ [data-sketch-header]:not(:empty)) { display: none; }
+[data-sketch-header]:not(:empty) {
+  flex: none;
+  height: 55px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+[data-sketch-header]:not(:empty) + [data-zone] {
+  --stage-b: 0px !important;
+  --pill-h: 0px !important;
+  --dock-h: 0px !important;
+}
+[data-sketch-header]:not(:empty) + [data-zone] > :is([data-island-host], [data-pill], [data-motion-dock], [data-zoom-pill], [data-strip]) { display: none; }
+/* Sketch takes over the desktop stage, including the space used by the comment composer. */
+[data-zone]:has([data-sketch-bar]) > [data-island-host] { display: none; }
+[data-sketch-header]:not(:empty) + [data-zone].fixed { top: 55px; }
+@media (pointer: coarse), (max-width: 639px) {
+  [data-sketch] { touch-action: none; overflow: clip; }
+  html:has([data-sketch]) { overscroll-behavior: none; }
+}
+@media (max-width: 639px) {
+  [data-sketch-name] { display: none; }
+  [data-sketch-handle] { border-radius: 50%; }
+  [data-sketch-sel][data-compact] [data-sketch-handle]:is([data-sketch-handle=n], [data-sketch-handle=e], [data-sketch-handle=s], [data-sketch-handle=w]) { display: none; }
+  [data-sketch-sel][data-compact] [data-sketch-handle] { width: 8px; height: 8px; }
+  [data-sketch-sel][data-compact] [data-sketch-handle]::before { inset: -2px; }
+  [data-sketch-handle]::before { content: ''; position: absolute; inset: -6px; }
+}
+:is([data-sketch-phone], [data-sketch-context], [data-sketch-panel]) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 8px;
+  border-radius: 12px;
+  font-weight: 550;
+  touch-action: manipulation;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+[data-sketch-phone] { font-size: 14px; }
+[data-sketch-phone] [data-sketch-modes] { margin-inline-end: auto; border-radius: 12px; }
+[data-sketch-phone] [data-sketch-modes] button { border-radius: 10px; padding-inline: 6px; }
+[data-sketch-phone] [data-sketch-build] { min-height: 38px; }
+[data-sketch-panel] .grid > button { justify-content: start; padding: 4px 8px; text-align: start; }
+[data-sketch-panel] [aria-pressed=true] > span { outline: 2px solid var(--color-indigo-500); outline-offset: 3px; }
+:is([data-sketch-phone], [data-sketch-context], [data-sketch-panel]) button:disabled { opacity: .32; }
+:is([data-sketch-phone], [data-sketch-context], [data-sketch-panel]) button:enabled:active {
+  transform: scale(.945);
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+[data-sketch-context] { animation: sketch-tools-in 150ms ease-out; }
+@keyframes sketch-tools-in { from { opacity: 0; transform: scale(.97); } }
+[data-sketch-panel] {
+  transform: translateY(var(--drawer-swipe-movement-y, 0px));
+  transition: transform 170ms cubic-bezier(.2,.8,.3,1), opacity 150ms ease-out;
+}
+[data-sketch-panel][data-swiping] { transition: none; }
+[data-sketch-panel]:is([data-starting-style], [data-ending-style]) { transform: translateY(100%); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  [data-sketch-context], [data-sketch-panel], :is([data-sketch-phone], [data-sketch-context], [data-sketch-panel]) button { transition: none; animation: none; }
+}
