@@ -1,13 +1,37 @@
 // The map's server stills (app/stills.mjs): what a still's name depends on, and what a request may ask.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { stillKey, stillServer } from '../app/stills.mjs'
+import { ensureWarmChrome, stopWarmChrome } from '../scripts/chrome.mjs'
+
+function webpDims(buf) {
+  assert.ok(buf.length >= 30, `WebP too small: ${buf.length} bytes`)
+  assert.equal(buf.toString('ascii', 0, 4), 'RIFF')
+  assert.equal(buf.toString('ascii', 8, 12), 'WEBP')
+  const chunk = buf.toString('ascii', 12, 16)
+  if (chunk === 'VP8X') return { w: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)), h: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16)) }
+  if (chunk === 'VP8 ') return { w: buf.readUInt16LE(26) & 0x3fff, h: buf.readUInt16LE(28) & 0x3fff }
+  if (chunk === 'VP8L') { const bits = buf.readUInt32LE(21); return { w: (bits & 0x3fff) + 1, h: ((bits >> 14) & 0x3fff) + 1 } }
+  throw new Error(`Unknown WebP chunk: ${chunk}`)
+}
+const alive = pid => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
+async function pageTargetCount(wsUrl) {
+  const ws = new WebSocket(wsUrl)
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no })
+  try {
+    const res = await new Promise((ok, no) => {
+      ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id === 1) m.error ? no(new Error(m.error.message)) : ok(m.result) }
+      ws.send(JSON.stringify({ id: 1, method: 'Target.getTargets', params: {} }))
+    })
+    return (res.targetInfos || []).filter(t => t.type === 'page').length
+  } finally { ws.close() }
+}
 
 const app = () => {
   const root = mkdtempSync(join(tmpdir(), 'stills-'))
@@ -89,4 +113,119 @@ test('a design whose page never settles is taken as it is, and the stills after 
     const after = [700, 800, 900].map(w => s.ask({ route: 'home/A', w, h: 400 }).hash)
     for (const h of after) assert.ok((await done(h, 20_000))?.url, 'the stills after a given-up page should come')
   } finally { s.close(); site.close(); rmSync(root, { recursive: true, force: true }) }
+})
+
+test('single-capture downscale produces exact WebP dimensions with and without sharp, including odd phone sizes', { skip: !chrome && 'no Chrome', timeout: 60_000 }, async () => {
+  const root = app()
+  const site = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<!doctype html><body style="margin:0;background:#10b981"><main style="padding:24px;font:600 24px sans-serif;color:#fff">${req.url}</main><script>document.documentElement.dataset.ready = '1'</script></body>`)
+  })
+  await new Promise(r => site.listen(0, '127.0.0.1', r))
+  const heard = new Map()
+  const s = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => heard.set(d.hash, d) })
+  const done = async (hash, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end && !heard.has(hash); await new Promise(r => setTimeout(r, 25))) {} return heard.get(hash) }
+  const prevTools = process.env.PROTO_SHARE_TOOLS
+  try {
+    // Path 1: default (uses sharp if installed in share-tools, else OffscreenCanvas)
+    const h1 = s.ask({ route: 'home/A', w: 393, h: 852, theme: 'light' }).hash
+    const r1 = await done(h1)
+    assert.ok(r1?.url, `expected still url: ${JSON.stringify(r1)}`)
+    assert.deepEqual(webpDims(readFileSync(s.file(`${h1}.webp`))), { w: 786, h: 1704 })
+    assert.deepEqual(webpDims(readFileSync(s.file(`${h1}-s.webp`))), { w: 197, h: 426 })
+
+    // Path 2: force OffscreenCanvas fallback (no sharp)
+    process.env.PROTO_SHARE_TOOLS = join(root, 'no-such-tools')
+    const h2 = s.ask({ route: 'about/A', w: 393, h: 852, theme: 'dark' }).hash
+    const r2 = await done(h2)
+    assert.ok(r2?.url, `expected OffscreenCanvas fallback still url: ${JSON.stringify(r2)}`)
+    assert.deepEqual(webpDims(readFileSync(s.file(`${h2}.webp`))), { w: 786, h: 1704 })
+    assert.deepEqual(webpDims(readFileSync(s.file(`${h2}-s.webp`))), { w: 197, h: 426 })
+  } finally {
+    if (prevTools === undefined) delete process.env.PROTO_SHARE_TOOLS
+    else process.env.PROTO_SHARE_TOOLS = prevTools
+    s.close(); site.close(); rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('reuses warm Chrome daemon without killing it on close, and falls back cleanly if the warm daemon dies', { skip: !chrome && 'no Chrome', timeout: 60_000 }, async () => {
+  const root = app()
+  const site = createServer((req, res) => {
+    const delayed = req.url.startsWith('/about/')
+    res.setHeader('content-type', 'text/html')
+    res.end(`<!doctype html><body style="margin:0;background:${delayed ? '#ef4444' : '#2563eb'}"><main>${req.url}</main><script>${delayed ? 'setTimeout(() => { document.documentElement.dataset.ready = "1" }, 120)' : 'document.documentElement.dataset.ready = "1"'}</script></body>`)
+  })
+  await new Promise(r => site.listen(0, '127.0.0.1', r))
+  const heard = new Map()
+  const s = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => heard.set(d.hash, d) })
+  const done = async (hash, ms = 25_000) => { for (const end = Date.now() + ms; Date.now() < end && !heard.has(hash); await new Promise(r => setTimeout(r, 25))) {} return heard.get(hash) }
+  try {
+    ensureWarmChrome(root)
+    const stateFile = join(root, '.proto', 'chrome.json')
+    for (let i = 0; i < 200 && !existsSync(stateFile); i++) await new Promise(r => setTimeout(r, 50))
+    assert.ok(existsSync(stateFile), 'warm Chrome daemon should write chrome.json')
+    const warm = JSON.parse(readFileSync(stateFile, 'utf8'))
+    assert.ok(alive(warm.pid), 'warm Chrome should be alive')
+    const baseTargets = await pageTargetCount(warm.wsUrl)
+    // Backdate chrome.json so we can verify stillServer actually attached and touched it.
+    const past = new Date(Date.now() - 60_000)
+    utimesSync(stateFile, past, past)
+
+    // Batch 1 uses the warm daemon
+    const h1 = s.ask({ route: 'home/A', w: 400, h: 300 }).hash
+    assert.ok((await done(h1))?.url, 'still should succeed on warm daemon')
+    assert.ok(alive(warm.pid), 'warm Chrome should stay alive while used')
+    assert.ok(statSync(stateFile).mtimeMs > past.getTime() + 1000, 'stillServer should have attached to and touched the warm daemon')
+
+    // Closing stillServer mid-createTarget (20ms after ask) must not leak windows on the warm daemon.
+    for (const delay of [15, 50]) {
+      const sLeak = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: () => {} })
+      sLeak.ask({ route: 'home/A', w: 410 + delay, h: 300 })
+      sLeak.ask({ route: 'home/A', w: 420 + delay, h: 300 })
+      sLeak.ask({ route: 'home/A', w: 430 + delay, h: 300 })
+      await new Promise(r => setTimeout(r, delay))
+      sLeak.close()
+    }
+    await new Promise(r => setTimeout(r, 300))
+    // s still holds 1 idle tab in its own context; closing s should drop targets back to baseline.
+    s.close()
+    await new Promise(r => setTimeout(r, 250))
+    assert.equal(await pageTargetCount(warm.wsUrl), baseTargets, 'closing stillServer (even mid-createTarget) must leak 0 tabs on warm Chrome')
+
+    // Kill the warm daemon; a live stillServer should transparently fall back to ephemeral Chrome
+    const heardFb = new Map()
+    const sFb = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => heardFb.set(d.hash, d) })
+    const doneFb = async (hash, ms = 25_000) => { for (const end = Date.now() + ms; Date.now() < end && !heardFb.has(hash); await new Promise(r => setTimeout(r, 25))) {} return heardFb.get(hash) }
+    try {
+      const hWarm = sFb.ask({ route: 'home/A', w: 450, h: 300 }).hash
+      assert.ok((await doneFb(hWarm))?.url)
+      stopWarmChrome(root)
+      const h2 = sFb.ask({ route: 'about/A', w: 400, h: 300 }).hash
+      const r2 = await doneFb(h2)
+      assert.ok(r2?.url, `still should recover via ephemeral Chrome after warm daemon exits (${JSON.stringify(r2)})`)
+      assert.deepEqual(webpDims(readFileSync(sFb.file(`${h2}.webp`))), { w: 800, h: 600 })
+      assert.deepEqual(webpDims(readFileSync(sFb.file(`${h2}-s.webp`))), { w: 200, h: 150 })
+    } finally { sFb.close() }
+
+    // Restart warm daemon, take a still with a fresh server, and verify s2.close() leaves warm daemon alive
+    ensureWarmChrome(root)
+    for (let i = 0; i < 200 && !existsSync(stateFile); i++) await new Promise(r => setTimeout(r, 50))
+    const warm2 = JSON.parse(readFileSync(stateFile, 'utf8'))
+    const baseTargets2 = await pageTargetCount(warm2.wsUrl)
+    const heard2 = new Map()
+    const s2 = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => heard2.set(d.hash, d) })
+    try {
+      const h3 = s2.ask({ route: 'home/A', w: 500, h: 300 }).hash
+      for (const end = Date.now() + 20_000; Date.now() < end && !heard2.has(h3); await new Promise(r => setTimeout(r, 25))) {}
+      assert.ok(heard2.get(h3)?.url, 'fresh stillServer should capture on warm daemon')
+    } finally { s2.close() }
+    await new Promise(r => setTimeout(r, 250))
+    assert.ok(alive(warm2.pid), 'stillServer.close() must not kill the shared warm Chrome daemon')
+    assert.equal(await pageTargetCount(warm2.wsUrl), baseTargets2, 'warm daemon should have 0 leaked tabs after s2.close()')
+  } finally {
+    s.close()
+    stopWarmChrome(root)
+    site.close()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -32,30 +32,66 @@ async function served(route: string, w: number, h: number, theme: string): Promi
     })
   } catch { return null }
 }
-// The stills waiting: three asked of the server at once (it takes them in three tabs), one at a time
-// where the page takes them itself.
+// The stills waiting: up to three in flight at once (three server tabs, or three in-tab loads/settles
+// with rasterization serialized so static shares stay responsive without stalling sequentially).
+const CONCURRENCY = 3
 const waiting: { run: () => Promise<void> }[] = []
 let taking = 0
 async function pump() {
-  if (taking >= (noServer ? 1 : 3)) return
+  if (taking >= CONCURRENCY) return
   taking++
-  while (waiting.length) await waiting.shift()!.run()
-  taking--
+  try {
+    while (waiting.length) await waiting.shift()!.run()
+  } finally { taking-- }
 }
-const SETTLE_MIN = 2000, SETTLE_MAX = 4500
+const SETTLE_GRACE = 250, SETTLE_QUIET = 60, SETTLE_MAX = 3000
 /** A still the page takes itself is given up after this, so a design that hangs holds up none behind it. */
-const TAKE_MS = 20_000
+const TAKE_MS = 20_000, CAPTURE_MS = 12_000
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+const frame = () => new Promise<void>(r => requestAnimationFrame(() => r()))
 /** At most `ms` of waiting on `p`. */
 const most = (p: Promise<unknown>, ms = 2000) => Promise.race([p, sleep(ms)])
-/** Waits out the entrance: a floor (script-driven motion can't be seen), then until no finite animation
- *  runs. Fonts and images get a few seconds each: one that never loads is taken as it is. */
+// Serialize domToCanvas on the main thread so parallel in-tab loads/settles never spike canvas memory
+// or compete for main-thread rasterization. Each capture gets its own timeout after acquiring the slot,
+// so one hung card never exhausts the deadline of healthy cards waiting behind it.
+let captureTail: Promise<unknown> = Promise.resolve()
+function serializeCapture<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = captureTail
+  let release!: () => void
+  captureTail = new Promise<void>(r => { release = r })
+  const run = prev.then(fn)
+  run.finally(() => release()).catch(() => {})
+  return run
+}
+/** Smart settle for in-tab capture: observes DOM mutations across the full box subtree, waits for mount,
+ *  stylesheets, fonts and decoded images in parallel, a brief grace floor for delayed reveals, and until
+ *  finite CSS/WAAPI animations and script-driven mutations stay quiet for SETTLE_QUIET ms. */
 async function settle(box: HTMLElement) {
   const t0 = performance.now()
-  await sleep(SETTLE_MIN)
-  while (performance.now() - t0 < SETTLE_MAX && box.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity)) await sleep(150)
-  await most(document.fonts.ready)
-  await most(Promise.all([...box.querySelectorAll('img')].map(i => i.decode().catch(() => {}))))
+  let lastChange = t0
+  const obs = new MutationObserver(() => { lastChange = performance.now() })
+  obs.observe(box, { subtree: true, childList: true, attributes: true, characterData: true })
+  try {
+    await frame()
+    while (!box.firstElementChild && performance.now() - t0 < 500) await frame()
+    await frame()
+    wakeLazy(box)
+    const pendingSheets = [...document.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')].filter(l => !l.sheet)
+    const waitFonts = (pendingSheets.length
+      ? Promise.all(pendingSheets.map(l => new Promise<void>(r => { l.addEventListener('load', () => r(), { once: true }); l.addEventListener('error', () => r(), { once: true }); setTimeout(r, 2000) }))).then(frame)
+      : Promise.resolve()
+    ).then(() => most(document.fonts.ready))
+    const waitImgs = most(Promise.all([...box.querySelectorAll('img')].map(i => i.decode().catch(() => {}))))
+    await Promise.all([waitFonts, waitImgs])
+    while (performance.now() - t0 < SETTLE_MAX) {
+      const now = performance.now()
+      const moving = box.getAnimations({ subtree: true }).some(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+      if (moving) lastChange = now
+      if (now - t0 >= SETTLE_GRACE && now - lastChange >= SETTLE_QUIET) break
+      await frame()
+    }
+    await frame()
+  } finally { obs.disconnect() }
 }
 function stillOf(key: string, route: string, v: Variant, w: number, h: number, scale: number, mount: Mount, wanted: () => boolean): Promise<Shot | null> {
   const had = asked.get(key)
@@ -75,18 +111,29 @@ function stillOf(key: string, route: string, v: Variant, w: number, h: number, s
     document.body.append(box)
     let off: (() => void) | null = null
     try {
-      const late = sleep(TAKE_MS).then((): never => { throw new Error('took too long') })
-      late.catch(() => {}) // a still taken in time leaves it unheard
-      off = mount(box, await Promise.race([v.load(), late]))
-      await Promise.race([settle(box), late])
-      const { domToCanvas } = await import('modern-screenshot')
-      wakeLazy(box)
-      const canvas = await Promise.race([domToCanvas(box, {
-        scale, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff',
-        style: { opacity: '1', position: 'static', zIndex: 'auto' }, fetchFn: remoteImage,
-        filter: n => !(n.nodeType === 1 && (n as Element).matches('[data-proto-ui], vite-error-overlay')),
-      }), late])
-      const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/webp', 0.9))
+      const prepLate = sleep(TAKE_MS).then((): never => { throw new Error('took too long') })
+      prepLate.catch(() => {}) // a still taken in time leaves it unheard
+      const screenshotMod = import('modern-screenshot')
+      screenshotMod.catch(() => {})
+      off = mount(box, await Promise.race([v.load(), prepLate]))
+      await Promise.race([settle(box), prepLate])
+      if (!ask.wanted()) { asked.delete(key); return null }
+      const { domToCanvas } = await Promise.race([screenshotMod, prepLate])
+      const canvas = await serializeCapture(async () => {
+        if (!ask.wanted()) return null
+        wakeLazy(box)
+        const captureLate = sleep(CAPTURE_MS).then((): never => { throw new Error('capture took too long') })
+        captureLate.catch(() => {})
+        return await Promise.race([domToCanvas(box, {
+          scale, width: w, height: h, backgroundColor: dark ? '#09090b' : '#ffffff',
+          style: { opacity: '1', position: 'static', zIndex: 'auto' }, drawImageInterval: 0, timeout: 8000, fetchFn: remoteImage,
+          filter: n => !(n.nodeType === 1 && (n as Element).matches('[data-proto-ui], vite-error-overlay')),
+        }), captureLate])
+      })
+      if (!canvas) { asked.delete(key); return null }
+      const blobLate = sleep(CAPTURE_MS).then((): never => { throw new Error('encode took too long') })
+      blobLate.catch(() => {})
+      const blob = await Promise.race([new Promise<Blob | null>(r => canvas.toBlob(r, 'image/webp', 0.9)), blobLate])
       if (!blob) throw new Error('no still')
       const shot = { url: URL.createObjectURL(blob) }
       stills.set(key, shot); latest.set(route, shot)
@@ -97,7 +144,7 @@ function stillOf(key: string, route: string, v: Variant, w: number, h: number, s
   const ask: Ask = { job, wanted }
   waiting.push({ run: () => take().then(done, () => done(null)) })
   asked.set(key, ask)
-  void pump(); void pump(); void pump()
+  while (taking < CONCURRENCY && waiting.length) void pump()
   return job
 }
 export function Still({ v, route, w, h, size, want, stamp, mount }: { v: Variant | undefined; route: string; w: number; h: number; size: number; want: boolean; stamp: string; mount: Mount }) {
