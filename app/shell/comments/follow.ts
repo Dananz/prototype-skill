@@ -22,7 +22,7 @@ const LONG_MS = 3000
 const CALM = 20
 
 const EVENTS = ['scroll', 'load', 'toggle', 'input', 'change', 'focusin', 'focusout', 'pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel', 'fullscreenchange',
-  'transitionrun', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel']
+  'transitionrun', 'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationend', 'animationcancel']
 
 // What an animation can move, from the properties in it: nothing (a colour), its own element and
 // what is in it (a transform), or anything on the page (a height).
@@ -68,7 +68,12 @@ function engineOf(host: Host): Engine {
       changed.observe(d.head, all)
     } else changed.observe(d, all)
     const sized = new w.ResizeObserver(wake), sizes = new Set<Element>()
-    const on = (e: Event) => { if (!ours(e.target)) wake() }
+    const on = (e: Event) => {
+      if (ours(e.target)) return
+      // A new one has yet to show whether it moves anything.
+      if (e.type === 'animationstart' || e.type === 'transitionrun' || e.type === 'transitionstart') calm = 0
+      wake()
+    }
     for (const t of EVENTS) listen(d, t, on, { capture: true, passive: true })
     w.addEventListener('resize', wake)
     d.fonts?.addEventListener('loadingdone', wake)
@@ -90,7 +95,8 @@ function engineOf(host: Host): Engine {
   function look() {
     let moved = false
     const mount = host.mount()
-    measured(() => { for (const f of followers) if (f.measure()) moved = true })
+    measured(() => { for (const f of [...followers]) if (f.measure()) moved = true })
+    if (!followers.size) return
     calm = moved ? 0 : calm + 1
     followed = [...followers].flatMap(f => f.on())
     const want = new Set<Document>([document])
@@ -113,7 +119,8 @@ function engineOf(host: Host): Engine {
     const holds = (t: Element) => { for (const e of inside) if (t.contains(e)) return true; return false }
     for (const d of docs.keys()) for (const a of d.getAnimations()) {
       const e = a.effect as KeyframeEffect | null, t = e?.target
-      if (a.playState !== 'running' || !e || !t || ours(t)) continue
+      // One on a scroll's timeline runs for as long as it is there, and moves only with a scroll.
+      if (a.playState !== 'running' || !a.playbackRate || a.timeline !== d.timeline || !e || !t || ours(t)) continue
       const reach = reachOf(e)
       if (reach === 'none') continue
       const mine = !e.pseudoElement && holds(t)

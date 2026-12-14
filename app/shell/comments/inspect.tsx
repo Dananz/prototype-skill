@@ -166,6 +166,8 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
     const part = (t: EventTarget | null) => { const el = inDesign(t), m = host.mount(); return el && m && el !== m && !whole(m, el) ? el : null }
     const parentOf = (el: HTMLElement) => { const m = host.mount(); return m ? climb(m, el) : null }
     let touching = false
+    /** The box last drawn, so the same one is not drawn again. */
+    let last = ''
     const show = (el: HTMLElement | null, touch: boolean, keep = false) => {
       touching = touch
       cur.current = el
@@ -173,6 +175,7 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
       if (!keep) trail.current = []
       const up = el && parentOf(el)
       const box = el && seen(el, host.mount()!, host.layer)
+      last = JSON.stringify(box)
       setHover(el && box ? { box, touch, parent: !!up, down: trail.current.length > 0 } : null)
       following.wake()
     }
@@ -358,12 +361,12 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
       else if ((e.key === 'Enter' || e.key === ' ') && inDesign(e.target)) { e.preventDefault(); e.stopPropagation() }
     }
     // The outline follows its element however it moves: scrolling, the phone's scale, a reflow.
-    let last = ''
     const following = follow(host, {
       measure() {
         const m = host.mount(), el = cur.current
         if (!el) return false
-        if (!el.isConnected) { show(null, false); return true }
+        // Gone, or in a page that is: a frame loading again leaves its old document whole, with no window.
+        if (!el.isConnected || !el.ownerDocument.defaultView || (m && !m.contains(el))) { show(null, false); return true }
         const box = m && seen(el, m, host.layer), key = JSON.stringify(box)
         if (key === last) return false
         last = key

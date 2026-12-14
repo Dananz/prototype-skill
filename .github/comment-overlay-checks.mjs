@@ -88,7 +88,7 @@ export async function commentOverlayChecks({ proto, app, openPage, fail }) {
 
     // ---- pins follow ----
     await run('pins follow', `
-      const say = async (what, act, undo, ms = 400) => { await act(); if (!await until(pinOn, ms)) return what + ' left the pin ' + Math.round(pinOff()) + ' px behind'; await undo(); if (!await until(pinOn, ms)) return what + ', undone, left the pin behind' }
+      const say = async (what, act, undo, ms = 400) => { const was = JSON.stringify(boxOf(q('pinned'))); await act(); if (!await until(() => JSON.stringify(boxOf(q('pinned'))) !== was, 1000)) return what + ' did not move what the pin is on'; if (!await until(pinOn, ms)) return what + ' left the pin ' + Math.round(pinOff()) + ' px behind'; await undo(); if (!await until(pinOn, ms)) return what + ', undone, left the pin behind' }
       const el = q('pinned'), push = q('push'), w = view().contentWindow
       const scroller = api().mount().parentElement
       const bad =
@@ -102,6 +102,8 @@ export async function commentOverlayChecks({ proto, app, openPage, fail }) {
       if (bad) return bad`)
     await run('pins keep up with motion', `
       const el = q('pinned'), worst = async ms => { let w = 0; for (const end = performance.now() + ms; performance.now() < end;) { await next(); w = Math.max(w, pinOff()) } return w }
+      // The stage has just changed size: not while the view is still settling.
+      await wait(1000)
       // 300 px in 600 ms is 8 px a frame at 60 Hz: more than a few frames behind is not following.
       el.style.transition = 'transform 600ms linear'; el.getBoundingClientRect(); el.style.transform = 'translateX(300px)'
       let off = await worst(700)
@@ -122,7 +124,7 @@ export async function commentOverlayChecks({ proto, app, openPage, fail }) {
       el.style.animation = 'ov-slide 1s linear infinite alternate'
       await wait(1500)
       off = await worst(800)
-      if (off > 40) return 'an endless animation left the pin ' + Math.round(off) + ' px behind'
+      if (off > 15) return 'an endless animation left the pin ' + Math.round(off) + ' px behind'
       el.style.animation = ''
       if (!await until(pinOn, 400)) return 'the pin stayed where the endless animation left it'`)
     await run('pins follow what is replaced and hidden', `
@@ -140,7 +142,8 @@ export async function commentOverlayChecks({ proto, app, openPage, fail }) {
     // ---- picking what the pointer passes through ----
     await run('picking starts', `document.querySelector('[data-act="comment:toggle"]').click(); if (!await until(() => api().store.get().mode.kind === 'pick')) return 'Comment did not start picking'`)
     await run('watches the design', `window.__changes = []; new MutationObserver(r => window.__changes.push(...r.map(x => x.type + ' ' + (x.attributeName ?? '') + ' ' + (x.target.dataset?.shoot ?? x.target.nodeName)))).observe(api().mount(), { subtree: true, childList: true, attributes: true, characterData: true })`)
-    for (const [n, dx, dy] of [['card', .1, .5], ['badge', .8, .5], ['firm'], ['label'], ['tilted'], ['tail', .9, .5], ['clipped', .1, .5], ['low']]) {
+    for (const [n, dx, dy] of [['card', .1, .5], ['badge', .8, .5], ['label'], ['tilted'], ['tail', .9, .5], ['clipped', .1, .5], ['low'], ['firm']]) {
+      if (n === 'firm' && !before) await run('no rule for the whole design', `if (D().querySelector('[data-proto-see]')) return 'one was needed for parts that are not !important'`)
       await page.hover(...await spot(n, dx, dy))
       await run(`hovering ${n}`, `if (!await until(() => ringOn('${n}'), 1500)) return 'it is not what is outlined: that is ' + outlined()`)
     }
@@ -204,7 +207,7 @@ export async function commentOverlayChecks({ proto, app, openPage, fail }) {
       q('badge').style.pointerEvents = 'auto'; same('a part made hit-testable')
       q('badge').style.pointerEvents = 'none'; same('and passed through again')
       q('card').style.pointerEvents = 'none'; same('a whole card passed through'); q('card').style.pointerEvents = ''
-      q('low').className = 'ov-off'; same('a class'); q('low').className = ''
+      q('dot').className = 'ov-off'; const { x: dx, y: dy, width: dw } = q('dot').getBoundingClientRect(), over = d.elementFromPoint(dx + dw / 2, dy + dw / 2); if (over === q('dot') || seeThrough(d, dx + dw / 2, dy + dw / 2, over) !== q('dot')) throw new Error('a class that passes a part through went unseen'); same('a class'); q('dot').className = ''
       st.textContent = '[data-shoot=plot], [data-shoot=dot] { pointer-events: none }'; d.head.append(st); same('a stylesheet'); st.remove(); same('and it gone')
       const more = q('badge').cloneNode(true); more.style.left = '100px'; q('card').append(more); same('a part added'); more.remove(); same('and removed')
       d.body.style.pointerEvents = 'none'; same('the page off under a modal'); d.body.style.pointerEvents = ''
@@ -217,6 +220,19 @@ export async function commentOverlayChecks({ proto, app, openPage, fail }) {
       const r = await bare.run(`(async () => { ${HELPERS}; if (!await until(() => q('pinned'))) return 'never mounted'; ${SAME}; return 'ok' })().catch(e => String(e?.stack || e))`)
       if (r !== 'ok') fail(`comment overlay: the same as the rule, right on the page: ${r}`)
     } finally { bare.close() }
+
+    // ---- the frame loads again under the outline: its element is in a page that is gone ----
+    await page.hover(...await spot('low'))
+    await run('the frame loading again', `
+      if (!await until(() => ringOn('low'), 1500)) return 'no outline to begin with'
+      const old = D()
+      view().contentWindow.location.reload()
+      if (!await until(() => D() !== old && api().mount()?.ownerDocument === D() && q('pinned'), 15000)) return 'it never came back'
+      if (!await until(pinOn, 1500)) return 'the pin is not on its element'
+      q('pinned').style.marginLeft = '77px'
+      if (!await until(pinOn, 400)) return 'the pin no longer follows'
+      q('pinned').style.marginLeft = '20px'
+      if (ring() && !ringOn('low')) return 'the outline is still where the old page had it'`)
 
     // ---- zoomed: the design is drawn somewhere else, at another scale ----
     await run('picking stops', `document.querySelector('[data-act="comment:toggle"]').click(); if (!await until(() => api().store.get().mode.kind === 'idle')) return 'still picking'; api().mount().parentElement.scrollTop = 0; if (!await until(pinOn, 400)) return 'scrolled back, its pin is not on it'`)

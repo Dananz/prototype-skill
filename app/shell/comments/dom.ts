@@ -438,7 +438,7 @@ const passedOf = (el: Element): Passed | null => {
   const w = el.ownerDocument.defaultView!, cs = w.getComputedStyle(el)
   if (cs.pointerEvents !== 'none') return null
   return {
-    loose: el.namespaceURI === XHTML && ['::before', '::after'].some(k => { const c = w.getComputedStyle(el, k); return c.content !== 'none' && c.content !== 'normal' && (c.position !== 'static' || c.transform !== 'none') }),
+    loose: el.namespaceURI === XHTML && ['::before', '::after'].some(k => { const c = w.getComputedStyle(el, k); return c.content !== 'none' && c.content !== 'normal' && (c.position !== 'static' || [c.transform, c.translate, c.rotate, c.scale].some(v => v !== 'none')) }),
     clips: el.localName === 'svg' && cs.overflowX !== 'visible' && cs.overflowY !== 'visible',
   }
 }
