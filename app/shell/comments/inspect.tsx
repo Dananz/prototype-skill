@@ -6,6 +6,7 @@ import { climb, whole, describe, find, frameOf, inFrame, region, regionAt, seen,
 import { Icon } from './ui'
 import type { Box, Target } from './types'
 import { useCtx } from './ctx'
+import { follow } from './follow'
 import { listen } from '../quiet'
 import { t } from '../i18n'
 
@@ -57,34 +58,39 @@ export function useBoxes(list: { id: string; t: Target }[]) {
   const key = list.map(x => x.id + JSON.stringify(x.t.source) + x.t.selector + (x.t.route?.join('>') ?? '') + (x.t.region ? JSON.stringify(x.t.region) : '')).join('|')
   useEffect(() => {
     if (!list.length) { setBoxes({}); return }
-    let raf = 0, last = ''
+    let last = '', on: Element[] = []
     const learned = new Set<string>()
-    const tick = () => {
+    const measure = () => {
       const mount = host.mount()
+      on = []
       const next: Record<string, Box> = {}
       if (mount) for (const x of list) {
         const el = find(mount, x.t), b = shows(el) && (x.t.point ? spotAt(x.t, el, mount, host.layer) : x.t.region ? regionAt(x.t, el, mount, host.layer) : seen(el, mount, host.layer))
+        if (el) on.push(el)
         // A comment kept without a way there (written before designs marked what opens what, or
         // before the design did) learns it the first time its element is on the page.
         if (el && !x.t.route && x.id !== '__new' && !learned.has(x.id)) {
           const route = routeOf(mount, el)
           if (route.length) {
             learned.add(x.id)
-            store.set(s => ({ items: s.items.map(i => i.id === x.id && i.target && !i.target.route ? { ...i, target: { ...i.target, route } } : i) }))
+            // Told once everything is measured: who hears it may write to the page.
+            queueMicrotask(() => store.set(s => ({ items: s.items.map(i => i.id === x.id && i.target && !i.target.route ? { ...i, target: { ...i.target, route } } : i) })))
           }
         }
         if (b) { next[x.id] = b; continue }
         // Hidden in a closed menu, tab or popup (gone, or still there but not showing): its pin
         // goes on what opens it.
         const o = !shows(el) && x.t.route ? openerOf(mount, x.t) : null, ob = o && seen(o, mount, host.layer)
+        if (o) on.push(o)
         if (ob) next[x.id] = { ...ob, via: true }
       }
       const s = JSON.stringify(next)
-      if (s !== last) { last = s; setBoxes(next) }
-      raf = requestAnimationFrame(tick)
+      if (s === last) return false
+      last = s
+      setBoxes(next)
+      return true
     }
-    tick()
-    return () => cancelAnimationFrame(raf)
+    return follow(host, { measure, on: () => on }).stop
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
   return boxes
@@ -168,6 +174,7 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
       const up = el && parentOf(el)
       const box = el && seen(el, host.mount()!, host.layer)
       setHover(el && box ? { box, touch, parent: !!up, down: trail.current.length > 0 } : null)
+      following.wake()
     }
     // Skips to the parent of what is outlined, as often as there is one, and back down the same way.
     raise.current = () => {
@@ -351,20 +358,20 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
       else if ((e.key === 'Enter' || e.key === ' ') && inDesign(e.target)) { e.preventDefault(); e.stopPropagation() }
     }
     // The outline follows its element however it moves: scrolling, the phone's scale, a reflow.
-    let raf = 0, last = ''
-    const follow = () => {
-      const m = host.mount(), el = cur.current
-      if (el) {
-        if (!el.isConnected) show(null, false)
-        else {
-          const box = m && seen(el, m, host.layer), key = JSON.stringify(box)
-          if (key !== last) { last = key; setHover(box ? { box, touch: touching, parent: !!parentOf(el), down: trail.current.length > 0 } : null) }
-        }
-      }
-      raf = requestAnimationFrame(follow)
-    }
-    raf = requestAnimationFrame(follow)
-    const scroll = () => { const m = host.mount(), box = cur.current && m && seen(cur.current, m, host.layer); if (box) setHover(h => h && { ...h, box }) }
+    let last = ''
+    const following = follow(host, {
+      measure() {
+        const m = host.mount(), el = cur.current
+        if (!el) return false
+        if (!el.isConnected) { show(null, false); return true }
+        const box = m && seen(el, m, host.layer), key = JSON.stringify(box)
+        if (key === last) return false
+        last = key
+        setHover(box ? { box, touch: touching, parent: !!parentOf(el), down: trail.current.length > 0 } : null)
+        return true
+      },
+      on: () => cur.current ? [cur.current] : [],
+    })
     const opts = { capture: true, passive: false } as const
     const stage = host.layer.parentElement!
     // On a touch screen a held finger selects text and opens the callout; commenting holds on purpose.
@@ -389,12 +396,11 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
     listen(document, 'selectstart', noMenu, true)
     listen(document, 'click', click, true)
     listen(document, 'keydown', key, true)
-    stage.addEventListener('scroll', scroll, true)
     return () => {
       settle()
       letGo()
       for (const k of ['user-select', '-webkit-user-select', '-webkit-touch-callout']) designs?.style.removeProperty(k)
-      cancelAnimationFrame(raf)
+      following.stop()
       stage.removeEventListener('pointermove', move, true)
       for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick', 'contextmenu']) document.removeEventListener(t, press, true)
       document.removeEventListener('pointerdown', dragStart, true)
@@ -410,7 +416,6 @@ export function usePick(on: boolean, guard: boolean, handlers: { onPick: (t: Tar
       document.removeEventListener('selectstart', noMenu, true)
       document.removeEventListener('click', click, true)
       document.removeEventListener('keydown', key, true)
-      stage.removeEventListener('scroll', scroll, true)
     }
   }, [on, guard, host])
   /** Acts on what a finger inspected, from the outline's own button or the island bar. */

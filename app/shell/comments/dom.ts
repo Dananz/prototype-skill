@@ -31,14 +31,39 @@ export const zoomOf = (mount: HTMLElement) => (parseFloat(mount.closest<HTMLElem
  *  instanceof check: an element in the frame belongs to another window, whose classes are its own. */
 export const frameOf = (el: Element) => el.ownerDocument !== document ? el.ownerDocument.defaultView?.frameElement as HTMLElement | null ?? null : null
 /** How much bigger el is drawn on the page than in its own px: a device view's frame is scaled. */
-export const scaleOf = (el: Element) => { const f = frameOf(el); return f ? f.getBoundingClientRect().width / (f.offsetWidth || 1) : 1 }
+export const scaleOf = (el: Element) => { const f = frameOf(el); return f ? rectOf(f).width / (f.offsetWidth || 1) : 1 }
+
+// Measuring every pin reads the same ancestors, frame and layer again for each of them. Within
+// `measured` each element is read once. Nothing may be written to the page in it, and nothing is
+// kept after it: outside, every read is live.
+let pass: { rects: Map<Element, DOMRect>; clips: Map<Element, { x: boolean; y: boolean }> } | null = null
+export function measured<T>(fn: () => T): T {
+  if (pass) return fn()
+  pass = { rects: new Map(), clips: new Map() }
+  try { return fn() } finally { pass = null }
+}
+const rectOf = (el: Element): DOMRect => {
+  let r = pass?.rects.get(el)
+  if (!r) { r = el.getBoundingClientRect(); pass?.rects.set(el, r) }
+  return r
+}
+/** Which ways an element clips what is in it. */
+const clipOf = (el: Element) => {
+  let c = pass?.clips.get(el)
+  if (!c) {
+    const cs = el.ownerDocument.defaultView!.getComputedStyle(el)
+    c = { x: cs.overflowX !== 'visible', y: cs.overflowY !== 'visible' }
+    pass?.clips.set(el, c)
+  }
+  return c
+}
 
 /** `box` of `el` within `host`, in screen px (for drawing over the design). An element in a device
  *  view's frame is where the frame draws it: its own box, scaled, from the frame's corner. */
 export function rel(el: Element, host: Element): Box {
-  const r = el.getBoundingClientRect(), h = host.getBoundingClientRect(), f = frameOf(el)
+  const r = rectOf(el), h = rectOf(host), f = frameOf(el)
   if (!f) return { x: r.left - h.left, y: r.top - h.top, w: r.width, h: r.height }
-  const o = f.getBoundingClientRect(), s = o.width / (f.offsetWidth || 1)
+  const o = rectOf(f), s = o.width / (f.offsetWidth || 1)
   return { x: o.left + r.left * s - h.left, y: o.top + r.top * s - h.top, w: r.width * s, h: r.height * s }
 }
 
@@ -54,12 +79,12 @@ export function rectIn(r: DOMRect, doc: Document, host: Element): Box {
 function frameShown(el: Element, host: Element): Box | null {
   const f = frameOf(el)
   if (!f) return null
-  const r = f.getBoundingClientRect(), h = host.getBoundingClientRect()
+  const r = rectOf(f), h = rectOf(host)
   let [l, t, rt, b] = [r.left, r.top, r.right, r.bottom]
   for (let p = f.parentElement; p && p !== document.body; p = p.parentElement) {
-    const cs = getComputedStyle(p)
-    if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue
-    const c = p.getBoundingClientRect()
+    const clip = clipOf(p)
+    if (!clip.x && !clip.y) continue
+    const c = rectOf(p)
     l = Math.max(l, c.left); t = Math.max(t, c.top); rt = Math.min(rt, c.right); b = Math.min(b, c.bottom)
   }
   return { x: l - h.left, y: t - h.top, w: rt - l, h: b - t }
@@ -84,12 +109,11 @@ export function seen(el: Element, mount: Element, host: Element): Box | null {
   // Keep the box clipped by the design itself before crossing into shell ancestors.
   if (el === mount) outline = b
   for (let p = el.parentElement; b && p; p = p.parentElement) {
-    const cs = p.ownerDocument.defaultView!.getComputedStyle(p), r = rel(p, host)
-    const clipX = cs.overflowX !== 'visible', clipY = cs.overflowY !== 'visible'
-    if (clipX || clipY) b = cut(b, {
-      x: clipX ? r.x : b.x, y: clipY ? r.y : b.y,
-      w: clipX ? r.w : b.w, h: clipY ? r.h : b.h,
-    })
+    const clip = clipOf(p)
+    if (clip.x || clip.y) {
+      const r = rel(p, host)
+      b = cut(b, { x: clip.x ? r.x : b.x, y: clip.y ? r.y : b.y, w: clip.x ? r.w : b.w, h: clip.y ? r.h : b.h })
+    }
     if (p === mount) outline = b
   }
   b = b && cut(b, { x: 0, y: 0, w: host.clientWidth, h: host.clientHeight })
@@ -211,7 +235,7 @@ const q = (mount: HTMLElement, sel: string) => { try { return mount.querySelecto
  */
 export function shows(el: HTMLElement | null): el is HTMLElement {
   if (!el?.isConnected) return false
-  const r = el.getBoundingClientRect()
+  const r = rectOf(el)
   if (r.width < 1 || r.height < 1) return false
   const c = el as HTMLElement & { checkVisibility?: (o: object) => boolean }
   return c.checkVisibility ? c.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : el.ownerDocument.defaultView?.getComputedStyle(el).visibility !== 'hidden'
@@ -384,10 +408,94 @@ export function climb(mount: HTMLElement, el: HTMLElement): HTMLElement | null {
 // What a comment is on, under a point, including parts the pointer passes through. A design often
 // draws hover readouts, labels and badges with `pointer-events: none` so they never get in the way of
 // what is under them; the browser's own hit test then skips them and they could not be commented on.
-// Here every part of a design is briefly hit-testable (a stylesheet switched on and off, no DOM
-// change), and the topmost part over `plain` (what the plain hit test found) wins, unless it covers
-// all of `plain`: a full-size overlay layer (a canvas, an SVG over the whole plot) is not what the
-// pointer means.
+// The topmost of them over `plain` (what the plain hit test found) wins, unless it covers all of
+// `plain`: a full-size overlay layer (a canvas, an SVG over the whole plot) is not what the pointer
+// means.
+//
+// This runs on every move of the pointer, so it must not restyle the design (a rule switched on and
+// off for all of it did, twice a move). Which parts are passed through is kept per document, and most
+// moves are over none of them: their boxes say so, and `plain` is the answer. Over one, the browser
+// still decides (stacking, clipping, round corners), with only the parts at that point made
+// hit-testable for the length of one hit test.
+
+/** What to know of a passed-through part besides its box.
+ *  `loose`: something positioned in its ::before or ::after, whose place can't be read.
+ *  `clips`: an <svg> that cuts off what is drawn outside it, so its parts are only where it is.
+ *  `firm`: found to be `!important`, which an animation doesn't override (hitWith). */
+type Passed = { loose: boolean; clips: boolean; firm?: boolean }
+type Index = { parts: Map<Element, Passed>; mounts: Element[]; at: number; used: number; all: boolean; some: Set<Element>; hear: (recs: MutationRecord[]) => void; mo: MutationObserver }
+const indexes = new WeakMap<Document, Index>()
+/** A stylesheet can change what is passed through with no change to the page (:hover, a container's
+ *  width), so the index is never older than this while it is used. */
+const INDEX_MS = 500
+/** Out of use this long, the index and its observer go at the next change to the page. */
+const IDLE_MS = 2000
+const XHTML = 'http://www.w3.org/1999/xhtml'
+/** Attributes that draw an SVG part: a chart that animates them changes nothing the index holds. */
+const DRAWN = new Set(['d', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'points', 'transform', 'viewBox', 'offset', 'stroke-dasharray', 'stroke-dashoffset'])
+
+const passedOf = (el: Element): Passed | null => {
+  const w = el.ownerDocument.defaultView!, cs = w.getComputedStyle(el)
+  if (cs.pointerEvents !== 'none') return null
+  return {
+    loose: el.namespaceURI === XHTML && ['::before', '::after'].some(k => { const c = w.getComputedStyle(el, k); return c.content !== 'none' && c.content !== 'normal' && (c.position !== 'static' || c.transform !== 'none') }),
+    clips: el.localName === 'svg' && cs.overflowX !== 'visible' && cs.overflowY !== 'visible',
+  }
+}
+/** Takes `root` and all in it into the index (or out of it). Inert parts are never hit. */
+function indexIn(ix: Index, root: Element) {
+  if (root.hasAttribute('inert')) return
+  const p = passedOf(root)
+  if (p) ix.parts.set(root, p); else ix.parts.delete(root)
+  for (const c of root.children) indexIn(ix, c)
+}
+function indexOf(d: Document): Map<Element, Passed> {
+  const now = performance.now()
+  let ix = indexes.get(d)
+  if (!ix) {
+    const hear = (recs: MutationRecord[]) => {
+      for (const r of recs) {
+        if (ix!.all) return
+        const t = r.target, el = t.nodeType === 1 ? t as Element : t.parentElement
+        // The page's own chrome, when the design is drawn right in it.
+        if (ix!.mounts.length && !d.head.contains(t) && ix!.mounts.every(m => m.isConnected && !m.contains(t) && !t.contains(m))) continue
+        if (r.type === 'characterData') { if (el?.localName === 'style') ix!.all = true }
+        else if (r.type === 'attributes' && r.attributeName === 'style') ix!.some.add(el!)
+        else if (r.type !== 'attributes' || !DRAWN.has(r.attributeName!)) ix!.all = true
+      }
+    }
+    const mo = new MutationObserver(recs => {
+      if (performance.now() - ix!.used > IDLE_MS) { mo.disconnect(); indexes.delete(d) } else hear(recs)
+    })
+    mo.observe(d, { childList: true, subtree: true, attributes: true, characterData: true })
+    ix = { parts: new Map(), mounts: [], at: 0, used: now, all: true, some: new Set(), hear, mo }
+    indexes.set(d, ix)
+  }
+  ix.hear(ix.mo.takeRecords())
+  ix.used = now
+  // A style on something around the design (a modal turning the whole page off) is inherited by all of it.
+  for (const el of ix.some) if (ix.mounts.some(m => el.contains(m))) ix.all = true
+  if (ix.all || now - ix.at > INDEX_MS) {
+    ix.parts.clear()
+    ix.mounts = [...d.querySelectorAll('[data-mount]')].filter(m => !m.closest('[inert]') && !m.parentElement?.closest('[data-mount]'))
+    for (const m of ix.mounts) for (const c of m.children) indexIn(ix, c)
+    ix.at = now
+  } else for (const el of ix.some) if (ix.mounts.some(m => m.contains(el)) && !el.closest('[inert]')) indexIn(ix, el)
+  ix.all = false
+  ix.some.clear()
+  return ix.parts
+}
+
+/** An SVG part stands for the HTML element around it, as everywhere in comments. */
+const htmlOf = (el: Element | null) => { while (el && el.namespaceURI !== XHTML) el = el.parentElement; return el }
+/** Whether a part may be at a point: never no when it is there. A tilted part is hit a pixel outside
+ *  its box, and a stroke is drawn outside an SVG part's. */
+const reaches = (el: Element, p: Passed, x: number, y: number) => {
+  if (p.loose) return true
+  const r = el.getBoundingClientRect(), by = el.namespaceURI === XHTML ? 2 : 8
+  return x >= r.left - by && x <= r.right + by && y >= r.top - by && y <= r.bottom + by
+}
+
 const seeSheets = new WeakMap<Document, CSSStyleSheet>()
 const seeSheet = (d: Document) => {
   let s = seeSheets.get(d)
@@ -402,23 +510,57 @@ const seeSheet = (d: Document) => {
   }
   return s
 }
+/** What makes one part hit-testable while it is at 0: an animation on no timeline, so it never runs,
+ *  kept for the part's next time. The design's elements and their attributes stay as they are, and
+ *  nothing is dispatched. */
+const lifts = new WeakMap<Element, Animation>()
+const liftOf = (el: Element) => {
+  let a = lifts.get(el)
+  if (!a) {
+    const w = el.ownerDocument.defaultView as Window & typeof globalThis
+    a = new w.Animation(new w.KeyframeEffect(el, { pointerEvents: ['auto', 'auto'] }, { duration: 1, fill: 'both' }), null)
+    lifts.set(el, a)
+  }
+  return a
+}
+/** Every element at a point, with `parts` hit-testable too. */
+function hitWith(d: Document, parts: Map<Element, Passed>, x: number, y: number): Element[] {
+  if (![...parts.values()].some(p => p.firm)) {
+    const held = [...parts.keys()].map(liftOf)
+    try {
+      for (const a of held) a.currentTime = 0
+      const all = d.elementsFromPoint(x, y)
+      let firm = false
+      for (const [el, p] of parts) if (d.defaultView!.getComputedStyle(el).pointerEvents === 'none') firm = p.firm = true
+      if (!firm) return all
+    } finally { for (const a of held) a.cancel() }
+  }
+  // Only over a part that is `pointer-events: none !important`: the rule for the whole design.
+  const sheet = seeSheet(d)
+  sheet.disabled = false
+  try { return d.elementsFromPoint(x, y) } finally { sheet.disabled = true }
+}
+
 export function seeThrough(d: Document, x: number, y: number, plain: Element | null): Element | null {
   if (!plain) return plain
-  const sheet = seeSheet(d)
-  let all: Element[]
-  sheet.disabled = false
-  try { all = d.elementsFromPoint(x, y) } finally { sheet.disabled = true }
   const p = plain.getBoundingClientRect()
-  // Everything listed above `plain` is something the pointer passes through. An SVG part stands for
-  // the HTML element around it, as everywhere in comments.
-  for (const el of all) {
-    if (el === plain) return plain
-    let h: Element | null = el
-    while (h && h.namespaceURI !== 'http://www.w3.org/1999/xhtml') h = h.parentElement
-    if (!h || h.contains(plain) || !h.closest('[data-mount]')) continue
+  const meant = (h: Element | null): h is Element => {
+    if (!h || h.contains(plain) || !h.closest('[data-mount]')) return false
     const r = h.getBoundingClientRect()
-    if (r.left <= p.left && r.top <= p.top && r.right >= p.right && r.bottom >= p.bottom) continue
-    return h
+    return !(r.left <= p.left && r.top <= p.top && r.right >= p.right && r.bottom >= p.bottom)
+  }
+  const there = new Map<Element, Passed>(), away = new Set<Element>()
+  for (const [el, how] of indexOf(d)) {
+    const svg = (el as SVGElement).ownerSVGElement, cutOff = !!svg && away.has(svg)
+    if (cutOff || !reaches(el, how, x, y)) { if (cutOff || how.clips) away.add(el) }
+    else if (meant(htmlOf(el))) there.set(el, how)
+  }
+  if (!there.size) return plain
+  // Everything listed above `plain` is something the pointer passes through.
+  for (const el of hitWith(d, there, x, y)) {
+    if (el === plain) return plain
+    const h = htmlOf(el)
+    if (meant(h)) return h
   }
   return plain
 }
