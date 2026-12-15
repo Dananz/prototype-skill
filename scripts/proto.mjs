@@ -118,7 +118,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process'
 import { adoptListener, clearDeliveredError, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
 import { selectSkill, skillCatalog } from '../app/skills.mjs'
 import { createHash, randomBytes } from 'node:crypto'
-import { cpSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
+import { accessSync, constants as fsConstants, cpSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -129,11 +129,13 @@ import { linksIn } from '../app/links.mjs'
 import { designFile, designIds, designOf, designText, entryOf, freeId, readDesign } from './design.mjs'
 import { snapshot, versionLabel, versionsOf } from '../app/history.mjs'
 import { writeBrief } from '../app/brief.mjs'
-import { report as reportShared } from '../app/share/owner.mjs'
+const reportShared = (dir, comments, status) => comments?.some(c => c?.from?.share)
+  ? import('../app/share/owner.mjs').then(m => m.report(dir, comments, status)).catch(() => null)
+  : Promise.resolve()
 import { sharedLines } from '../app/share/viewer-text.mjs'
 import { BASE, SHELL, STACKS, installApp, syncApp } from './app-sync.mjs'
 import { ensureWarmChrome, stopWarmChrome } from './chrome.mjs'
-import { skillUpdate } from './self-update.mjs'
+import { scheduleSkillUpdate, skillUpdateCached } from './self-update.mjs'
 import { legacySessions, locked as lockApp, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
 import { importSession, untold } from './import.mjs'
@@ -149,6 +151,8 @@ const langFlag = () => {
 }
 const APP = join(SKILL, 'app')
 const INDEX = join(homedir(), '.prototypes', 'sessions.json')
+const GC_STAMP = join(homedir(), '.prototypes', 'gc.json')
+const GC_INTERVAL_MS = 10 * 60_000
 const IDLE_HOURS = 6
 const MAX_HEAP_MB = 1024
 const DELETE_DAYS = 14
@@ -163,7 +167,7 @@ const flags = {}
 const args = []
 // Flags that are only on or off never take the next word, so `add --from-picks mix` or
 // `pick --off hero` still reads the slug as the slug.
-const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard'])
+const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet'])
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) { args.push(a); continue }
@@ -177,7 +181,14 @@ const shown = id => numberOf(id) ? `#${numberOf(id)} (${id})` : String(id)
 const choices = meta => Object.keys(meta?.variants || {}).sort((a, b) => a.length - b.length || a.localeCompare(b)).map(id => numberOf(id) ? `#${numberOf(id)}` : id).join(', ')
 // A route with the number the user saw beside it: hero/AC (#29), so a reply can say #29.
 const routeShown = r => { const n = numberOf(String(r).split('/')[1]); return n ? `${r} (#${n})` : String(r) }
-const die = msg => { console.error(`proto: ${msg}`); process.exit(1) }
+let cleanupBeforeExit = null
+const die = msg => {
+  const fn = cleanupBeforeExit
+  cleanupBeforeExit = null
+  try { fn?.() } catch {}
+  console.error(`proto: ${msg}`)
+  process.exit(1)
+}
 const readJson = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return fallback } }
 // Windows keeps a directory busy while a scanner or a watcher has a file in it, so a rename can
 // fail with EPERM or EBUSY for a moment. Try again for a couple of seconds, and copy as the last resort.
@@ -209,14 +220,34 @@ const WIN = process.platform === 'win32'
 const run = (bin, a, opts = {}) => spawnSync(bin, a, { encoding: 'utf8', ...opts })
 // npm and pnpm are .cmd scripts on Windows, which Node only starts through a shell.
 const runCli = (bin, a, opts = {}) => WIN ? run([bin, ...a].join(' '), [], { ...opts, shell: true }) : run(bin, a, opts)
-const has = bin => run(WIN ? 'where' : 'which', [bin]).status === 0
+const hasCache = new Map()
+function has(bin) {
+  if (hasCache.has(bin)) return hasCache.get(bin)
+  let found = false
+  if (WIN) {
+    found = run('where', [bin]).status === 0
+  } else {
+    for (const d of (process.env.PATH || '').split(':')) {
+      if (!d) continue
+      const p = join(d, bin)
+      try {
+        accessSync(p, fsConstants.X_OK)
+        if (statSync(p).isFile()) { found = true; break }
+      } catch {}
+    }
+  }
+  hasCache.set(bin, found)
+  return found
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // ---------- where things are ----------
+let cachedProjectRoot = null
 function projectRoot() {
-  if (flags.project) return resolve(flags.project)
+  if (cachedProjectRoot !== null) return cachedProjectRoot
+  if (flags.project) return (cachedProjectRoot = resolve(flags.project))
   const git = run('git', ['rev-parse', '--show-toplevel'])
-  return git.status === 0 ? git.stdout.trim() : process.cwd()
+  return (cachedProjectRoot = git.status === 0 ? git.stdout.trim() : process.cwd())
 }
 // A page link for the user, naming this conversation (?c=): the tab it opens shows this conversation's work
 // and follows it, though other conversations share the app (app/shell/shell.ts). A UUID goes as its last 8
@@ -289,9 +320,33 @@ function beat(dir) {
   try { writeJson(join(dir, '.proto', 'inbox', 'agent.json'), { pid, session: sessionId(), at: new Date().toISOString() }) } catch { /* the page then just doesn't know */ }
 }
 
+function lockGlobal(name, fn) {
+  const root = join(homedir(), '.prototypes')
+  const lock = join(root, `.${name}.lock`)
+  let mine = false
+  try {
+    mkdirSync(root, { recursive: true })
+    for (let i = 0; i < 100 && !mine; i++) {
+      try { mkdirSync(lock); mine = true } catch {
+        try { if (Date.now() - statSync(lock).mtimeMs > 5000) rmSync(lock, { recursive: true, force: true }) } catch {}
+        if (!mine) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+      }
+    }
+  } catch {}
+  try { return fn() } finally { if (mine) try { rmSync(lock, { recursive: true, force: true }) } catch {} }
+}
 const index = () => readJson(INDEX, []).filter(d => typeof d === 'string')
-const remember = dir => { const all = new Set(index()); all.add(dir); writeJson(INDEX, [...all]) }
-const forget = dir => writeJson(INDEX, index().filter(d => d !== dir))
+const remember = dir => lockGlobal('index', () => {
+  const all = new Set(index())
+  if (all.has(dir)) return
+  all.add(dir)
+  writeJson(INDEX, [...all])
+})
+const forget = dir => lockGlobal('index', () => {
+  const list = index()
+  const next = list.filter(d => d !== dir)
+  if (next.length !== list.length) writeJson(INDEX, next)
+})
 
 // ---------- stack ----------
 function detectStack(project) {
@@ -364,23 +419,6 @@ async function tailnetAsync() {
   if (!host) return null
   let cfg = {}
   try { cfg = serve.status === 0 && serve.stdout.trim() ? JSON.parse(serve.stdout) : {} } catch {}
-  const rules = {}
-  for (const [hostPort, web] of Object.entries(cfg.Web || {})) {
-    const port = hostPort.split(':').pop()
-    const proxy = Object.values(web.Handlers || {})[0]?.Proxy || ''
-    rules[port] = Number(proxy.split(':').pop()) || 0
-  }
-  return { host, rules, tcp: new Set(Object.keys(cfg.TCP || {})) }
-}
-function tailnet() {
-  if (!has('tailscale')) return null
-  const st = run('tailscale', ['status', '--json'])
-  if (st.status !== 0) return null
-  const host = JSON.parse(st.stdout).Self?.DNSName?.replace(/\.$/, '')
-  if (!host) return null
-  const serve = run('tailscale', ['serve', 'status', '--json'])
-  const cfg = serve.status === 0 && serve.stdout.trim() ? JSON.parse(serve.stdout) : {}
-  // Which local port each https serve port proxies to.
   const rules = {}
   for (const [hostPort, web] of Object.entries(cfg.Web || {})) {
     const port = hostPort.split(':').pop()
@@ -469,22 +507,27 @@ function install(dir) {
 
 // ---------- commands ----------
 async function up() {
-  // A newer skill first: a clone that moved runs `up` again on the new code (PROTO_NO_UPDATE=1 skips it).
-  const fresh = skillUpdate(SKILL)
+  // Cached skill update notice (zero subprocess/network cost); any due remote check runs in the
+  // background at the end of `up` (or on early exit/failure) so it never blocks printing the URL.
+  const fresh = skillUpdateCached(SKILL)
   for (const line of fresh.lines) console.log(line)
-  if (fresh.updated) {
-    const again = spawnSync(process.execPath, process.argv.slice(1), { stdio: 'inherit', env: { ...process.env, PROTO_NO_UPDATE: '1' } })
-    process.exit(again.status ?? 1)
+  let maintenanceScheduled = false
+  const scheduleMaintenance = () => {
+    if (maintenanceScheduled) return
+    maintenanceScheduled = true
+    cleanupBeforeExit = null
+    scheduleBackgroundGc()
+    if (fresh.due) scheduleSkillUpdate(SKILL)
   }
+  cleanupBeforeExit = scheduleMaintenance
   // Reconcile before app sync changes source mtimes or GC can discard task identity.
   const dir = sessionDir()
   if (existsSync(sessionFile(dir))) locked(dir, () => reconcileListener(dir, { sid: sessionId(), touch: true }))
-  // PROTO_NO_GC=1 (the smoke run sets it) leaves every other session and tailnet rule alone.
-  if (process.env.PROTO_NO_GC !== '1') await gc(true)
   const project = projectRoot()
   if (!existsSync(sessionFile(dir))) scaffold(dir, project)
   else if (typeof flags.stack === 'string' && flags.stack !== readSession(dir)?.stack) console.log(`the project app is ${readSession(dir)?.stack}; --stack only applies when it is made`)
   else if (!flags['no-serve']) await update(dir)
+  if (!index().includes(dir)) remember(dir)
   const depsMoved = await importLegacy(dir, project)
   beat(dir)
   let s = readSession(dir)
@@ -494,7 +537,7 @@ async function up() {
   // The conversation that last started the app: Settings' restart message names it.
   if (s.conversation !== sessionId()) s = patchSession(dir, { conversation: sessionId() })
   // --no-serve: the app and the registry only, no install, server or tailnet (the CLI checks).
-  if (flags['no-serve']) return console.log(`dir ${dir}`)
+  if (flags['no-serve']) { scheduleMaintenance(); return console.log(`dir ${dir}`) }
   if (!existsSync(join(dir, 'node_modules', 'vite')) || depsMoved) install(dir)
 
   // Check if already running (and in parallel verify existing tailnet URL to skip tailscale CLI calls on warm `proto up`).
@@ -543,8 +586,9 @@ async function up() {
     }
   }
   if (s.url !== url || s.localUrl !== localUrl) patchSession(dir, { url, localUrl })
-  // Pre-warm headless Chrome in the background (detached, ~2 ms) so first shoot/compare/perf is instant.
+  // Pre-warm headless Chrome, throttled quiet GC, and due skill update checks in the background (~2 ms).
   ensureWarmChrome(dir)
+  scheduleMaintenance()
   console.log(`url ${url}`)
   console.log(`link ${linkFor(url)}`)
   if (url !== localUrl) console.log(`local ${localUrl}`)
@@ -563,14 +607,20 @@ async function importLegacy(dir, project) {
   const all = legacySessions(project).filter(l => !told.has(String(l.json.id)))
   let deps = false
   const stack = readSession(dir)?.stack
+  const indexed = new Set(index())
   for (const l of [...all.filter(l => String(l.json.id) === sid), ...all.filter(l => String(l.json.id) !== sid)]) {
+    // Leave indexed expired legacy sessions for GC to delete instead of reviving them into _project;
+    // unindexed ones (e.g. a moved project folder) would never be seen by GC, so import them as before.
+    if (process.env.PROTO_NO_GC !== '1' && indexed.has(l.dir) && isExpiredLegacy(l.dir, l.json)) continue
     // One on another stack isn't imported, so its server keeps running.
     const other = l.json.stack && stack && l.json.stack !== stack
     if (!other && !flags['no-serve'] && await running(l.json)) await kill(l.json.pid)
     // One old app that can't be read is left for the next `proto up` (an import resumes where it
     // stopped); the others come in and the project app starts.
     let r
-    try { r = importSession(dir, l, { first: String(l.json.id) === sid }) } catch (e) {
+    try {
+      r = locked(l.dir, () => existsSync(sessionFile(l.dir)) ? importSession(dir, l, { first: String(l.json.id) === sid }) : { already: true })
+    } catch (e) {
       console.log(`skipped ${l.json.name || l.json.id} for now: ${e.message}; its app is left as it was, and the next proto up tries again`)
       continue
     }
@@ -1279,7 +1329,7 @@ async function stop(dir = sessionDir(), reason = 'stopped') {
   if (!s) return
   if (alive(s.pid)) await kill(s.pid)
   if (s.tailnetPort && has('tailscale')) {
-    const net = tailnet()
+    const net = await tailnetAsync()
     if (net?.rules[s.tailnetPort] === s.port) run('tailscale', ['serve', `--https=${s.tailnetPort}`, 'off'])
   }
   patchSession(dir, { pid: null, stoppedAt: s.stoppedAt || new Date().toISOString(), stopReason: s.stopReason || reason })
@@ -1317,19 +1367,31 @@ async function rmMine() {
   if (kept.length) console.log(`kept ${kept.join(', ')}`)
 }
 
-async function removeApp(dir) {
-  if (!existsSync(dir)) return die(`nothing at ${tilde(dir)}`)
+async function removeApp(dir, quiet = false, { onlyIfExpired = false } = {}) {
+  if (!existsSync(dir)) return onlyIfExpired ? false : die(`nothing at ${tilde(dir)}`)
   const owned = listenerSids(dir).map(sid => ({ sid, l: listenerStatus(dir, sid) })).find(x => x.l.id && x.l.hostEnabled)
   if (owned) {
+    if (onlyIfExpired) return false
     console.log(`listener ${owned.l.id} (${owned.sid ?? 'the session app'}) is still enabled on its host`)
     die('disable the owned host task and confirm with proto inbox --host-disabled <id> before deleting its local identity')
   }
   await stop(dir, 'deleted')
-  rmSync(dir, { recursive: true, force: true })
+  if (onlyIfExpired) {
+    const removed = locked(dir, () => {
+      const cur = readSession(dir)
+      if (!isExpiredLegacy(dir, cur)) return false
+      rmSync(dir, { recursive: true, force: true })
+      return true
+    })
+    if (!removed) return false
+  } else {
+    rmSync(dir, { recursive: true, force: true })
+  }
   forget(dir)
   const parent = dirname(dir)
   if (existsSync(parent) && readdirSync(parent).every(f => f === '.gitignore')) rmSync(parent, { recursive: true, force: true })
-  console.log(`deleted ${tilde(dir)}`)
+  if (!quiet) console.log(`deleted ${tilde(dir)}`)
+  return true
 }
 
 function lastEdit(dir) {
@@ -1339,6 +1401,44 @@ function lastEdit(dir) {
   return newest
 }
 
+// Retain listener identity/opt-out for explicit reopening, and never delete pending feedback.
+// The project app is never deleted by age; a session app whose work moved into it goes in time.
+function isExpiredLegacy(dir, s, now = Date.now()) {
+  if (!s || basename(dir) === PROJECT_DIR || s.keep) return false
+  const moved = !!s.migratedTo
+  if (!moved && (existsSync(listenerFile(dir)) || pendingListenerWork(dir))) return false
+  return (now - lastEdit(dir)) / 864e5 > (s.deleteDays ?? DELETE_DAYS)
+}
+
+/**
+ * Runs quiet GC off the `proto up` critical path in a detached child process, throttled to at most
+ * once per GC_INTERVAL_MS via GC_STAMP. Skipped when PROTO_NO_GC=1.
+ */
+function scheduleBackgroundGc() {
+  if (process.env.PROTO_NO_GC === '1') return
+  const now = Date.now()
+  const raw = process.env.PROTO_GC_INTERVAL_MS
+  const parsed = raw !== undefined && raw !== '' ? Number(raw) : NaN
+  const ttl = Number.isFinite(parsed) && parsed >= 0 ? parsed : GC_INTERVAL_MS
+  const claimed = lockGlobal('gc', () => {
+    const stamp = readJson(GC_STAMP, null)
+    if (stamp && typeof stamp.at === 'number' && now >= stamp.at && now - stamp.at < ttl) return false
+    try { writeJson(GC_STAMP, { at: now }) } catch { /* non-fatal */ }
+    return true
+  })
+  if (!claimed) return
+  try {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'gc', '--quiet'], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: { ...process.env, PROTO_NO_UPDATE: '1' },
+    })
+    child.on('error', () => {})
+    child.unref()
+  } catch { /* non-fatal */ }
+}
+
 // Deletes sessions untouched for DELETE_DAYS (unless kept) and drops tailnet rules that
 // point at prototype ports nothing is serving any more. Idle servers stop themselves.
 async function gc(quiet = false) {
@@ -1346,25 +1446,32 @@ async function gc(quiet = false) {
   for (const dir of index()) {
     const s = readSession(dir)
     if (!s) { forget(dir); continue }
-    const age = (now - lastEdit(dir)) / 864e5
-    // Retain listener identity/opt-out for explicit reopening, and never delete pending
-    // feedback. GC cannot disable another thread's task. Explicit rm can retire the record.
-    // The project app is never deleted by age; a session app whose work moved into it goes in time.
-    const moved = !!s.migratedTo
-    if (basename(dir) !== PROJECT_DIR && !s.keep && (moved || (!existsSync(listenerFile(dir)) && !pendingListenerWork(dir))) && age > (s.deleteDays ?? DELETE_DAYS)) {
-      await removeApp(dir)
+    if (isExpiredLegacy(dir, s, now)) {
+      await removeApp(dir, quiet, { onlyIfExpired: true })
       continue
     }
-    if (s.pid && !alive(s.pid)) patchSession(dir, { pid: null, stoppedAt: s.stoppedAt || new Date().toISOString(), stopReason: s.stopReason || 'exited' })
-  }
-  const net = tailnet()
-  if (net) {
-    const live = new Set(index().map(readSession).filter(s => s && alive(s.pid)).map(s => s.port))
-    for (const [tport, port] of Object.entries(net.rules)) {
-      const ours = Number(tport) >= TAILNET_PORTS[0] && Number(tport) <= TAILNET_PORTS[1] && port >= LOCAL_PORTS[0] && port <= LOCAL_PORTS[1]
-      if (ours && !live.has(port)) { run('tailscale', ['serve', `--https=${tport}`, 'off']); if (!quiet) console.log(`dropped leftover tailnet rule :${tport}`) }
+    if (s.pid && !alive(s.pid)) {
+      patchSession(dir, cur => (cur?.pid && !alive(cur.pid))
+        ? { pid: null, stoppedAt: cur.stoppedAt || new Date().toISOString(), stopReason: cur.stopReason || 'exited' }
+        : {})
     }
   }
+  const net = await tailnetAsync()
+  if (net) {
+    const ours = Object.entries(net.rules).filter(([tport, port]) => Number(tport) >= TAILNET_PORTS[0] && Number(tport) <= TAILNET_PORTS[1] && port >= LOCAL_PORTS[0] && port <= LOCAL_PORTS[1])
+    if (ours.length) {
+      const livePorts = () => new Set(index().map(readSession).filter(s => s && alive(s.pid)).map(s => s.port))
+      const live = livePorts()
+      for (const [tport, port] of ours) {
+        // Re-check live ports right before turning off a rule so a server restarted concurrently is kept.
+        if (!live.has(port) && !livePorts().has(port)) {
+          run('tailscale', ['serve', `--https=${tport}`, 'off'])
+          if (!quiet) console.log(`dropped leftover tailnet rule :${tport}`)
+        }
+      }
+    }
+  }
+  lockGlobal('gc', () => { try { writeJson(GC_STAMP, { at: Date.now() }) } catch { /* non-fatal */ } })
   if (!quiet) console.log('gc done')
 }
 
@@ -2715,7 +2822,14 @@ function kitName() {
 const kitFlag = name => name === 'main' ? '--kit' : `--kit=${name}`
 const VARIANT_FILE = /^[A-Z]{1,2}\.(tsx|vue)$/
 const hashOf = f => { try { return createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16) } catch { return null } }
-const headOf = project => { const r = run('git', ['-C', project, 'rev-parse', '--short', 'HEAD']); return r.status === 0 ? r.stdout.trim() : null }
+const headCache = new Map()
+const headOf = project => {
+  if (headCache.has(project)) return headCache.get(project)
+  const r = run('git', ['-C', project, 'rev-parse', '--short', 'HEAD'])
+  const v = r.status === 0 ? r.stdout.trim() : null
+  headCache.set(project, v)
+  return v
+}
 const slash = p => p.split(sep).join('/')
 const filesIn = d => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? filesIn(join(d, e.name)) : [join(d, e.name)])
 const metaIn = f => { try { return JSON.parse(readFileSync(f, 'utf8').replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, '')) } catch { return {} } }
@@ -3314,7 +3428,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
 }
 
 const commands = {
-  up, add, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(false), ls,
+  up, add, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(!!flags.quiet), ls,
   stop: async () => { await stop(); console.log('stopped (files kept; proto up restarts it on the same link)') },
   // --project is the project's folder on every command, so the whole app is --all.
   rm: () => flags.all ? removeApp(sessionDir()) : rmMine(),

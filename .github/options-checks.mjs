@@ -38,7 +38,7 @@ export default function Variant() {
       <span data-tweak="tone" style={{ color: tone }}>Changed</span>
     </div>
     {[1, 2].map(n => <div key={n} data-tweak="divider" className="my-3" style={{ height: 1, background: line ? '#d4d4d8' : 'transparent' }} />)}
-    <button data-tweak="cta" className="mt-6 rounded-lg px-4 py-2" style={style === 'Filled' ? { background: '#7c3aed', color: 'white' } : style === 'Soft' ? { background: '#ede9fe', color: '#5b21b6' } : { border: '1px solid #7c3aed', color: '#5b21b6' }}>Start</button>
+    <button data-tweak="cta" className="mt-6 rounded-lg px-4 py-2 text-center" style={style === 'Filled' ? { background: '#7c3aed', color: 'white' } : style === 'Soft' ? { background: '#ede9fe', color: '#5b21b6' } : { border: '1px solid #7c3aed', color: '#5b21b6' }}><span dir="auto" className="text-balance">Start</span></button>
   </main>
 }`)
   writeFileSync(join(app, 'src/protos/options-check', 'B.tsx'), `export default function Plain() { return <main className="p-10"><h1 data-tweak="row-icon">No options here</h1><p data-second className="mt-6">A second line</p></main> }`)
@@ -115,6 +115,9 @@ export default function Variant() {
       if (ids.length !== 5 || new Set(ids).size !== 5 || ids.some(id => id === 'row-grad' || !id.endsWith('row-grad'))) return 'the SVG ids are not renamed per copy: ' + ids.join(',')
       const html = pics.map(p => p.innerHTML).join('')
       if (/#row-grad/.test(html)) return 'a copy still points at the gradient of the design'
+      if (pics.some(p => p.innerHTML.length > 8000)) return 'a copy serialized default styles instead of staying lean: ' + Math.max(...pics.map(p => p.innerHTML.length)) + ' bytes'
+      if (/--color-/.test(html)) return 'a copy leaked inherited custom properties into inline styles'
+      if ([...document.body.children].some(el => el.getAttribute('aria-hidden') === 'true' && el.style.display === 'none' && !el.hasAttribute('data-proto-ui'))) return 'the still probe host is missing data-proto-ui'
       return 'ok'
     })()`)
     assert(leaks === 'ok', leaks)
@@ -214,6 +217,7 @@ export default function Variant() {
     // opening the panel again draws nothing.
     await click(page, '[data-option-dot="tweak:cta"]')
     await until(page, `document.querySelectorAll('[data-options-pop] [data-option-picture]').length === 3 && !document.querySelector('[data-option-cover]')`, 'the button style panel has no pictures')
+    assert(await page.run(`[...document.querySelectorAll('[data-options-pop] [data-option-picture] [dir="auto"]')].every(el => getComputedStyle(el).textAlign === 'center' && getComputedStyle(el).textWrapStyle === 'balance')`), 'the button tile lost its dir="auto" text alignment or text-balance wrap style')
     const w0 = (await dbox(page, '[data-tweak=cta]')).w
     await click(page, '[data-options-pop] [data-option-tile="2"]')
     await until(page, `${design('style')} === 'Outline'`, 'Outline was not kept')

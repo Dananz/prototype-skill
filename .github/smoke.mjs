@@ -22,6 +22,7 @@ import { commentWholeChecks } from './comment-whole-checks.mjs'
 import { commentTweaksChecks } from './comment-tweaks-checks.mjs'
 import { commentGoneChecks } from './comment-gone-checks.mjs'
 import { commentScrollChecks } from './comment-scroll-checks.mjs'
+import { commentOverlayChecks } from './comment-overlay-checks.mjs'
 import { islandSendChecks } from './island-send-checks.mjs'
 import { editSentChecks } from './edit-sent-checks.mjs'
 import { commentUsesChecks } from './comment-uses-checks.mjs'
@@ -496,6 +497,13 @@ if (process.argv.includes('--comment-scroll-only')) {
   console.log('OK: focused comment scrolling and edge checks')
   process.exit(0)
 }
+if (process.argv.includes('--comment-overlay-only')) {
+  await commentOverlayChecks({ proto, app, openPage, fail })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  console.log('OK: focused comment overlay checks')
+  process.exit(0)
+}
 if (process.argv.includes('--comment-whole-only')) {
   await commentWholeChecks({ proto, app, openPage, fail })
   proto(['rm', '--all'])
@@ -621,6 +629,7 @@ await editSentChecks({ proto, app, openPage, fail })
 await commentImagesChecks({ proto, app, openPage, fail })
 await commentGoneChecks({ proto, app, openPage, fail })
 await commentScrollChecks({ proto, app, openPage, fail })
+await commentOverlayChecks({ proto, app, openPage, fail })
 await commentUsesChecks({ proto, app, openPage, fail })
 await commentRoutesChecks({ proto, app, openPage, fail })
 await commentNavigationChecks({ app, openPage, fail })

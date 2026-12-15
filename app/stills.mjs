@@ -4,8 +4,9 @@
 // fill, and a reload (or another device) gets them at once. A share is static and has no server: its
 // map still takes them in the tab.
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /** Bump when a capture would come out different for the same files: every still is taken again. */
@@ -20,6 +21,53 @@ const IDLE_MS = 60_000
 /** The folder keeps at most this many files (a full and a small one per still), the oldest go first. */
 const KEEP = 800
 const ROUTE = /^[a-z0-9][a-z0-9-]*\/[A-Z]{1,2}$/
+
+const alive = pid => {
+  if (!pid) return false
+  try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' }
+}
+
+let sharpCache = { tools: null, mod: undefined }
+function getSharp() {
+  const tools = process.env.PROTO_SHARE_TOOLS || join(homedir(), '.prototypes', 'share-tools')
+  if (sharpCache.tools === tools && sharpCache.mod !== undefined) return sharpCache.mod
+  let mod = null
+  try { mod = createRequire(join(tools, 'index.js'))('sharp') } catch {}
+  sharpCache = { tools, mod }
+  return mod
+}
+
+function tryOpenWs(wsUrl, timeoutMs = 600) {
+  return new Promise((ok, no) => {
+    const ws = new WebSocket(wsUrl)
+    const timer = setTimeout(() => { try { ws.close() } catch {}; no(new Error('ws timeout')) }, timeoutMs)
+    ws.onopen = () => { clearTimeout(timer); ok(ws) }
+    ws.onerror = () => { clearTimeout(timer); no(new Error('ws error')) }
+  })
+}
+
+async function downscaleInTab(run, b64, tw, th) {
+  const out = await run(`(async () => {
+    const bin = atob(${JSON.stringify(b64)})
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }))
+    try {
+      const cv = new OffscreenCanvas(${tw}, ${th})
+      const g = cv.getContext('2d')
+      g.imageSmoothingEnabled = true
+      g.imageSmoothingQuality = 'high'
+      g.drawImage(bmp, 0, 0, ${tw}, ${th})
+      const blob = await cv.convertToBlob({ type: 'image/webp', quality: 0.86 })
+      const buf = new Uint8Array(await blob.arrayBuffer())
+      let s = ''
+      for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+      return btoa(s)
+    } finally { bmp.close() }
+  })()`)
+  if (typeof out !== 'string' || !out) throw new Error('downscale failed')
+  return Buffer.from(out, 'base64')
+}
 
 // The newest change under a path (a folder is walked; a missing one is 0).
 function newest(path) {
@@ -63,62 +111,180 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
 
   async function launch() {
     const { startChrome, stopChrome, waitReady } = await import(join(skill, 'scripts', 'chrome.mjs'))
+    const build = async (ws, { shared, proc = null, touch = null }) => {
+      let id = 0
+      const wait = new Map()
+      const openTabs = new Set()
+      const idleTabs = []
+      let browserContextId = null
+      ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id) } }
+      ws.onclose = () => {
+        for (const r of wait.values()) r({ error: { message: 'closed' } })
+        wait.clear(); openTabs.clear(); idleTabs.length = 0
+        if (chrome?.ws === ws) chrome = null
+        if (!shared && proc) stopChrome(proc)
+      }
+      const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
+        if (ws.readyState !== WebSocket.OPEN) return no(new Error('closed'))
+        const i = ++id
+        wait.set(i, m => m.error ? no(new Error(m.error.message)) : ok(m.result))
+        ws.send(JSON.stringify({ id: i, method, params, sessionId }))
+      })
+      // On the shared warm daemon, isolate stills in a dedicated browser context with disposeOnDetach
+      // so localStorage/cookies stay clean and closing the socket atomically destroys even mid-flight targets.
+      if (shared) {
+        let ctxTimer
+        const res = await Promise.race([
+          send('Target.createBrowserContext', { disposeOnDetach: true }),
+          new Promise((_, no) => { ctxTimer = setTimeout(() => no(new Error('browser context timeout')), 1500) }),
+        ]).finally(() => clearTimeout(ctxTimer))
+        browserContextId = res.browserContextId
+      }
+      const tab = async () => {
+        // A window each: in one window only the front tab counts as seen, and the others' frames stall.
+        const params = browserContextId ? { url: 'about:blank', newWindow: true, browserContextId } : { url: 'about:blank', newWindow: true }
+        const { targetId } = await send('Target.createTarget', params)
+        openTabs.add(targetId)
+        try {
+          const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+          await send('Page.enable', {}, sessionId)
+          await send('Runtime.enable', {}, sessionId)
+          await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
+          const run = async expression => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId))?.result?.value
+          const close = () => {
+            openTabs.delete(targetId)
+            return ws.readyState === WebSocket.OPEN ? send('Target.closeTarget', { targetId }).catch(() => {}) : Promise.resolve()
+          }
+          return { send: (m, p) => send(m, p, sessionId), run, close }
+        } catch (e) {
+          openTabs.delete(targetId)
+          if (ws.readyState === WebSocket.OPEN) send('Target.closeTarget', { targetId }).catch(() => {})
+          throw e
+        }
+      }
+      const stop = () => {
+        idleTabs.length = 0
+        if (ws.readyState === WebSocket.OPEN) {
+          if (browserContextId) {
+            try { send('Target.disposeBrowserContext', { browserContextId }).catch(() => {}) } catch {}
+          } else {
+            for (const targetId of openTabs) try { send('Target.closeTarget', { targetId }).catch(() => {}) } catch {}
+          }
+        }
+        openTabs.clear()
+        try { ws.close() } catch { /* gone */ }
+        if (!shared && proc) stopChrome(proc)
+      }
+      return { proc, ws, tab, idleTabs, waitReady, shared, touch, stop }
+    }
+
+    // Reuse the session's warm headless Chrome daemon when already running (or mid-startup),
+    // avoiding a second cold Chrome launch; never kills the shared daemon on idle or close.
+    if (process.env.PROTO_NO_WARM_CHROME !== '1') {
+      const stateFile = join(root, '.proto', 'chrome.json')
+      const lockDir = join(root, '.proto', 'chrome-daemon.lock')
+      const readWarm = () => {
+        try {
+          const cur = JSON.parse(readFileSync(stateFile, 'utf8'))
+          return cur?.wsUrl && alive(cur.pid) ? cur : null
+        } catch { return null }
+      }
+      let warm = readWarm()
+      if (!warm && existsSync(lockDir)) {
+        for (const end = Date.now() + 2500; Date.now() < end && !warm && existsSync(lockDir); ) {
+          await new Promise(r => setTimeout(r, 25))
+          warm = readWarm()
+        }
+      }
+      if (warm) {
+        let ws = null
+        try {
+          ws = await tryOpenWs(warm.wsUrl, 600)
+          const touch = () => { try { const now = new Date(); utimesSync(stateFile, now, now) } catch {} }
+          touch()
+          return await build(ws, { shared: true, touch })
+        } catch {
+          try { ws?.close() } catch {}
+          /* warm daemon unavailable, fall back to ephemeral Chrome */
+        }
+      }
+    }
+
     const profile = mkdtempSync(join(tmpdir(), 'proto-stills-'))
     // Its tabs all work at once: none is put in the background and slowed.
     const proc = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'])
-    const wsUrl = await new Promise((ok, no) => {
-      let b = ''
-      const timer = setTimeout(() => no(new Error('Chrome did not start')), 15_000)
-      proc.stderr.on('data', d => { b += d; const m = b.match(/DevTools listening on (ws:\/\/\S+)/); if (m) { clearTimeout(timer); ok(m[1]) } })
-      proc.on('exit', () => { clearTimeout(timer); no(new Error('Chrome exited')) })
-    })
-    const ws = new WebSocket(wsUrl)
-    await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no })
-    let id = 0
-    const wait = new Map()
-    ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id) } }
-    ws.onclose = () => { for (const r of wait.values()) r({ error: { message: 'closed' } }); wait.clear(); if (chrome?.ws === ws) chrome = null }
-    const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
-      const i = ++id
-      wait.set(i, m => m.error ? no(new Error(m.error.message)) : ok(m.result))
-      ws.send(JSON.stringify({ id: i, method, params, sessionId }))
-    })
-    const tab = async () => {
-      // A window each: in one window only the front tab counts as seen, and the others' frames stall.
-      const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
-      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-      await send('Page.enable', {}, sessionId)
-      await send('Runtime.enable', {}, sessionId)
-      await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
-      const run = async expression => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId))?.result?.value
-      return { send: (m, p) => send(m, p, sessionId), run, close: () => send('Target.closeTarget', { targetId }).catch(() => {}) }
+    try {
+      const wsUrl = await new Promise((ok, no) => {
+        let b = ''
+        const timer = setTimeout(() => no(new Error('Chrome did not start')), 15_000)
+        proc.stderr.on('data', d => { b += d; const m = b.match(/DevTools listening on (ws:\/\/\S+)/); if (m) { clearTimeout(timer); ok(m[1]) } })
+        proc.on('exit', () => { clearTimeout(timer); no(new Error('Chrome exited')) })
+      })
+      const ws = await tryOpenWs(wsUrl, 3000)
+      return await build(ws, { shared: false, proc })
+    } catch (e) {
+      stopChrome(proc)
+      throw e
     }
-    return { proc, ws, tab, waitReady, stop: () => { try { ws.close() } catch { /* gone */ } stopChrome(proc) } }
   }
 
-  async function take({ hash, route, w, h, theme }, { send, run }) {
-    const { waitReady } = chrome
+  async function take({ hash, route, w, h, theme }, { send, run }, owner) {
+    owner.touch?.()
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: DPR, mobile: false })
     await send('Emulation.setEmulatedMedia', { media: '', features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }] })
+    // Clear any previous document's ready flag before navigating on a reused tab so fast waitReady polling
+    // cannot observe the prior route's data-ready="1" before the new navigation commits.
+    await run('try { delete document.documentElement.dataset.ready } catch {}').catch(() => {})
     await send('Page.navigate', { url: `${origin()}/${route}?dv=1&theme=${theme}&shot=1` })
-    // A page that never says it's ready (a design that throws) is taken as it is after 4 s, so it
+    // A page that never says it's ready (a design that throws) is taken as it is after ~4 s, so it
     // doesn't hold a tab the others are waiting for.
-    await waitReady(run, { tries: 40, every: 100 })
-    // The design alone: the shell's own controls and Vite's error overlay are hidden. Then its entrance
-    // plays out: a floor for motion driven by script, then until no finite animation runs. Fonts and
-    // images get a few seconds each: one that never loads is taken as it is.
+    await owner.waitReady(run, { tries: 270, every: 15 })
+    // The design alone: the shell's own controls and Vite's error overlay are hidden. Smart settle:
+    // observes DOM mutations across the full mount subtree, waits for stylesheets + fonts + visible
+    // images in parallel (capped at 2 s each), a brief grace floor (250 ms) for delayed reveals,
+    // and until finite CSS/WAAPI animations and script-driven mutations stay quiet for 60 ms (cap 5 s).
     await run(`(async () => {
       const s = document.createElement('style'); s.textContent = '[data-proto-ui], vite-error-overlay { display: none !important }'; document.head.append(s)
-      const sleep = ms => new Promise(r => setTimeout(r, ms)), t0 = performance.now()
-      await sleep(500)
-      while (performance.now() - t0 < 5000 && document.getAnimations().some(a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity)) await sleep(120)
+      const sleep = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r)), t0 = performance.now()
       const most = p => Promise.race([p, sleep(2000)])
-      await most(document.fonts.ready)
-      await most(Promise.all([...document.images].map(i => i.decode().catch(() => {}))))
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const root = document.querySelector('[data-mount]') ?? document.body
+      let lastChange = t0
+      const obs = new MutationObserver(() => { lastChange = performance.now() })
+      obs.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+      try {
+        await frame(); await frame()
+        const pendingSheets = [...document.querySelectorAll('link[rel=stylesheet]')].filter(l => !l.sheet)
+        const waitFonts = (pendingSheets.length
+          ? Promise.all(pendingSheets.map(l => new Promise(r => { l.addEventListener('load', r, { once: true }); l.addEventListener('error', r, { once: true }); setTimeout(r, 2000) }))).then(frame)
+          : Promise.resolve()
+        ).then(() => most(document.fonts.ready))
+        const visibleImgs = [...document.images].filter(i => i.complete || i.loading !== 'lazy' || i.getBoundingClientRect().top < innerHeight)
+        const waitImgs = most(Promise.all(visibleImgs.map(i => i.decode().catch(() => {}))))
+        await Promise.all([waitFonts, waitImgs])
+        while (performance.now() - t0 < 5000) {
+          const now = performance.now()
+          const moving = document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+          if (moving) lastChange = now
+          if (now - t0 >= 250 && now - lastChange >= 60) break
+          await frame()
+        }
+        await frame()
+      } finally { obs.disconnect() }
     })()`)
-    const shot = async scale => Buffer.from((await send('Page.captureScreenshot', { format: 'webp', quality: 86, clip: { x: 0, y: 0, width: w, height: h, scale } })).data, 'base64')
-    const full = await shot(1), small = await shot(THUMB)
+    // Single capture at 1x, then downscale for the card thumbnail (sharp when installed, else OffscreenCanvas in the tab).
+    const shot = async scale => (await send('Page.captureScreenshot', { format: 'webp', quality: 86, clip: { x: 0, y: 0, width: w, height: h, scale } })).data
+    const fullB64 = await shot(1)
+    const full = Buffer.from(fullB64, 'base64')
+    const tw = Math.round(w * DPR * THUMB), th = Math.round(h * DPR * THUMB)
+    let small = null
+    const sharp = getSharp()
+    if (sharp) {
+      try { small = await sharp(full).resize(tw, th, { fit: 'fill' }).webp({ quality: 86 }).toBuffer() } catch {}
+    }
+    if (!small) {
+      try { small = await downscaleInTab(run, fullB64, tw, th) } catch {}
+    }
+    if (!small) small = Buffer.from(await shot(THUMB), 'base64')
     mkdirSync(dir, { recursive: true })
     const f = files(hash)
     writeFileSync(f.thumb, small); writeFileSync(f.full, full)
@@ -136,32 +302,76 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
     running++
     clearTimeout(idle)
     let tab = null, owner = null
-    while (queue.length && !closed) {
-      const job = queue.shift()
-      try {
-        if (!chrome) chrome = await (starting ??= launch().finally(() => { starting = null }))
-        if (owner !== chrome || !tab) { owner = chrome; tab = await chrome.tab() }
-        let timer
-        const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('took too long')), JOB_MS) })
-        try { await Promise.race([take(job, tab), late]) } catch (e) {
-          // The page may still be busy in it: the tab goes, and the next still gets a new one.
-          if (e?.message === 'took too long') { void tab.close(); tab = null }
-          throw e
-        } finally { clearTimeout(timer) }
-        emit({ hash: job.hash, ...urls(job.hash), tw: Math.round(job.w * DPR * THUMB) })
-      } catch (e) {
-        emit({ hash: job.hash, error: String(e?.message || e).slice(0, 200) })
-        console.error(`stills: ${job.route} (${job.w}x${job.h}) was not taken: ${e?.message || e}`)
-        // A Chrome whose connection broke is started again for the next one; a page that failed
-        // leaves it (and the other tabs' stills) be.
-        if (chrome && chrome.ws.readyState !== WebSocket.OPEN) { chrome.stop(); chrome = null }
-      } finally { queued.delete(job.hash) }
+    try {
+      while (queue.length && !closed) {
+        const job = queue.shift()
+        let requeued = false
+        try {
+          if (!chrome) chrome = await (starting ??= launch().finally(() => { starting = null }))
+          if (closed) { if (chrome) { chrome.stop(); chrome = null } break }
+          let timer, gotTab = false
+          const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('took too long')), JOB_MS) })
+          try {
+            if (owner !== chrome || !tab) {
+              if (tab) { void tab.close(); tab = null }
+              owner = chrome
+              tab = owner.idleTabs.pop() ?? await Promise.race([owner.tab(), late])
+            }
+            gotTab = true
+            await Promise.race([take(job, tab, owner), late])
+          } catch (e) {
+            // Discard the tab on any error (timeout, detached session, etc.) so a broken tab never returns to idleTabs.
+            if (tab) { void tab.close(); tab = null }
+            if (!gotTab && owner) {
+              owner.stop()
+              if (chrome === owner) chrome = null
+              owner = null
+            }
+            throw e
+          } finally { clearTimeout(timer) }
+          emit({ hash: job.hash, ...urls(job.hash), tw: Math.round(job.w * DPR * THUMB) })
+        } catch (e) {
+          const disconnected = owner && owner.ws.readyState !== WebSocket.OPEN
+          if (disconnected) {
+            owner.stop()
+            if (chrome === owner) chrome = null
+            tab = null; owner = null
+          }
+          if (closed) break
+          // If the shared warm daemon went away mid-job, retry once on fallback ephemeral Chrome.
+          if (disconnected && !job.retried && !closed) {
+            job.retried = true
+            queue.unshift(job)
+            requeued = true
+            continue
+          }
+          emit({ hash: job.hash, error: String(e?.message || e).slice(0, 200) })
+          console.error(`stills: ${job.route} (${job.w}x${job.h}) was not taken: ${e?.message || e}`)
+          // A Chrome whose connection broke is started again for the next one; a page that failed
+          // leaves it (and the other tabs' stills) be.
+          if (chrome && chrome.ws.readyState !== WebSocket.OPEN) { chrome.stop(); chrome = null }
+        } finally { if (!requeued) queued.delete(job.hash) }
+      }
+    } finally {
+      if (tab) {
+        if (!closed && owner === chrome && owner.ws.readyState === WebSocket.OPEN && owner.idleTabs.length < TABS) {
+          owner.idleTabs.push(tab)
+        } else {
+          void tab.close()
+        }
+        tab = null
+      }
+      if (--running === 0) {
+        if (closed) {
+          if (chrome) { chrome.stop(); chrome = null }
+        } else {
+          prune()
+          idle = setTimeout(() => { if (!running && chrome) { chrome.stop(); chrome = null } }, IDLE_MS)
+        }
+      }
     }
-    if (--running) return
-    prune()
-    idle = setTimeout(() => { if (!running && chrome) { chrome.stop(); chrome = null } }, IDLE_MS)
   }
-  const drain = () => { while (running < TABS && running < queue.length) void work() }
+  const drain = () => { while (!closed && running < TABS && queue.length) void work() }
 
   return {
     /** A still now ({url, thumb, tw}), or once it's taken ({pending, hash}, then the page hears `proto:still`). */

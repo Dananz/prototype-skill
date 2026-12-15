@@ -6,12 +6,13 @@
 // written inline (no classes, no <style>, no scripts), and saved as
 // `<proto>-<id>.jsx`: `export default () => <section style={{…}}>…</section>;`.
 // Normally run through `proto snap`.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { classicShell, startChrome, stopChrome, waitReady } from './chrome.mjs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, resolve } from 'node:path'
+import { classicShell, connectChrome, waitReady } from './chrome.mjs'
 
-const [rawUrl, outDir, widthArg, specFile] = process.argv.slice(2)
+const argv = process.argv.slice(2)
+const flags = Object.fromEntries(argv.filter(a => a.startsWith('--')).map(a => { const [k, ...v] = a.slice(2).split('='); return [k, v.join('=')] }))
+const [rawUrl, outDir, widthArg, specFile] = argv.filter(a => !a.startsWith('--'))
 if (!rawUrl || !outDir || !specFile) { console.error('usage: snap.mjs <app-url> <out-dir> <width> <spec.json>'); process.exit(1) }
 const spec = JSON.parse(readFileSync(specFile, 'utf8'))
 const WIDTH = Number(widthArg) || 672
@@ -163,49 +164,158 @@ const phoneFrame = (body, [w, h]) => `<div style={{"display": "flex", "justifyCo
 
 // ---------- drive Chrome ----------
 mkdirSync(outDir, { recursive: true })
-const profile = mkdtempSync(join(tmpdir(), 'proto-snap-'))
-const chrome = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars'])
-const cleanup = () => { stopChrome(chrome); try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) } catch { /* temp dir */ } }
+const TABS = 6
+// Infer sessionDir for warm headless Chrome reuse (explicit --session-dir, or parent of .proto/).
+const inferSessionDir = () => {
+  if (flags['session-dir']) return resolve(flags['session-dir'])
+  const p = dirname(resolve(outDir))
+  return basename(p) === '.proto' ? dirname(p) : null
+}
+
+// Reject pending CDP calls immediately if the underlying WebSocket drops (e.g. warm daemon stopped mid-run).
+function wrapConn(raw) {
+  let gone = null
+  const waiters = new Set()
+  const onGone = () => {
+    if (gone) return
+    gone = new Error('Chrome connection closed')
+    for (const fail of waiters) fail(gone)
+    waiters.clear()
+  }
+  raw.ws.addEventListener('close', onGone, { once: true })
+  raw.ws.addEventListener('error', onGone, { once: true })
+  const send = (method, params = {}, sessionId) => {
+    if (gone || raw.ws.readyState !== WebSocket.OPEN) return Promise.reject(gone ?? new Error('Chrome connection closed'))
+    return new Promise((ok, fail) => {
+      const abort = e => { waiters.delete(abort); fail(e) }
+      waiters.add(abort)
+      raw.send(method, params, sessionId).then(
+        r => { waiters.delete(abort); ok(r) },
+        e => { waiters.delete(abort); fail(e) },
+      )
+    })
+  }
+  return {
+    ws: raw.ws,
+    send,
+    isClosed: () => !!gone || raw.ws.readyState !== WebSocket.OPEN,
+    close: () => { onGone(); raw.close() },
+  }
+}
+
+let activeConn = null
+const cleanup = () => {
+  if (!activeConn) return
+  const c = activeConn
+  activeConn = null
+  c.close()
+}
+// Set timeout and signal handlers before connectChrome so a stuck browser launch is covered too.
 const timer = setTimeout(() => { console.error('snap: timed out'); cleanup(); process.exit(1) }, 180_000)
 // Chrome has a process group of its own, so a stop that reaches only this script must take it along.
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { cleanup(); process.exit(1) })
+
 try {
-  const wsUrl = await new Promise((ok, fail) => { let b = ''; chrome.stderr.on('data', d => { b += d; const m = b.match(/DevTools listening on (ws:\/\/\S+)/); if (m) ok(m[1]) }); chrome.on('exit', () => fail(new Error('Chrome exited early'))) })
-  const ws = new WebSocket(wsUrl)
-  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail })
-  let id = 0
-  const pending = new Map()
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { const { ok, fail } = pending.get(m.id); pending.delete(m.id); m.error ? fail(new Error(m.error.message)) : ok(m.result) } }
-  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => { const i = ++id; pending.set(i, { ok, fail }); ws.send(JSON.stringify({ id: i, method, params, sessionId })) })
-  const sleep = ms => new Promise(r => setTimeout(r, ms))
-  const index = []
-  for (const v of spec) {
-    const phone = v.kind === 'phone'
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
-    await classicShell(send, sessionId)
-    // A phone variant is captured at 100% in its frame; a web one at the doc's width, one screen tall.
-    await send('Emulation.setDeviceMetricsOverride', { width: phone ? 900 : WIDTH, height: phone ? 1100 : STAGE + 48, deviceScaleFactor: 1, mobile: false }, sessionId)
-    const url = new URL(rawUrl)
-    url.searchParams.set('theme', 'light')
-    url.searchParams.set('hints', '0')
-    if (phone) url.searchParams.set('focus', '1')
-    url.pathname = '/' + v.route
-    await send('Page.navigate', { url: url.href }, sessionId)
-    await waitReady(expression => send('Runtime.evaluate', { expression, returnByValue: true }, sessionId).then(r => r.result?.value))
-    await sleep(1200)
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression: `(${extractor})()`, awaitPromise: true, returnByValue: true }, sessionId)
-    if (exceptionDetails) throw new Error(`${v.route}: ${exceptionDetails.exception?.description || exceptionDetails.text}`)
-    const body = jsx(result.value)
-    const code = `export default () => ${phone ? phoneFrame(body, v.screen || [393, 852]) : body};`
-    const file = resolve(outDir, `${v.proto}-${v.id}.jsx`)
-    writeFileSync(file, code)
-    index.push({ ...v, file, bytes: code.length, caption: `${v.title} · ${v.id} · ${v.name} · snapshot ${new Date().toISOString().slice(0, 10)}` })
-    console.log(`${file}  ${(code.length / 1024).toFixed(1)} KB  ${v.id} · ${v.name}`)
-    await send('Target.closeTarget', { targetId })
+  const index = new Array(spec.length)
+  const logs = new Array(spec.length)
+  const date = new Date().toISOString().slice(0, 10)
+
+  // Smart settle: waits for stylesheets, web fonts, visible images, a short grace floor (250 ms from
+  // mount so delayed/staggered entrances can begin), and until finite CSS/WAAPI animations and DOM
+  // mutations (rAF / JS springs / text count-ups anywhere in the mount) go quiet for 60 ms (cap 1800 ms).
+  const settle = (send, sessionId) => send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
+    const frame = () => new Promise(r => requestAnimationFrame(r)), t0 = performance.now()
+    const root = document.querySelector('[data-layers]')?.firstElementChild?.querySelector('[data-mount]') ?? document.body
+    let lastChange = t0
+    const obs = new MutationObserver(() => { lastChange = performance.now() })
+    obs.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
+    try {
+      await frame(); await frame()
+      await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.sheet ? 0 : new Promise(r => { l.addEventListener('load', r, { once: true }); l.addEventListener('error', r, { once: true }); setTimeout(r, 4000) })))
+      await frame()
+      await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 4000))])
+      const end = Math.max(t0 + 1800, performance.now() + 300)
+      while (performance.now() < end) {
+        const now = performance.now()
+        const moving = document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+        const imgs = [...document.images].every(i => i.complete || (i.loading === 'lazy' && i.getBoundingClientRect().top >= innerHeight))
+        if (moving || !imgs) lastChange = now
+        if (now - t0 >= 250 && now - lastChange >= 60) break
+        await frame()
+      }
+      await frame()
+    } finally { obs.disconnect() }
+  })()` }, sessionId)
+
+  const runBatch = async (conn, indices) => {
+    const { send } = conn
+    // Isolated context per run: isolates localStorage/cookies from proto shoot and auto-disposes all
+    // targets on WebSocket disconnect (including SIGTERM/close overlapping createTarget).
+    const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true })
+    try {
+      const snapOne = async idx => {
+        const v = spec[idx]
+        const phone = v.kind === 'phone'
+        const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true, browserContextId })
+        try {
+          const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+          await classicShell(send, sessionId)
+          await send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
+          // A phone variant is captured at 100% in its frame; a web one at the doc's width, one screen tall.
+          await send('Emulation.setDeviceMetricsOverride', { width: phone ? 900 : WIDTH, height: phone ? 1100 : STAGE + 48, deviceScaleFactor: 1, mobile: false }, sessionId)
+          const url = new URL(rawUrl)
+          url.searchParams.set('theme', 'light')
+          url.searchParams.set('hints', '0')
+          if (phone) url.searchParams.set('focus', '1')
+          url.pathname = '/' + v.route
+          await send('Page.navigate', { url: url.href }, sessionId)
+          await waitReady(expression => send('Runtime.evaluate', { expression, returnByValue: true }, sessionId).then(r => r.result?.value))
+          await settle(send, sessionId)
+          const { result, exceptionDetails } = await send('Runtime.evaluate', { expression: `(${extractor})()`, awaitPromise: true, returnByValue: true }, sessionId)
+          if (exceptionDetails) throw new Error(`${v.route}: ${exceptionDetails.exception?.description || exceptionDetails.text}`)
+          const body = jsx(result.value)
+          const code = `export default () => ${phone ? phoneFrame(body, v.screen || [393, 852]) : body};`
+          const file = resolve(outDir, `${v.proto}-${v.id}.jsx`)
+          writeFileSync(file, code)
+          index[idx] = { ...v, file, bytes: code.length, caption: `${v.title} · ${v.id} · ${v.name} · snapshot ${date}` }
+          logs[idx] = `${file}  ${(code.length / 1024).toFixed(1)} KB  ${v.id} · ${v.name}`
+        } finally {
+          await send('Target.closeTarget', { targetId }).catch(() => {})
+        }
+      }
+      let next = 0, firstErr = null
+      await Promise.all(Array.from({ length: Math.min(TABS, indices.length) }, async () => {
+        while (!firstErr && next < indices.length) {
+          const idx = indices[next++]
+          try { await snapOne(idx) } catch (e) { firstErr ??= e }
+        }
+      }))
+      if (firstErr) throw firstErr
+    } finally {
+      await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {})
+    }
   }
+
+  const sessionDir = inferSessionDir()
+  const allIndices = spec.map((_, i) => i)
+  activeConn = wrapConn(await connectChrome(sessionDir, { prefix: 'proto-snap-' }))
+  try {
+    await runBatch(activeConn, allIndices)
+  } catch (err) {
+    // If the shared warm Chrome daemon died mid-run, retry remaining variants once on ephemeral Chrome.
+    if (sessionDir && activeConn?.isClosed()) {
+      cleanup()
+      const remaining = allIndices.filter(i => !index[i])
+      if (remaining.length) {
+        activeConn = wrapConn(await connectChrome(null, { prefix: 'proto-snap-' }))
+        await runBatch(activeConn, remaining)
+      }
+    } else {
+      throw err
+    }
+  }
+  for (const line of logs) if (line) console.log(line)
   writeFileSync(resolve(outDir, 'index.json'), JSON.stringify(index, null, 2))
-  ws.close()
 } catch (err) {
   console.error('snap:', err.message)
   process.exitCode = 1
