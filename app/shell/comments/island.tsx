@@ -390,9 +390,11 @@ export function Island({ dock }: { dock: HTMLElement }) {
                 <Icon name="tap" className="size-[18px]" />
               </button>}
               <button type="button" data-shoot="whole-add-foot" onMouseDown={e => e.preventDefault()} onPointerDown={e => e.preventDefault()}
-                onClick={fanLabel ? addSend : add} disabled={empty} aria-label={fanLabel ? undefined : t('Add the comment')}
-                className={`flex h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-proto-primary text-xs font-semibold text-proto-primary-fg transition-colors duration-200 ease-out disabled:bg-zinc-900/[.06] disabled:text-zinc-500 motion-reduce:transition-none dark:disabled:bg-white/10 dark:disabled:text-zinc-400 ${fanLabel ? 'px-3' : 'w-[34px]'}`}>
-                <Icon name="send" className={fanLabel ? 'size-3.5' : 'size-4'} />{fanLabel}
+                onClick={sendShown ? act.send : fanLabel ? addSend : add} disabled={sendShown ? s.sending : empty}
+                aria-label={sendShown || fanLabel ? undefined : t('Add the comment')}
+                className={`flex h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-proto-primary text-xs font-semibold text-proto-primary-fg transition-colors duration-200 ease-out disabled:bg-zinc-900/[.06] disabled:text-zinc-500 motion-reduce:transition-none dark:disabled:bg-white/10 dark:disabled:text-zinc-400 ${sendShown || fanLabel ? 'px-3' : 'w-[34px]'}`}>
+                {/* Typing, the foot's button adds; emptied with drafts waiting, it is Send n, as the row's pill is at rest. */}
+                <Icon name="send" className={sendShown || fanLabel ? 'size-3.5' : 'size-4'} />{sendShown ? sendLabel : fanLabel}
               </button>
             </div>
           </div>

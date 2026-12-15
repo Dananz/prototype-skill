@@ -77,7 +77,10 @@ export async function phoneComposerChecks({ proto, app, local, openPage, fail, s
     const after = await page.run(`(() => { const f = document.querySelector('[data-island] [data-shoot=whole-input]'); return { empty: !f.textContent.trim(), focused: document.activeElement === f } })()`)
     if (!after.empty) fail('a tap on the foot\'s add button did not add the draft')
     if (!after.focused) fail('a tap on the foot\'s add button took the focus from the box')
-    if (!await page.run(`document.querySelector('${footButton}')?.disabled === true`)) fail('adding a draft should leave the empty composer Send button disabled')
+    // Emptied with a draft waiting, the foot's button is Send 1 (not only once the box is left).
+    const footSend = await page.run(`(() => { const b = document.querySelector('${footButton}'); return b && { disabled: b.disabled, text: b.textContent.trim() } })()`)
+    if (!footSend || footSend.disabled || !/1/.test(footSend.text)) fail(`with a draft waiting, the focused composer's foot should offer Send 1: ${JSON.stringify(footSend)}`)
+    await page.screenshot(join(shots, 'phone-composer-foot-send.png'))
     const countAt = await page.run(`(() => { const r = document.querySelector('[data-shoot=island-open-top]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`)
     await page.touch('touchStart', [countAt]); await page.touch('touchEnd', [])
     await wait(600)
