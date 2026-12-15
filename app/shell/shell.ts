@@ -1935,7 +1935,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
 
     // Focus mode restyles the zone to cover the page; the mounted design stays put. On a phone
     // the variant pill takes a strip at the bottom of the stage, so it never covers the design;
-    // joined with the comment bar, the design runs under it (JOINED_ZONE).
+    // joined with the comment bar, the design ends at the comment bar's top (JOINED_ZONE).
     zone.className = st.focus ? 'fixed inset-0 z-[100] bg-white text-[13px] dark:bg-zinc-950' : `relative min-h-0 flex-1 ${!pillOn() ? '' : commentHost() || cardOn() ? JOINED_ZONE : 'max-sm:[--pill-h:calc(4.25rem+env(safe-area-inset-bottom))]'}`
     document.documentElement.style.overflow = st.focus ? 'hidden' : ''
 
@@ -2054,10 +2054,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   let pillKey = ''
   // On a phone with comments, the pill is the lower row of one bar with the comment bar: flush
   // with the screen's sides and foot, round at its top only, solid in the page's light or dark. The
-  // design runs under it, to the comment bar's height (--stage-b), unless the motion dock or the
-  // copy bar sits on the pill (data-dock, data-copy); the pill row folds away while
-  // the design scrolls down, and comes back on a scroll up or a tap on the bar (data-fold).
-  const JOINED_ZONE = 'max-sm:[--isl-h:57px] max-sm:[--pill-h:calc(3.25rem+var(--isl-h)+max(.5rem,env(safe-area-inset-bottom)))] max-sm:[&:not([data-dock],[data-copy])]:[--stage-b:calc(var(--isl-h)+max(.5rem,env(safe-area-inset-bottom)))]'
+  // design never runs under it: the stage ends at the comment bar's top, so nothing in the design
+  // hides behind the bar. The pill row folds away while the design scrolls down, and comes back on
+  // a scroll up or a tap on the bar (data-fold); folded, the comment bar drops to the foot and the
+  // stage follows it there (--stage-b), unless the motion dock or the copy bar sits on the pill
+  // (data-dock, data-copy).
+  const JOINED_ZONE = 'max-sm:[--isl-h:57px] max-sm:[--pill-h:calc(3.25rem+var(--isl-h)+max(.5rem,env(safe-area-inset-bottom)))] max-sm:[&[data-fold]:not([data-dock],[data-copy])]:[--stage-b:calc(var(--isl-h)+max(.5rem,env(safe-area-inset-bottom)))]'
   // Both pills, joined or floating, are in the page's light or dark.
   const ink = { btn: 'text-zinc-600 active:bg-zinc-900/5 dark:text-white/70 dark:active:bg-white/10', sep: 'bg-zinc-900/10 dark:bg-white/15', name: 'text-zinc-500 dark:text-white/70', n: 'text-zinc-400 dark:text-white/40', press: 'active:bg-zinc-900/5 dark:active:bg-white/10' }
   const pillBtn = `grid size-10 shrink-0 place-items-center rounded-full ${ink.btn}`
@@ -3156,7 +3158,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   }
   // The phone's bar folds to the comment bar while the design scrolls down, and comes back on a
   // scroll up, at the top, or a tap on the bar.
-  const fold = (on: boolean) => zone.toggleAttribute('data-fold', on)
+  // The stage's foot follows the comment bar, so a fold resizes the scroller and can clamp its
+  // scroll; that move is the fold's, not the user's, and is not read as a scroll up.
+  let foldedAt = 0
+  const fold = (on: boolean) => { if (zone.hasAttribute('data-fold') !== on) foldedAt = performance.now(); zone.toggleAttribute('data-fold', on) }
   const scrolledTo = new WeakMap<Element, number>()
   // A zoom moves the scroll too (zoomTo), which is not the design being scrolled.
   let zoomedAt = 0
@@ -3165,7 +3170,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (!el || !layers.contains(el) || !phoneMq.matches || !commentHost() || zone.matches('[data-dock], [data-copy], [data-preview-drawer-open]')) return
     const y = el.scrollTop, was = scrolledTo.get(el) ?? y
     scrolledTo.set(el, y)
-    if (performance.now() - zoomedAt < 300) return
+    if (performance.now() - zoomedAt < 300 || performance.now() - foldedAt < 350) return
     if (y - was > 4 && y > 40) fold(true)
     else if (was - y > 4 || y <= 0) fold(false)
   }, { capture: true, passive: true })
