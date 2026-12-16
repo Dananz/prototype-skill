@@ -403,3 +403,14 @@ test('fast paths keep optional skill bodies out of discovery and ordinary edits'
     assert.doesNotMatch(entry, /upstream|overrides|SKILL\.md/)
   }
 })
+
+test('inline sketches stay an opt-in fast path with host, contrast, and escalation guards', () => {
+  const read = file => readFileSync(join(repo, file), 'utf8')
+  const skill = read('SKILL.md')
+  const inline = read('references/inline.md')
+  assert.match(skill, /Quick inline sketch[\s\S]*references\/inline\.md/)
+  assert.match(inline, /Host capability gate/i)
+  assert.match(inline, /Default to the localhost app/i)
+  assert.match(inline, /Never pair a host `?\*-foreground`? token with a solid colored fill/i)
+  assert.match(inline, /Auto-promote immediately/i)
+})
