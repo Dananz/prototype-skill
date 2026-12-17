@@ -209,6 +209,8 @@ function Viewer({ protos, newer, designs }: { protos: Proto[]; newer: Flag; desi
   // The device and zoom sit in the middle of the header while a design is open, coming and going softly.
   const devOn = usePresence(full && !closing)
   const patch = (d: Partial<Device>) => setDevice(was => { const n = { ...was, ...d }; saveDevice(n); return n })
+  // A phone turned here is that prototype's: another one opens as it was designed.
+  useEffect(() => { setDevice(was => (was.turn ? { ...was, turn: false } : was)) }, [proto?.id])
   // The zoom last asked for, ahead of the render that draws it: a fast wheel or pinch sends several
   // steps between two renders, and each builds on the one before.
   const at = useRef(shown)

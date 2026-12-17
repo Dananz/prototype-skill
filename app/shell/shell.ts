@@ -300,6 +300,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // The device each layout stands for, and a phone prototype's, kept in this browser.
   for (const id of ['iphone-18-pro', 'ipad-pro-11', 'laptop', ...(() => { try { return JSON.parse(localStorage.getItem('proto-devices') || '[]') as string[] } catch { return [] } })()]) { const d = deviceById(id); if (d) wearDevice(d) }
   let phoneChoice: string | null = (() => { try { return localStorage.getItem('proto-phone-device') || null } catch { return null } })()
+  // The phone prototypes turned from the way they were designed (upright or on their side), by id, kept in this browser.
+  const phoneTurned: Record<string, boolean> = (() => { try { return JSON.parse(localStorage.getItem('proto-phone-turn') || '{}') || {} } catch { return {} } })()
   /** A layout now stands for this device, and shows it. */
   function pickDevice(id: string) {
     const d = deviceById(id)
@@ -1124,9 +1126,14 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     return true
   }
   // A phone prototype's screen: the device chosen on its placard, else the size it was designed at.
-  const phoneDevice = (proto: Proto) => deviceById(phoneChoice) ?? deviceAt(proto.screen[0], proto.screen[1])
-  const phoneScreen = (proto: Proto) => { const d = deviceById(phoneChoice); return d ? [d.w, d.h] : proto.screen }
-  const phoneSize = (proto: Proto) => { const [w, h] = phoneScreen(proto), d = phoneDevice(proto); return `style="width:${w + 20}px;height:${h + 20}px${d ? `;--screen-r:${d.r}px` : ''}"${d ? ` data-screen-r data-cutout="${d.cutout}"` : ''}` }
+  // A phone is on its side when it was designed so (wider than tall), unless turned here; its device is the same either way.
+  const phoneLand = (proto: Proto) => (proto.screen[0] > proto.screen[1]) !== !!phoneTurned[proto.id]
+  const phoneDevice = (proto: Proto) => deviceById(phoneChoice) ?? deviceAt(Math.min(...proto.screen), Math.max(...proto.screen))
+  const phoneScreen = (proto: Proto): [number, number] => {
+    const d = deviceById(phoneChoice), a = d ? d.w : Math.min(...proto.screen), b = d ? d.h : Math.max(...proto.screen)
+    return phoneLand(proto) ? [b, a] : [a, b]
+  }
+  const phoneSize = (proto: Proto) => { const [w, h] = phoneScreen(proto), d = phoneDevice(proto); return `style="width:${w + 20}px;height:${h + 20}px${d ? `;--screen-r:${d.r}px` : ''}"${d ? ` data-screen-r data-cutout="${d.cutout}"` : ''}${phoneLand(proto) ? ' data-land' : ''}` }
   // A phone's card holds the phone itself, so the phone scale can size it (see fit).
   const thumb = (proto: Proto, aspect: string) => proto.kind === 'phone'
     ? `<div data-thumb data-pthumb class="relative flex w-full items-center justify-center overflow-hidden bg-zinc-100 dark:bg-zinc-900 ${aspect}"><div inert class="pointer-events-none ${PHONE} [contain:layout_paint]" ${phoneSize(proto)}><div data-phone-screen class="h-full overflow-hidden"><div data-mount dir="ltr" class="h-full overflow-hidden"></div></div></div></div>`
@@ -1494,7 +1501,20 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       label: d?.name ?? t('As designed'), size: { w, h }, est: d?.est, now: deviceById(phoneChoice)?.id ?? null, sheet: false, only: 'phone',
       pick: pickPhoneDevice,
       designed: { w: proto.screen[0], h: proto.screen[1] },
+      turn: turnPhone, land: phoneLand(proto),
     }))
+  }
+  /** The phone prototype on screen turns upright or on its side, in place, so the design keeps its state. */
+  function turnPhone() {
+    const proto = cur()
+    if (!proto || proto.kind !== 'phone') return
+    if (phoneTurned[proto.id]) delete phoneTurned[proto.id]
+    else phoneTurned[proto.id] = true
+    remember('proto-phone-turn', JSON.stringify(phoneTurned))
+    st.scale = 0
+    pickPhoneDevice(phoneChoice)
+    const label = phoneLand(proto) ? t('Turn upright') : t('Turn on its side')
+    for (const b of root.querySelectorAll<HTMLElement>('[data-phone-turn]')) { b.setAttribute('aria-label', label); b.title = label }
   }
   /** The phone prototype on screen takes the device in place, so the design keeps its state. */
   function pickPhoneDevice(id: string | null) {
@@ -1506,9 +1526,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     for (const phone of root.querySelectorAll<HTMLElement>('[data-phone]')) {
       phone.style.width = `${w + 20}px`; phone.style.height = `${h + 20}px`
       phone.toggleAttribute('data-screen-r', !!d)
+      phone.toggleAttribute('data-land', phoneLand(proto))
       if (d) { phone.style.setProperty('--screen-r', `${d.r}px`); phone.setAttribute('data-cutout', d.cutout) }
       else { phone.style.removeProperty('--screen-r'); phone.removeAttribute('data-cutout') }
     }
+    root.querySelectorAll<HTMLElement>('[data-phone-placard]').forEach(paintPhonePlacard)
     fit()
   }
   // On a phone the stage runs under the comment bar and pill at its foot, which a fit must clear.
@@ -2280,7 +2302,14 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     ].join('')
     const layout = viewOk() ? menuSegs(t('Layout'), ORDER.map(s => `<button data-act="size:${s}:card" data-shoot="size-${s}" aria-label="${SIZES[s].name}" aria-pressed="${shownSize() === s}" class="grid place-items-center ${DARK_SEG(shownSize() === s)}">${ic(sizeIcon(s, s === 'tablet' && st.view.land), 'size-[18px]')}</button>`).join(''),
       viewOn() && st.view.size !== 'desktop' ? `<button data-act="turn" data-shoot="turn" aria-label="${st.view.land ? t('Turn upright') : t('Turn on its side')}" class="grid size-10 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white">${ic('rotate', 'size-5')}</button>` : '') : ''
-    const scale = p.kind === 'phone' || frameOn() ? menuSegs(frameOn() ? t('Zoom') : t('Scale'), SCALES.map(s => `<button data-act="scale:${s}" data-scale-seg="${s}" data-dark aria-pressed="${scaleNow() === s}" class="${DARK_SEG(scaleNow() === s)}">${s ? s + '%' : t('Fit')}</button>`).join('')) : ''
+    // A phone prototype turns upright or on its side here too: on a phone the placard above it is hidden.
+    const phoneTurn = p.kind === 'phone' && !frameOn() && st.place.view !== 'session'
+      ? `<button data-act="turn" data-shoot="phone-turn" data-phone-turn aria-label="${phoneLand(p) ? t('Turn upright') : t('Turn on its side')}" title="${phoneLand(p) ? t('Turn upright') : t('Turn on its side')}" class="grid size-10 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white">${ic('phone-rotate', 'size-5')}</button>` : ''
+    const segs = SCALES.map(s => `<button data-act="scale:${s}" data-scale-seg="${s}" data-dark aria-pressed="${scaleNow() === s}" class="${DARK_SEG(scaleNow() === s)}">${s ? s + '%' : t('Fit')}</button>`).join('')
+    // With the phone's turn beside it, the row drops its word so the sizes keep their room.
+    const scale = phoneTurn
+      ? `<div class="flex items-center gap-1 ps-1"><div role="group" aria-label="${t('Scale')}" class="flex min-w-0 flex-1 gap-0.5 rounded-full bg-zinc-900/[.05] p-0.5 dark:bg-white/[.06]">${segs}</div>${phoneTurn}</div>`
+      : p.kind === 'phone' || frameOn() ? menuSegs(frameOn() ? t('Zoom') : t('Scale'), segs) : ''
     return `<div data-scale-backdrop class="fixed inset-0 z-20"></div>
       <div data-card data-menu-card role="dialog" aria-label="${cardKind === 'layout' ? t('Layout') : t('Menu')}" class="${CARD_CLS}" style="transform-origin:0 0">${rows ? `<div class="space-y-px">${rows}</div>` : ''}${rows && (tools || layout || scale) ? MENU_LINE : ''}${tools ? `<div class="flex gap-1">${tools}</div>` : ''}${layout}${scale}</div>`
   }
@@ -2757,7 +2786,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       case 'scale': return setScale(Number(arg))
       // The device view: a size, the tablet turned (its zoom is the scale control's, above).
       case 'size': if (st.open === 'device') st.open = null; return pickSize(arg as Size)
-      case 'turn': return patchView({ land: !st.view.land, zoom: 0 })
+      case 'turn': return viewOn() ? patchView({ land: !st.view.land, zoom: 0 }) : turnPhone()
       case 'center': return setScale(0)
       case 'replay': return replayDesign()
       // The zoom pill: the chosen layout's zoom.

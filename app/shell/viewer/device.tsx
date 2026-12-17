@@ -9,8 +9,8 @@ import { rtl, t } from '../i18n'
 import { dims, ORDER, SIZES, sizeIcon, type Size } from '../view/sizes'
 import { Icon, SizeIcon, popup, useClosable } from './ui'
 
-/** zoom: 0 is Fit, else a percentage, 25 to 200. */
-export type Device = { size: Size; land: boolean; zoom: number }
+/** zoom: 0 is Fit, else a percentage, 25 to 200. turn: a phone prototype turned from the way it was designed. */
+export type Device = { size: Size; land: boolean; zoom: number; turn?: boolean }
 export const ZOOM_MIN = 25
 export const ZOOM_MAX = 200
 const SCALES = [0, 50, 75, 100]
@@ -28,7 +28,8 @@ export function loadDevice(): Device {
   return d
 }
 export function saveDevice(d: Device) {
-  try { localStorage.setItem(KEY, JSON.stringify(d)) } catch { /* this load only */ }
+  // A phone's turn is for the prototype on screen now, so it isn't kept: the next one opens as designed.
+  try { localStorage.setItem(KEY, JSON.stringify({ ...d, turn: undefined })) } catch { /* this load only */ }
 }
 /** A zoom (percent) kept to 25–200 %; within a point of Fit it is Fit (0). */
 export const clampZoom = (pct: number, fitPct: number) => {
@@ -48,7 +49,7 @@ const BTN = 'inline-flex h-7 items-center gap-1 rounded-lg px-1.5 text-[12px] fo
 const STEP = 'grid size-10 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white'
 
 /**
- * The bar's device control. phone: a phone prototype, which is its own screen: the zoom only.
+ * The bar's device control. phone: a phone prototype, which is its own screen: its turn and the zoom.
  * shown: the zoom the device is drawn at now (Fit's own when zoom is 0).
  */
 export function DeviceMenu({ device, set, shown, phone, open, setOpen, root, side = 'top' }: {
@@ -101,7 +102,16 @@ export function DeviceMenu({ device, set, shown, phone, open, setOpen, root, sid
                   )}
                 </div>
               )}
-              {!phone && <div className="mx-4 border-t border-black/[.06] dark:border-white/10" />}
+              {phone && (
+                <div className="p-1.5">
+                  <button type="button" data-turn onClick={() => set({ turn: !device.turn, zoom: 0 })}
+                    className="flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-start text-zinc-700 hover:bg-zinc-900/[.04] dark:text-zinc-300 dark:hover:bg-white/5">
+                    <SizeIcon name="rotate" className="size-4 text-zinc-500 dark:text-zinc-400" />
+                    <span className="flex-1">{t('Turn the phone')}</span>
+                  </button>
+                </div>
+              )}
+              <div className="mx-4 border-t border-black/[.06] dark:border-white/10" />
               <div className="px-3.5 pt-2.5 text-[11px] font-medium text-zinc-400">{t('Zoom')}</div>
               <div className="space-y-1.5 p-2">
                 <div className="flex gap-0.5 rounded-lg bg-zinc-900/[.04] p-0.5 dark:bg-white/[.06]">

@@ -74,7 +74,9 @@ export function Full({ screen, phone, device, dark, closing, onClosed, report, r
 }) {
   const talk = useTalk()
   const size: Size = phone ? 'phone' : device.size
-  const d = phone ? { w: phone[0], h: phone[1] } : dims(device.size, device.land)
+  // A phone prototype is on its side when designed so (wider than tall), unless the viewer turned it.
+  const land = !!phone && (phone[0] > phone[1]) !== !!device.turn
+  const d = phone ? (land ? { w: Math.max(...phone), h: Math.min(...phone) } : { w: Math.min(...phone), h: Math.max(...phone) }) : dims(device.size, device.land)
   const b = BEZEL[size]
   const W = d.w + 2 * b, H = d.h + 2 * b
   const area = useRef<HTMLDivElement>(null)
@@ -214,7 +216,7 @@ export function Full({ screen, phone, device, dark, closing, onClosed, report, r
         <div className="flex h-max min-h-full w-max min-w-full items-center justify-center" style={{ padding: PAD }}>
           {room && (
             <div ref={card} data-full-card className="shrink-0" style={{ width: W * z, height: H * z }}>
-              <div data-device-frame={size} className={shell} style={{ width: W, height: H, zoom: z }}>
+              <div data-device-frame={size} data-land={land ? '' : undefined} className={shell} style={{ width: W, height: H, zoom: z }}>
                 <div data-phone-screen={size === 'phone' ? '' : undefined} className={`relative bg-white dark:bg-zinc-950 ${screenCls}`}>
                   {/* The frame shown now comes first, and the one switched from after it, so React never moves a
                       frame (a moved frame reloads); the stacking puts the new one on top. */}
