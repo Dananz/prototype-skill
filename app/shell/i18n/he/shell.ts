@@ -128,6 +128,7 @@ export default {
   'As designed': 'כפי שעוצב',
   'Previous / next device': 'המכשיר הקודם / הבא',
   'Turn on its side': 'סובב לרוחב',
+  'Turn the phone': 'סובב את הטלפון',
   'Scale': 'קנה מידה',
   'Open this level': 'פתח רמה זו',
   'Choose one': 'בחר אחד',

@@ -86,6 +86,7 @@ Check `proto kit` and follow `references/current-match.md` through matching Curr
    proto skill --for design --print && proto up --name "<title>" --lang <en|he> && proto add <slug> --title "…" --ask "…" --variants "A:…,B:…" [--kind phone] [--screen WxH] --fonts
    ```
    (Preserve exploration count: user's count if given; else **5 for a screen or a flow**, 3 for a component/section, 2 for a binary choice.)
+   (`--kind phone`: `--screen` is the size it opens at, portrait unless the app is landscape-first. The reviewer can turn the phone either way, so every phone variant lays out from its screen's own size (measure its own root with a `ResizeObserver`, wider than tall = landscape), never one fixed orientation.)
    - Send the direct link immediately for live review. Keep the same URL for the first line of the final answer.
    - Do **not** `cat meta.ts` or `cat A.tsx`—paths and `brief <path>` are already printed.
 
