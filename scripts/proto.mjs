@@ -2457,6 +2457,10 @@ function printBatch(dir, b) {
   printBatchContext(dir, live)
   if (live.some(c => c.target && !c.action)) console.log(`\nSee one as the user saw it (their page size, the way to it opened, beside their pictures): proto shoot --pin ${b.id}/<n>`)
   console.log(`\nReply to all at once: proto reply ${b.id} 1 "…" 2 "…" … --done   (or ${b.id}/<n> "…" for one, ${b.id} "…" for the batch). Each reply: one line, at most 10 words, no values unless asked.\n`)
+  // The prototype these are on, or the app when they are on several.
+  const s = readSession(dir), slugs = new Set(live.filter(c => !c.from).map(c => String(c.route).split('/')[0]))
+  const link = linkFor(s?.url || s?.localUrl, slugs.size === 1 ? [...slugs][0] : '')
+  if (link) console.log(`Link for your final answer: ${link}\n`)
 }
 
 // proto intake set <file|->  |  proto intake [status]  |  proto intake clear

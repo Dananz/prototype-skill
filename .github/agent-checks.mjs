@@ -89,6 +89,18 @@ test('comments taken by a dead generic agent are recovered once', () => fixture(
   assert.doesNotMatch(call(['inbox', '--session', 'thread'], env).stdout, /taken earlier by a session that ended/)
 }))
 
+test('inbox prints the direct link the final answer needs', () => fixture(({ call, session }) => {
+  const dir = session('thread')
+  writeFileSync(join(dir, 'session.json'), JSON.stringify({ id: 'p-0000test', localUrl: 'http://example.test/app/' }))
+  const send = (id, routes) => {
+    mkdirSync(join(dir, '.proto/inbox/new', id), { recursive: true })
+    writeFileSync(join(dir, '.proto/inbox/new', id, 'batch.json'), JSON.stringify({ id, theme: 'light', comments: routes.map((route, i) => ({ n: i + 1, route, text: 'Bigger' })) }))
+    return call(['inbox', '--session', 'thread']).stdout
+  }
+  assert.match(send('one', ['home/A', 'home/B']), /^Link for your final answer: http:\/\/example\.test\/app\/home\?c=thread$/m)
+  assert.match(send('two', ['home/A', 'cart/A']), /^Link for your final answer: http:\/\/example\.test\/app\/\?c=thread$/m)
+}))
+
 test('reply attribution follows the active agent and explicit overrides', () => fixture(({ call, session }) => {
   const dir = session('thread')
   const batch = join(dir, '.proto/inbox/taken/test-batch/batch.json')
