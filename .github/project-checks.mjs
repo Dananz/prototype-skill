@@ -2,7 +2,7 @@
 // prototypes it makes, and is listed in its registry. CLI only, no install, browser or server.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +18,7 @@ export function projectFixture(fn) {
   // HOME too: the global index of apps (~/.prototypes) stays the temporary project's.
   const env = { ...process.env, PROTO_NO_UPDATE: '1', PROTO_NO_GC: '1', HOME: project, USERPROFILE: project }
   identityVars.forEach(k => delete env[k])
-  const call = (args, extra = {}) => spawnSync(process.execPath, [join(skill, 'scripts/proto.mjs'), ...args, '--project', project], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 20_000 })
+  const call = (args, extra = {}, at = project) => spawnSync(process.execPath, [join(skill, 'scripts/proto.mjs'), ...args, '--project', at], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 20_000 })
   const app = appOf(project)
   const json = f => JSON.parse(readFileSync(join(app, f), 'utf8'))
   try { return fn({ project, app, call, json }) } finally { rmSync(project, { recursive: true, force: true }) }
@@ -31,6 +31,20 @@ test('up creates one project app and registers the session', () => projectFixtur
   assert.match(json('session.json').id, /^p-[0-9a-f]{8}$/)
   assert.ok(json('.proto/sessions.json').one.createdAt)
   assert.equal(existsSync(join(project, '.prototypes', 'one')), false)
+}))
+
+// Windows can name a folder two ways (C:\Users\THEARC~1 is C:\Users\The Arc). Vite serves files by the
+// long name and refuses a project it was given by the short one, so the page never renders.
+test('a project given by its Windows short name is used by its long one', { skip: process.platform !== 'win32' }, t => projectFixture(({ project, call, json, app }) => {
+  const short = spawnSync('cmd', ['/d', '/c', 'for %I in (.) do @echo %~sI'], { cwd: project, encoding: 'utf8' }).stdout.trim()
+  if (!/~\d/.test(short)) return t.skip('this drive keeps no short names')
+  const long = realpathSync.native(project)
+  ok(call(['up', '--session', 'one', '--no-serve'], {}, short))
+  assert.equal(json('session.json').project, long)
+  // An app made before short names were expanded kept the one it was given.
+  writeFileSync(join(app, 'session.json'), JSON.stringify({ ...json('session.json'), project: short }))
+  ok(call(['up', '--session', 'one', '--no-serve'], {}, short))
+  assert.equal(json('session.json').project, long)
 }))
 
 test('a second session joins the same app', () => projectFixture(({ call, json }) => {
