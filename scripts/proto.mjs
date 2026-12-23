@@ -783,7 +783,8 @@ function addFiles() {
   for (const k of drop) delete head[k]
   const meta = { ...head, variants: { ...variants, ...added } }
   // How many directions it was started with: the page's More variants asks for that many again.
-  if (!existsSync(metaFile) && !meta.count && Object.keys(meta.variants).length) meta.count = Object.keys(meta.variants).length
+  const isNew = !existsSync(metaFile)
+  if (isNew && !meta.count && Object.keys(meta.variants).length) meta.count = Object.keys(meta.variants).length
   writeWhole(metaFile, `// Prototype: ${String(meta.title).replace(/[\r\n\u2028\u2029]+/g, ' ')}. Variant files are named by their letter; names live here.\nexport default ${JSON.stringify(meta, null, 2)}\n`, scratchOf(dir))
   if (flags.design !== undefined) joinDesign(dir, String(flags.design), slug, typeof flags.flow === 'string' ? flags.flow : null)
   // The parent learns where its slot is held; a pointer already set there is kept.
@@ -801,9 +802,13 @@ function addFiles() {
   }
   console.log(`${pdir}: ${Object.keys(meta.variants).map(id => `${id}.${kit.ext}`).join(' ') || 'no variants'}`)
   console.log(`brief ${join(dir, '.proto', 'briefs', `${slug}.json`)}`)
-  if (s.url) console.log(linkFor(s.url, slug))
   if (kit.slot && typeof meta.from === 'string' && meta.from.includes('/') && !meta.slot && !meta.referenceOnly) console.log(`assignment needed: if these variants replace part of ${meta.from}, wrap that element in <Slot> and connect ${slug} with --from ${meta.from} --slot <id> before presenting them. Use --reference-only only for a separate design that uses the parent as a reference.`)
   if (flags.fonts) { console.log(''); fonts(!!flags.hebrew || s.lang === 'he') }
+  // Last, where a long chained output can't bury it: agents held the link back until the build was over.
+  if (s.url) {
+    if (isNew) console.log('\nSEND THIS LINK NOW, before any other work, in a message the user sees mid-turn (T3 Code: send_to_user):')
+    console.log(linkFor(s.url, slug))
+  }
   return slug
 }
 

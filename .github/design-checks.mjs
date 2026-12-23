@@ -20,6 +20,21 @@ function withHome(fn) {
   })
 }
 
+// Buried above the font list, the link reached the user only when the build was over.
+test('add ends with the direct link, and says to send it when the prototype is new', () => projectFixture(({ app, call }) => {
+  const up = (...a) => call([...a, '--session', 'one'])
+  ok(up('up', '--no-serve'))
+  const file = join(app, 'session.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), url: 'http://example.test/' }))
+  const last = r => { ok(r); return r.stdout.trim().split('\n').slice(-2) }
+  const [cue, link] = last(up('add', 'home', '--variants', 'A:One,B:Two', '--fonts'))
+  assert.match(cue, /^SEND THIS LINK NOW\b.*send_to_user/)
+  assert.match(link, /^http:\/\/example\.test\/home\?c=\S+$/)
+  const more = up('add', 'home', '--variants', 'C:Three')
+  assert.equal(last(more)[1], link)
+  assert.doesNotMatch(more.stdout, /SEND THIS LINK/)
+}))
+
 test('design makes a design from a variant', () => withHome(({ app, run }) => {
   ok(run('design', 'home/C', '--title', 'Acme'))
   const d = designOf(app, 'acme')
