@@ -19,7 +19,7 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
    - **If it already prints `persistent listener (...); listening` (or an active background wait) → keep it active; do NOT read `references/listener.md`, do NOT run `proto inbox --reconcile`, and never add polling, a second listener, or a helper thread.**
 5. **Send the link twice, as one clickable Markdown link.** Copy the direct URL from the last line of `proto add` unchanged, including `?c=`. Omit dashboard and unrelated URLs.
    - **Now:** the moment `proto add` returns for a new prototype, in every flow, your next action is sending the link, before the listener, brief, screenshots or code. The user watches the variants fill in live. Use the host's tool for showing a message mid-turn if it has one (T3 Code: `send_to_user`; load it if deferred), since text between tool calls can collapse. Otherwise write a message that holds only the link and one short line.
-   - **Again:** start the final answer for every new or updated prototype with it, even if you sent it earlier. For follow-up edits, reuse the existing direct URL.
+   - **Again:** start the final answer for every new or updated prototype with it, even if you sent it earlier. For follow-up edits, reuse the existing direct URL; `proto inbox` prints it as `Link for your final answer:`.
 6. **Visual/interaction QA uses `proto shoot` only:** Use `proto shoot <route> [--click "<css>"] [--state <id>] [--size WxH] [--theme dark]` to test clicks, toggles, forms, and layouts (<1 s). **Never** launch Playwright/Puppeteer MCP, probe local ports, `rg scripts/`, or read unrelated memory/team files during a prototype run.
 
 ## Live options on the canvas
