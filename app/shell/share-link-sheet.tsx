@@ -202,13 +202,14 @@ function AskFix({ review, on, open, setOpen }: { review: Review; on?: { proto: s
   )
 }
 
-export function ReviewBox({ review, blocked, on, children }: { review: Review; blocked: boolean; on?: { proto: string; variant: string }; children?: ReactNode }) {
+/** What a review found. capped: a long list scrolls in itself, so the buttons under it stay in sight. */
+export function ReviewBox({ review, blocked, on, capped = false, children }: { review: Review; blocked: boolean; on?: { proto: string; variant: string }; capped?: boolean; children?: ReactNode }) {
   // While the owner writes to the agent, its Send is the one action: Back and Create anyway wait.
   const [asking, setAsking] = useState(false)
   return (
     <div data-link-review className={`space-y-2 rounded-xl p-3 text-xs ${blocked ? 'bg-rose-500/10 text-rose-800 dark:text-rose-200' : 'bg-amber-500/10 text-amber-900 dark:text-amber-100'}`}>
       <p className="flex items-center gap-2 font-medium"><Icon name="warning" className="size-4" />{blocked ? t('This can’t be shared yet') : t('Check before it goes out')}<span className="ms-auto font-normal tabular-nums opacity-70">{t('{size} MiB', { size: review.sizeMiB })}</span></p>
-      <ul className="list-disc space-y-1 ps-5">
+      <ul className={`list-disc space-y-1 ps-5 ${capped ? 'max-h-[30dvh] overflow-y-auto overscroll-contain' : ''}`}>
         {review.block.map((b, i) => <li key={`b${i}`}>{b.message}{b.where && <code dir="ltr" className="ms-1 break-all rounded bg-black/5 px-1 font-mono text-[11px] dark:bg-white/10">{b.where}</code>}</li>)}
         {review.notes.map((n, i) => <li key={`n${i}`}>{n}</li>)}
       </ul>
@@ -634,6 +635,9 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
   const noHost = !!listed && !listed.host
   // Signed out of the host: the New link view is the sign-in step (Your links still list and update).
   const gated = !noHost && (mustSignIn(owner) || mustWait(owner))
+  const reviewed = step?.phase === 'review' || step?.phase === 'blocked' ? step.review : undefined
+  const reviewRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (reviewed) reviewRef.current?.focus() }, [reviewed])
   const mine = listed?.shares ?? []
   const big = all.length > VIRTUAL_THRESHOLD
   const busy = step?.phase === 'busy'
@@ -746,18 +750,6 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
         <h3 className={SECTION}>{t('Message for viewers')}</h3>
         <MessageField value={message} onChange={setMessage} />
       </section>
-      {(step?.phase === 'review' || step?.phase === 'blocked') && step.review && (
-        <ReviewBox review={step.review} blocked={step.phase === 'blocked'} on={startKey ? { proto: startProto, variant: startVariant } : undefined}>
-          <div className="flex justify-end gap-1">
-            <button type="button" onClick={() => setStep(null)} className={TEXT_BTN}>{t('Back')}</button>
-            {step.phase === 'review' && <button type="button" data-link-anyway onClick={() => void create(true)} className={PRIMARY_BTN}>{t('Create link anyway')}</button>}
-          </div>
-        </ReviewBox>
-      )}
-      {step?.phase === 'down' && (
-        <p data-link-error role="alert" className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100"><Icon name="warning" className="mt-0.5 size-4" /><span className="min-w-0 flex-1">{t('Can’t reach the share host. Ask Claude to share again (it starts the host), then retry.')}</span></p>
-      )}
-      {step?.phase === 'error' && <p data-link-error role="alert" className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">{step.error}</p>}
     </fieldset>
   )
 
@@ -791,15 +783,33 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
     : noHost ? <NoHost busy={loading} onRetry={() => void load()} cmd={listed?.setup || 'proto share setup'} />
     : tab === 'new' ? newView : mineView
 
+  // What Create link came back with is said in the footer, where it was pressed: under the list, which
+  // can be thousands of pixels long, the press looked like it did nothing. A review takes the place of
+  // the Create link row and the focus, since the button pressed is gone.
   const footer = !listed || noHost ? null : tab === 'mine' || (gated && !made) ? null : made ? (
     <div className="flex items-center justify-end gap-1">
       <button type="button" onClick={() => setMade(null)} className={TEXT_BTN}>{t('Make another link')}</button>
       <button type="button" onClick={() => toTab('mine')} className={TEXT_BTN}>{t('Your links')}</button>
     </div>
+  ) : reviewed ? (
+    <div ref={reviewRef} tabIndex={-1} className="outline-none">
+      <ReviewBox review={reviewed} blocked={step?.phase === 'blocked'} on={startKey ? { proto: startProto, variant: startVariant } : undefined} capped>
+        <div className="flex justify-end gap-1">
+          <button type="button" data-link-back onClick={() => setStep(null)} className={TEXT_BTN}>{t('Back')}</button>
+          {step?.phase === 'review' && <button type="button" data-link-anyway onClick={() => void create(true)} className={PRIMARY_BTN}>{t('Create link anyway')}</button>}
+        </div>
+      </ReviewBox>
+    </div>
   ) : (
-    <div className="flex items-center gap-3">
-      <p role="status" className={`min-w-0 flex-1 truncate ${SMALL}`}>{busy ? <span className="inline-flex items-center gap-1.5"><Spinner />{t('Building and uploading…')}</span> : order.length ? `${tn(order.length, '{n} variant', '{n} variants')} · ${tn(protosIn, '{n} prototype', '{n} prototypes')}` : t('Pick at least one variant')}</p>
-      <button type="button" data-link-create disabled={!order.length || busy || step?.phase === 'blocked'} onClick={() => void create(false)} className={PRIMARY_BTN}><Icon name="link-simple" className="size-4" />{t('Create link')}</button>
+    <div className="space-y-3">
+      {step?.phase === 'down' && (
+        <p data-link-error role="alert" className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100"><Icon name="warning" className="mt-0.5 size-4" /><span className="min-w-0 flex-1">{t('Can’t reach the share host. Ask Claude to share again (it starts the host), then retry.')}</span></p>
+      )}
+      {step?.phase === 'error' && <p data-link-error role="alert" className="max-h-[30dvh] overflow-y-auto overscroll-contain rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">{step.error}</p>}
+      <div className="flex items-center gap-3">
+        <p role="status" className={`min-w-0 flex-1 truncate ${SMALL}`}>{busy ? <span className="inline-flex items-center gap-1.5"><Spinner />{t('Building and uploading…')}</span> : order.length ? `${tn(order.length, '{n} variant', '{n} variants')} · ${tn(protosIn, '{n} prototype', '{n} prototypes')}` : t('Pick at least one variant')}</p>
+        <button type="button" data-link-create disabled={!order.length || busy} onClick={() => void create(false)} className={PRIMARY_BTN}><Icon name="link-simple" className="size-4" />{t('Create link')}</button>
+      </div>
     </div>
   )
 

@@ -92,7 +92,7 @@ const elsewhereRows = () => [
   { id: 'h6c2mv', title: 'Pricing page', project: 'marketing-site', elsewhere: true, scope: { protos: [], start: '' }, version: 2, publishedAt: iso(9 * 86400e3), host: 'Smoke',
     link: 'https://prtype.dev/h6c2mv', changed: false, comments: { total: 0, new: 0 }, live: true, views: 3, viewers: [] },
 ]
-const stub = { offers: {}, offerTakes: [], offerDismissed: [], disabled: {}, removed: [], owner: OWNER_OUT, hereVersion: 2, publish: [], update: [], signin: 0, publishRefuse: false, publishDelay: 0 }
+const stub = { offers: {}, offerTakes: [], offerDismissed: [], disabled: {}, removed: [], owner: OWNER_OUT, hereVersion: 2, publish: [], update: [], signin: 0, publishRefuse: false, publishAnswer: null, publishDelay: 0 }
 const answer = (name, body) => {
   if (name === 'owner') return [200, stub.owner]
   if (name === 'signin') { stub.signin++; return [200, { url: `${local}__claim-test?claim=abc` }] }
@@ -102,6 +102,7 @@ const answer = (name, body) => {
   if (name === 'publish') {
     stub.publish.push(body)
     if (stub.publishRefuse) return [409, { code: 'sign_in', error: 'Sign in with GitHub first.' }]
+    if (stub.publishAnswer) return stub.publishAnswer
     if (!body.yes) return [200, { ok: false, needsYes: true, review: { sizeMiB: 1.4, block: [], notes: ['One design loads a font from the internet.'] } }]
     return [200, { ok: true, link: 'https://prtype.dev/x7c4hq', share: { id: 'x7c4hq', title: 'Share link', version: 1 } }]
   }
@@ -379,8 +380,73 @@ async function main() {
   await page.locator('[data-shoot=menu]').click()
   await page.locator('[data-menu-card] [data-act=share-link]').click()
   await page.locator('[data-share-link][data-phone]').waitFor()
-  ok(await page.locator('[data-share-link] [data-link-message]').count() === 1, 'phone: the sheet\'s drawer has the message field')
+  await page.locator('[data-share-link] [data-link-message]').waitFor()
+  ok(true, 'phone: the sheet\'s drawer has the message field')
   await context.close()
+
+  // 8b. A session with many prototypes: what Create link came back with is in sight at once, with its
+  // buttons, wherever the list is scrolled. Under the list, the press looked like it did nothing.
+  const fillers = Array.from({ length: 30 }, (_, i) => join(app, 'src/protos', `filler-${i + 1}`))
+  for (const [i, dir] of fillers.entries()) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'A.tsx'), 'export default function A() { return <main>Filler</main> }\n')
+    writeFileSync(join(dir, 'meta.ts'), `export default ${JSON.stringify({ title: `Prototype ${i + 1}`, variants: { A: 'One' } }, null, 2)}\n`)
+  }
+  // Listed before a page opens: the server reloads open pages for new prototypes, which would close the sheet.
+  for (const end = Date.now() + 20_000; !(await (await fetch(`${local}src/registry.ts`)).text()).includes('filler-30/meta'); await sleep(200)) if (Date.now() > end) throw new Error('the new prototypes were not picked up')
+  // In the window and on top: what a finger there would press.
+  const inSight = selector => page.evaluate(s => {
+    const e = document.querySelector(`[data-share-link] ${s}`)
+    if (!e) return false
+    const r = e.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    return r.top >= 0 && r.bottom <= innerHeight && !!hit && (e === hit || e.contains(hit))
+  }, selector)
+  const notes = ['The share includes real screens of your product (share-link/A). Anyone with the link will see them.', 'Its source goes with the page, so anyone with the link can fork it and read the code. --no-fork leaves the source out.']
+  const review = (n, block = []) => ({ sizeMiB: 1, block, notes: Array.from({ length: n }, (_, i) => notes[i % 2]) })
+  const secret = { message: 'The share contains what looks like a secret (key or token). Remove it from the prototype and share again.', where: 'const key = "sk-a…"' }
+  const phoneSize = { width: 390, height: 844, phone: true }
+  for (const [query, size, name] of [['theme=dark&lang=he', phoneSize, 'phone-he-dark'], ['theme=light', { ...phoneSize, dark: false }, 'phone-light'], ['theme=light', { dark: false }, 'desktop-light']]) {
+    ;({ page, context } = await newPage(`share-link/A?${query}`, size))
+    await page.locator(size.phone ? '[data-shoot=menu]' : '[data-shoot=more]').click()
+    await page.locator(`${size.phone ? '[data-menu-card] ' : ''}[data-act=share-link]`).click()
+    await page.locator('[data-share-link] [data-link-proto=filler-30]').waitFor({ state: 'attached' })
+    ok(await page.evaluate(() => { const e = document.querySelector('[data-link-scroll]'); return e.scrollHeight > e.clientHeight * 1.5 }), `${name}: the list is longer than the sheet`)
+    const create = async (answered, selector) => {
+      stub.publishAnswer = answered
+      await page.locator('[data-share-link] [data-link-create]').click()
+      await page.locator(`[data-share-link] ${selector}`).first().waitFor({ state: 'attached' })
+      await sleep(300)
+    }
+    await create([200, { ok: false, needsYes: true, review: review(2) }], '[data-link-anyway]')
+    await shot(page, `sheet-review-${name}`)
+    ok(await inSight('[data-link-review]') && await inSight('[data-link-anyway]'), `${name}: the review and Create link anyway are in sight`)
+    ok(await page.evaluate(() => document.activeElement?.contains(document.querySelector('[data-link-review]')) && document.activeElement !== document.body), `${name}: the focus goes to the review`)
+    // A change to the picks drops the review: it was of the picks before.
+    await page.locator('[data-share-link] [data-link-remove="share-link/B"]').click()
+    ok(await page.locator('[data-share-link] [data-link-review]').count() === 0 && await inSight('[data-link-create]'), `${name}: another pick puts Create link back`)
+    // Many findings scroll in their own list; the buttons stay.
+    await create([200, { ok: false, needsYes: true, review: review(24) }], '[data-link-anyway]')
+    ok(await inSight('[data-link-anyway]'), `${name}: a long review keeps Create link anyway in sight`)
+    await shot(page, `sheet-review-long-${name}`)
+    await page.locator('[data-share-link] [data-link-back]').click()
+    await create([422, { ok: false, blocked: true, review: review(0, [secret]) }], '[data-link-review]')
+    ok(await inSight('[data-link-review]') && await inSight('[data-link-back]') && await page.locator('[data-share-link] [data-link-anyway]').count() === 0, `${name}: a blocked share says why in sight, with no way to send it`)
+    await shot(page, `sheet-blocked-${name}`)
+    await page.locator('[data-share-link] [data-link-back]').click()
+    await create([500, { error: 'The build failed: share-link/A.tsx has a syntax error.' }], '[data-link-error]')
+    ok(await inSight('[data-link-error]') && await inSight('[data-link-create]'), `${name}: an error is in sight, with Create link to try again`)
+    await shot(page, `sheet-error-${name}`)
+    await create([503, { error: 'down', code: 'host_down' }], '[data-link-error]')
+    ok(await inSight('[data-link-error]'), `${name}: a host that is away is said in sight`)
+    // And through: the review, Create link anyway, the link.
+    await create([200, { ok: false, needsYes: true, review: review(2) }], '[data-link-anyway]')
+    stub.publishAnswer = null
+    await page.locator('[data-share-link] [data-link-anyway]').click()
+    await page.locator('[data-share-link] [data-link-made]').waitFor()
+    ok(stub.publish.at(-1).yes === true, `${name}: Create link anyway makes the link`)
+    await context.close()
+  }
+  for (const dir of fillers) rmSync(dir, { recursive: true, force: true })
 
   // 9. The viewer: a share of the session built for real, served here, its host answered here.
   const { buildShare } = await import(pathToFileURL(join(app, 'share', 'build.mjs')).href)
