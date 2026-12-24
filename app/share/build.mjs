@@ -121,7 +121,9 @@ export async function buildShare({ sessionDir, scope, info, localOnly = false })
       const templateHtml = readFileSync(join(cacheDir, 'template.html'), 'utf8')
       const reportData = JSON.parse(readFileSync(join(cacheDir, 'report.json'), 'utf8'))
       const files = JSON.parse(readFileSync(join(cacheDir, 'files.json'), 'utf8'))
-      return finalize(templateHtml, reportData, files, started)
+      // The key covers this app's files; a project component the build took in may have changed since.
+      const built = statSync(join(cacheDir, 'template.html')).mtimeMs
+      if (reportData.projectImports.every(f => statSync(join(reportData.projectRoot ?? session.project, f)).mtimeMs <= built)) return finalize(templateHtml, reportData, files, started)
     } catch { /* corrupt cache, rebuild */ }
   }
 
