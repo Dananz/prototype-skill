@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { runsElsewhere } from '../app/project-code.mjs'
-import { aboutComponent, appOfFile, appsOf, namesFor } from './code-design.mjs'
+import { aboutComponent, appOfFile, appsOf, inProject, namesFor } from './code-design.mjs'
 import { keyOf } from './design-md.mjs'
 import { projectApp } from './project.mjs'
 
@@ -20,9 +20,10 @@ export function declarations(meta, id) {
 
 export function planned(project, app, catalog) {
   const root = join(projectApp(project), 'src', 'protos'), entries = []
-  if (!existsSync(root)) return entries
+  if (!inProject(project, root)) return entries
   // mergeCatalog keeps the last plan per name. Use slug order on every filesystem.
   for (const slug of readdirSync(root).sort()) {
+    if (!inProject(project, join(root, slug, 'meta.ts'))) continue
     let meta
     try { meta = JSON.parse(readFileSync(join(root, slug, 'meta.ts'), 'utf8').replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, '')) } catch { continue }
     const id = meta?.picked
@@ -32,6 +33,7 @@ export function planned(project, app, catalog) {
       const folder = join(root, slug), full = resolve(folder, e.file)
       // A variant can outlive the file or export it used. Never suggest a broken import.
       try {
+        if (!inProject(project, full)) continue
         const entry = component(folder, e.file, e.name, true)
         entries.push({ ...entry, file: slash(relative(project, full)), use: e.use, status: 'planned', from: `${slug}/${id}` })
       } catch { continue }

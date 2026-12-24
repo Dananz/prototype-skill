@@ -17,6 +17,7 @@ import { sketchSmoke } from './sketch-smoke.mjs'
 import { optionalExtras } from './optional-extras.mjs'
 import { designKit } from './design-kit.mjs'
 import { builtChecks } from './built-checks.mjs'
+import { catalogChecks } from './catalog-checks.mjs'
 import { projectCodeChecks } from './project-code-checks.mjs'
 import { speedChecks } from './speed-checks.mjs'
 import { commentParentChecks } from './comment-parent-checks.mjs'
@@ -92,7 +93,7 @@ const base = process.env.RUNNER_TEMP || tmpdir()
 const scratch = mkdtempSync(join(base, 'proto-smoke-run-'))
 // The project is reached through a link, as /tmp is on macOS: the app must still serve its files.
 const real = join(scratch, 'proto-smoke')
-const project = join(scratch, 'proto-smoke-link')
+const project = join(scratch, process.argv.includes('--catalog-only') ? 'Kestrel' : 'proto-smoke-link')
 const keepShots = join(base, 'proto-shots')
 const app = join(project, '.prototypes', '_project')
 mkdirSync(real, { recursive: true })
@@ -236,7 +237,7 @@ async function inPage(url, expression) {
   try { return await page.run(expression) } finally { page.close() }
 }
 
-const out = proto(['up', '--name', process.argv.includes('--built-only') ? 'Kestrel' : 'Smoke'])
+const out = proto(['up', '--name', (process.argv.includes('--built-only') || process.argv.includes('--catalog-only')) ? 'Kestrel' : 'Smoke'])
 const local = (out.match(/^local (\S+)/m) || out.match(/^url (\S+)/m) || [])[1]
 if (!local || !await answers(`${local}__proto/status`)) fail(`the server does not answer at ${local}`)
 let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
@@ -246,6 +247,12 @@ let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
 // the server to close an idle kept-alive socket without fetch noticing.
 // A focused run uses the same real browser/server harness as the full suite.
 const postJson = (path, body) => fetch(`${local}__proto/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+if (process.argv.includes('--catalog-only')) {
+  await catalogChecks({ proto, project, local, openPage, fail, before: process.argv.includes('--before'), keepShots })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
 if (process.argv.includes('--built-only')) {
   await builtChecks({ proto, app, project, local, openPage, postJson })
   proto(['rm', '--all'])
@@ -2161,6 +2168,10 @@ await designKit({ proto, app, project, local, fail })
 await projectCodeChecks({ proto, app, project, local, fail, openPage })
 await speedChecks({ proto, app, openPage, fail })
 await builtChecks({ proto, app, project, local, openPage, postJson })
+
+// A clean catalog keeps the import counts independent of every preceding smoke fixture.
+const catalogRun = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--catalog-only'], { stdio: 'inherit', timeout: 300_000 })
+if (catalogRun.status !== 0) fail('component catalog and Inspect')
 
 proto(['stop'])
 for (let i = 0; i < 40 && await answers(`${local}__proto/status`); i++) await new Promise(r => setTimeout(r, 250))

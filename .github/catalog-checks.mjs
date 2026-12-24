@@ -1,0 +1,197 @@
+import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const card = `import { useState } from 'react'
+export function ReleaseCard({ title = 'Release 2.8' }) {
+  const [live, publish] = useState(false)
+  return <article data-release dir="ltr" style={{ width:'min(336px, 100%)', padding:22, background:'#fff', color:'#19232e', border:'1px solid #dce1e5', borderRadius:16, boxShadow:'0 6px 20px #19232e0a', fontFamily:'Arial, sans-serif', fontSize:14 }}>
+    <div style={{display:'flex', alignItems:'center', justifyContent:'space-between'}}>
+      <strong style={{fontSize:19, letterSpacing:'-0.5px'}}>{title}</strong>
+      <span style={{background:'#e3f6ef', color:'#087455', padding:'4px 9px', fontSize:12, borderRadius:20}}>{live ? 'Live' : 'Ready'}</span>
+    </div>
+    <p style={{margin:'6px 0 20px', color:'#62707f'}}>Production · 12 changes</p>
+    <div style={{display:'flex', gap:12}}>
+      <button data-publish style={{background:'#087455', color:'white', padding:'10px 18px', fontWeight:600, lineHeight:'20px', borderRadius:9}} onClick={() => publish(!live)}>{live ? 'Roll back' : 'Publish'}</button>
+      <button data-review style={{padding:'10px 14px', border:'1px solid #dce1e5', borderRadius:9}}>Review</button>
+    </div>
+  </article>
+}`
+const wait = ms => new Promise(r => setTimeout(r, ms))
+export async function catalogChecks({ proto, project, local, openPage, fail, before, keepShots }) {
+  const put = (path, body) => { const f = join(project, path); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, body) }
+  put('src/ui/ReleaseCard.tsx', card)
+  put('src/theme.css', ':root { --color-brand: #087455; --color-ink: #19232e; --color-line: #dce1e5; --color-paper: #ffffff; --color-muted: #62707f; --radius-card: 16px; }')
+  put('src/Releases.tsx', "import { ReleaseCard } from './ui/ReleaseCard'")
+  put('src/Overview.tsx', "import { ReleaseCard as Card } from './ui/ReleaseCard'")
+  put('src/ui/Failure.tsx', 'export function Failure() { throw Error("missing provider") }')
+  put('src/ui/Toggle.tsx', 'export function Toggle({checked, onChange}) { return <button data-switch onClick={() => onChange(!checked)}>{String(checked)}</button> }')
+  put('src/ui/Empty.tsx', 'export default function Empty() { return null }')
+  put('src/ui/Alert.tsx', 'export function Alert() { throw Error("needs provider") }')
+  put('.prototypes/_design/copies/Alert.tsx', 'export function Alert() { return <div data-copy-preview>Alert</div> }')
+  put('.prototypes/_design/DESIGN.md', '## Components\n\n- **Alert**: `@src/ui/Alert.tsx`\n  - Prototypes: copied\n  - Copy: `copies/Alert.tsx`\n- **Toggle**: `@src/ui/Toggle.tsx`\n  - Props: `checked`, `onChange`\n- **Empty**: `@src/ui/Empty.tsx`\n- **Failure**: `@src/ui/Failure.tsx`\n')
+  put('DESIGN.md', '## Components\n\n- **ReleaseCard**: `@src/ui/ReleaseCard.tsx`\n  - Export: `ReleaseCard`\n  - Props: `title`\n')
+  proto(['add', 'releases', '--title', 'Releases', '--variants', 'A:Overview,B:Timeline'])
+  const screen = `import { ReleaseCard } from '@project/src/ui/ReleaseCard'
+export default function Overview() {
+  return <main dir="ltr" style={{background:'#f5f7f8',color:'#19232e',minHeight:'100%',padding:'clamp(16px,5vw,64px)'}}>
+    <div style={{maxWidth:720,margin:'auto'}}>
+      <div style={{fontSize:14,color:'#62707f',marginBottom:32}}>Kestrel / Workspace</div>
+      <h1 style={{fontSize:30,fontWeight:600,letterSpacing:'-1px'}}>Releases</h1>
+      <p style={{fontSize:15,color:'#62707f',margin:'4px 0 24px'}}>Review changes before publishing to production.</p>
+      <ReleaseCard />
+    </div>
+  </main>
+}`
+  put('.prototypes/_project/src/protos/releases/A.tsx', screen)
+  proto(['done', 'releases'])
+  const api = body => fetch(local + '__proto/catalog', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  if (!before) {
+    const list = await (await api({ op: 'list' })).json()
+    const item = list.flatMap(a => a.entries).find(e => e.name === 'ReleaseCard')
+    if (JSON.stringify(list).includes(project) || item?.uses.length !== 3 || !item.lines) fail('catalog source or uses')
+    const weight = async () => (await (await api({ op: 'weight', id: item.id })).json()).bytes
+    const bytes = await weight()
+    if (!(bytes > 0) || await weight() !== bytes) fail('missing gzip estimate')
+    put('src/ui/ReleaseCard.tsx', card.replace('Production', 'Staging with additional changes'))
+    if (await weight() === bytes) fail('weight not invalidated')
+    put('src/ui/ReleaseCard.tsx', card)
+    if ((await api({ op: 'weight', id: '../package.json' })).status !== 404) fail('weight accepted a path')
+    if ((await fetch(local + '__proto/catalog/preview.js?id=../package.json')).status !== 404) fail('preview accepted a path')
+  }
+  const until = async (page, expr) => {
+    for (let n = 0; n < 140; n++) { if (await page.run(expr)) return; await wait(80) }
+    fail(`catalog: ${expr} at ${await page.run('location.pathname+" "+document.body.innerText.slice(0,700)')} ${page.errors().slice(-3)}`)
+  }
+  for (const mode of ['desktop', 'phone', 'dark', 'he']) {
+    const phone = mode === 'phone'
+    const page = await openPage(`${local}releases/A?theme=${mode === 'dark' ? 'dark' : 'light'}&lang=${mode === 'he' ? 'he' : 'en'}`, {
+      classic: false, errors: true, ...(phone ? { width: 390, height: 844, phone } : { width: 1360, height: 860 }),
+    })
+    try {
+      const click = async sel => {
+        await until(page, `!!document.querySelector('${sel}')`)
+        await page.run(`document.querySelector('${sel}').click()`)
+      }
+      const shot = async name => { await wait(450); await page.screenshot(join(keepShots, `${name}-${mode}.png`)) }
+      await until(page, '!!document.querySelector("[data-release]")')
+      const center = async selector => {
+        const expr = `(() => {
+          const f = document.querySelector('[data-view]:not([hidden]) iframe')
+          const el = (f?.contentDocument ?? document)?.querySelector('${selector}')
+          if (!el) return
+          const a = el.getBoundingClientRect(), b = f?.getBoundingClientRect(), k = f ? b.width / f.offsetWidth : 1
+          return [(b?.x ?? 0) + (a.x + a.width / 2) * k, (b?.y ?? 0) + (a.y + a.height / 2) * k]
+        })()`
+        await until(page, expr)
+        return page.run(expr)
+      }
+      const inspect = async kind => {
+        await page.key('i')
+        await until(page, '!!document.querySelector("[data-inspect-panel]")')
+        await wait(250)
+        await page.press(...await center('[data-publish]'))
+        await page.hover(...await center('[data-review]'))
+        await until(page, `document.querySelector('[data-inspect-panel]')?.innerText.includes('--color-brand') && [...document.querySelectorAll('[data-guide]')].some(e => e.innerText === '12 px')`)
+        await shot('inspect-' + kind)
+        await page.key('Escape')
+        await until(page, '!document.querySelector("[data-inspect-panel]")')
+      }
+      if (!phone && !before) await inspect('prototype')
+      if (phone) await click('[data-act="phone-tree"]')
+      await shot(before ? 'before' : 'after')
+      if (before) continue
+      const side = phone ? '[data-tree-touch] ' : '[data-tree-side] '
+      await click(side + '[data-catalog-tab="catalog"]')
+      await until(page, `!!document.querySelector('${side}[data-component="ReleaseCard"]')`)
+      await shot('catalog')
+      if (mode === 'desktop') {
+        await click(side + '[data-catalog-filter="copied"]')
+        await until(page, 'document.querySelectorAll("[data-component]").length === 1')
+        await click(side + '[data-catalog-filter="all"]')
+        await page.run(`document.querySelector('[data-catalog-sidebar] input').focus()`)
+        await page.key('i')
+        if (await page.run('!!document.querySelector("[data-inspect-panel]")')) fail('Inspect inside a search field')
+        await page.run(`document.execCommand('selectAll'); document.execCommand('delete'); document.querySelector('[data-catalog-sidebar] input').blur()`)
+      }
+      await click(side + '[data-component="ReleaseCard"]')
+      await until(page, 'location.pathname === "/__catalog/ReleaseCard" && !!document.querySelector("[data-mount] .app [data-publish]")')
+      if (phone) {
+        await shot('component')
+        if (await page.run('document.querySelectorAll("[data-pill-bar] button").length > 4')) fail('too many phone actions')
+        await click('[data-details-toggle]')
+        await until(page, 'document.querySelector("[data-catalog-details]")?.innerText.includes("--radius-card")')
+        await shot('details')
+        continue
+      }
+      await until(page, `document.querySelector('[data-weight]')?.innerText.includes('KB') && document.querySelector('[data-catalog-details]')?.innerText.includes('releases/A.tsx')`)
+      await inspect('component')
+      await page.key('c')
+      await until(page, '!!document.querySelector("[data-picking]")')
+      await wait(200)
+      await page.press(...await center('[data-publish]'))
+      const write = async (selector, text) => {
+        await until(page, `!!document.querySelector('${selector}')`)
+        await page.run(`(() => {const e=document.querySelector('${selector}'); e.textContent='${text}'; e.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+      }
+      await write('[data-composer] [role=textbox]', 'Keep this label short')
+      await wait(200)
+      await click('[data-shoot="composer-add"]')
+      await until(page, '!!document.querySelector("[data-comment]")')
+      await wait(400)
+      await shot('component')
+      if (mode !== 'desktop') continue
+      await page.key('c')
+      await until(page, '!!document.querySelector("[data-picking]")')
+      const [x, y] = await center('[data-review]')
+      await page.drag([x - 26, y - 12], [x + 26, y + 12])
+      await write('[data-composer] [role=textbox]', 'Give this area more space')
+      await until(page, '!!document.querySelector("[data-shoot=composer-add]:not(:disabled)")')
+      await click('[data-shoot="composer-add"]')
+      await until(page, '!document.querySelector("[data-composer]")')
+      await page.key('c', ['Shift'])
+      await write('[data-shoot=whole-input]', 'Check the full card')
+      await click('[data-shoot=whole-add]')
+      await click('[data-shoot=send]')
+      const inbox = join(project, '.prototypes/_project/.proto/inbox/new')
+      for (let i = 0; i < 50 && (!existsSync(inbox) || !readdirSync(inbox).length); i++) await wait(100)
+      if (!existsSync(inbox)) fail('missing catalog inbox: ' + await page.run('document.body.innerText.slice(-650)'))
+      const batch = readdirSync(inbox).flatMap(b => JSON.parse(readFileSync(join(inbox, b, 'batch.json'))).comments)
+      if (!batch.some(c => c.region) || !batch.some(c => c.target?.whole) || !batch.some(c => c.target?.tag === 'button') ||
+          !batch.every(c => c.route === '__catalog/ReleaseCard' && c.catalog?.source === 'src/ui/ReleaseCard.tsx')) fail('catalog pins: ' + JSON.stringify(batch).slice(0, 1800))
+      const got = proto(['inbox'], { stdout: true })
+      if (!got.includes('component: ReleaseCard') || !got.includes('src/ui/ReleaseCard.tsx') || !got.includes('/__catalog/ReleaseCard?c=')) fail('missing inbox context')
+      await page.run('location.reload()')
+      await wait(450)
+      await until(page, '!!document.querySelector("[data-release]") && !!document.querySelector("[data-comment]")')
+      await click(side + '[data-component="Alert"]')
+      await until(page, '!!document.querySelector("[data-copy-preview]")')
+      await click(side + '[data-component="Toggle"]')
+      await until(page, 'document.querySelector("[data-switch]")?.innerText === "true"')
+      await click('[data-switch]')
+      await until(page, 'document.querySelector("[data-switch]")?.innerText === "false"')
+      await click(side + '[data-component="Failure"]')
+      await until(page, 'document.querySelector("[data-layers] > :not([inert]) [data-story-request]")?.innerText.includes("Ask agent")')
+      await click(side + '[data-component="Empty"]')
+      await until(page, 'location.pathname.endsWith("/Empty") && document.querySelector("[data-layers] > :not([inert]) [data-story-request]")?.innerText.includes("Ask agent")')
+      await click('[data-layers] > :not([inert]) [data-story-request]')
+      await until(page, 'document.querySelector("[data-layers] > :not([inert]) [data-story-request]")?.innerText.includes("Request sent")')
+      if (!proto(['inbox'], { stdout: true }).includes('.prototypes/_design/stories/Empty.tsx')) fail('story request')
+      put('.prototypes/_design/stories/Empty.tsx', `import { createPortal } from 'react-dom'
+export default function Story(){return <div data-story>Default</div>}
+export function Ready(){return <div data-ready-story>Ready{createPortal(<button data-portal style={{position:'fixed',top:200,left:450,zIndex:100}}>Options</button>, document.body)}</div>}`)
+      await until(page, '!!document.querySelector("[data-story]")')
+      await page.run(`const choice = document.querySelector('select[aria-label="Story state"]'); choice.value = 'Ready'; choice.dispatchEvent(new Event('change',{bubbles:true}))`)
+      await until(page, '!!document.querySelector("[data-ready-story]")')
+      await page.key('i')
+      await until(page, '!!document.querySelector("[data-inspect-panel]")')
+      await wait(200)
+      await page.press(...await center('[data-portal]'))
+      await until(page, 'document.querySelector("[data-inspect-panel] bdi")?.innerText === "button"')
+      await page.key('c')
+      await until(page, '!!document.querySelector("[data-picking]") && !document.querySelector("[data-inspect-panel]")')
+      await page.key('i')
+      await until(page, '!document.querySelector("[data-picking]") && !!document.querySelector("[data-inspect-panel]")')
+    } finally { page.close() }
+  }
+  console.log('OK: desktop, phone, dark and Hebrew catalog, comments, story requests and Inspect')
+}

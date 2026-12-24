@@ -41,9 +41,10 @@ function reachOf(e: KeyframeEffect): Reach {
 }
 
 type Engine = { add: (f: Follower) => void; drop: (f: Follower) => void; wake: () => void }
-const engines = new WeakMap<Host, Engine>()
+type MeasurementHost = Pick<Host, 'layer' | 'mount'>
+const engines = new WeakMap<MeasurementHost, Engine>()
 
-function engineOf(host: Host): Engine {
+function engineOf(host: MeasurementHost): Engine {
   const had = engines.get(host)
   if (had) return had
   const followers = new Set<Follower>()
@@ -156,7 +157,7 @@ function engineOf(host: Host): Engine {
 }
 
 /** Measures `f` now, and again whenever the design may have moved, until `stop`. `wake` measures in the next frame. */
-export function follow(host: Host, f: Follower) {
+export function follow(host: MeasurementHost, f: Follower) {
   const e = engineOf(host)
   e.add(f)
   return { wake: e.wake, stop: () => e.drop(f) }

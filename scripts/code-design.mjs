@@ -11,6 +11,11 @@ const slash = p => p.split(sep).join('/')
 const read = f => { try { return readFileSync(f, 'utf8') } catch { return '' } }
 const json = f => { try { return JSON.parse(read(f)) } catch { return null } }
 const isFile = f => { try { return statSync(f).isFile() } catch { return false } }
+// Discovery also runs in the dev server. Check canonical containment before reading
+// manifests, design documents and imported token sheets, including linked parents.
+export function inProject(project, file) {
+  try { return realpathSync(file).startsWith(realpathSync(project) + sep) } catch { return false }
+}
 const SKIP = /(?:^|\/)(?:node_modules|dist|build|out|coverage|vendor|Pods|\.[^/]+)\//
 
 /** The project's files (git's, new ones included, ignored ones not), as paths from its root. */
@@ -30,17 +35,18 @@ const depsOf = pkg => ({ ...pkg?.dependencies, ...pkg?.devDependencies, ...pkg?.
 
 /** The packages of a monorepo, as folders from its root; empty for a project of one package. */
 export function packagesOf(project) {
-  const pkg = json(join(project, 'package.json')), yaml = read(join(project, 'pnpm-workspace.yaml'))
+  const manifest = join(project, 'package.json'), workspace = join(project, 'pnpm-workspace.yaml')
+  const pkg = inProject(project, manifest) && json(manifest), yaml = inProject(project, workspace) ? read(workspace) : ''
   const listed = Array.isArray(pkg?.workspaces) ? pkg.workspaces : pkg?.workspaces?.packages ?? []
   const block = yaml.match(/^packages:[^\n]*\n((?:[ \t]*(?:-[^\n]*|#[^\n]*)?\n?)*)/m)?.[1] ?? ''
   const globs = [...listed, ...[...block.matchAll(/^\s*-\s*["']?([^"'\n#]+?)["']?\s*(?:#.*)?$/gm)].map(m => m[1])].map(g => String(g).replace(/^\.\//, '').replace(/\/$/, ''))
   const out = new Set()
-  const add = d => { if (existsSync(join(project, d, 'package.json'))) out.add(d) }
+  const add = d => { if (!slash(d).split('/').includes('..') && inProject(project, join(project, d, 'package.json'))) out.add(d) }
   for (const g of globs.filter(g => !g.startsWith('!'))) {
     if (!g.includes('*')) { add(g); continue }
     const at = g.slice(0, g.indexOf('*')).replace(/\/$/, '')
     const walk = (d, deep) => { try { for (const e of readdirSync(join(project, d), { withFileTypes: true })) if (e.isDirectory() && e.name !== 'node_modules' && !e.name.startsWith('.')) { const sub = d ? `${d}/${e.name}` : e.name; add(sub); if (deep) walk(sub, deep) } } catch { /* no such folder */ } }
-    walk(at, g.includes('**'))
+    if (!at || inProject(project, join(project, at))) walk(at, g.includes('**'))
   }
   return [...out].sort()
 }
@@ -76,12 +82,12 @@ const HAS_SCSS_VARS = /(?:^\s*\$[\w-]+\s*:|(?:@theme\b|:root\b|\.dark\b)[^{]*\{[
 export function tokenFiles(project, app) {
   const mine = f => !app || f.startsWith(`${app}/`), others = app ? [] : packagesOf(project)
   const depth = (a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)
-  const keepStyle = (f, ext) => mine(f) && !others.some(o => f.startsWith(`${o}/`)) && !new RegExp(`\\.(?:module|min)\\.${ext}$`).test(f) && !IGNORE_STYLE.test(f)
+  const keepStyle = (f, ext) => mine(f) && inProject(project, join(project, f)) && !others.some(o => f.startsWith(`${o}/`)) && !new RegExp(`\\.(?:module|min)\\.${ext}$`).test(f) && !IGNORE_STYLE.test(f)
   const css = filesOf(project, ['*.css']).filter(f => keepStyle(f, 'css')).sort(depth).slice(0, 200).map(f => [f, read(join(project, f))])
   const scss = filesOf(project, ['*.scss']).filter(f => keepStyle(f, 'scss')).sort(depth).slice(0, 100).map(f => [f, read(join(project, f))])
   const plainCss = css.filter(([, t]) => HAS_VARS.test(t)).map(([f]) => f)
   const plainScss = scss.filter(([, t]) => HAS_SCSS_VARS.test(t)).map(([f]) => f)
-  const twConfig = ['ts', 'js', 'mjs', 'cjs'].flatMap(e => [...(app ? [`${app}/tailwind.config.${e}`] : []), `tailwind.config.${e}`]).find(f => isFile(join(project, f)))
+  const twConfig = ['ts', 'js', 'mjs', 'cjs'].flatMap(e => [...(app ? [`${app}/tailwind.config.${e}`] : []), `tailwind.config.${e}`]).find(f => inProject(project, join(project, f)) && isFile(join(project, f)))
   const entry = css.find(([, t]) => /@import\s+["']tailwindcss["'/]|@tailwind\s+base/.test(t))
   if (entry) {
     const root = realpathSync(project)
@@ -91,7 +97,7 @@ export function tokenFiles(project, app) {
     return [...extraCss, entry[0], ...plainScss, ...(needsTw ? [twConfig] : [])]
   }
   if (plainCss.length || plainScss.length || twConfig) return [...plainCss, ...plainScss, ...(twConfig ? [twConfig] : [])]
-  return filesOf(project, ['*.ts', '*.js', '*.mjs', '*.json']).filter(f => mine(f) && JS_TOKENS.test(f)).sort(depth).slice(0, 8)
+  return filesOf(project, ['*.ts', '*.js', '*.mjs', '*.json']).filter(f => mine(f) && JS_TOKENS.test(f) && inProject(project, join(project, f))).sort(depth).slice(0, 8)
 }
 
 // Where a stylesheet's @import leads: a file of the project (followed), a package's, or nothing.
@@ -118,7 +124,7 @@ function cssImport(project, from, spec) {
 function sheets(project, files) {
   const out = [], seen = new Set(), outside = [], notes = [], root = realpathSync(project)
   const visit = f => {
-    if (seen.has(f)) return
+    if (seen.has(f) || !inProject(root, f)) return
     seen.add(f)
     const list = pieces(read(f))
     for (const p of list) {

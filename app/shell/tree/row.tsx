@@ -2,6 +2,10 @@
 // the tooltip): open an amber dot, waiting an hourglass, a base that moved a rose warning, building
 // a pulsing sparkle; done shows its pick.
 import type { ReactNode } from 'react'
+import treeStructure from '@phosphor-icons/core/assets/regular/tree-structure.svg?raw'
+import cube from '@phosphor-icons/core/assets/regular/cube.svg?raw'
+import info from '@phosphor-icons/core/assets/regular/info.svg?raw'
+import copyIcon from '@phosphor-icons/core/assets/regular/copy.svg?raw'
 import browser from '@phosphor-icons/core/assets/regular/browser.svg?raw'
 import shuffle from '@phosphor-icons/core/assets/regular/shuffle.svg?raw'
 import caretDown from '@phosphor-icons/core/assets/bold/caret-down-bold.svg?raw'
@@ -45,7 +49,7 @@ import type { ExpState } from './model'
 import { selection } from './selection'
 import { armTagDrag } from '../tag-drag'
 
-const ICONS = { gear, checkSimple, browser, shuffle, caretDown, caretRight, checkFill, circleFill, hourglass, warning, sparkle, sidebar, archive, magnifyingGlass, squaresFour, path, circle, x, dots, starFill, plus, minus, foldIn, spreadOut, chatCircle, eye, eyeSlash, mapPin, gitBranch, rows, tray, foldAll, openAll, linkSimple, hash, star, check }
+const ICONS = { cube, info, copyIcon, treeStructure, gear, checkSimple, browser, shuffle, caretDown, caretRight, checkFill, circleFill, hourglass, warning, sparkle, sidebar, archive, magnifyingGlass, squaresFour, path, circle, x, dots, starFill, plus, minus, foldIn, spreadOut, chatCircle, eye, eyeSlash, mapPin, gitBranch, rows, tray, foldAll, openAll, linkSimple, hash, star, check }
 export type PhName = keyof typeof ICONS
 /** A Phosphor icon, drawn from @phosphor-icons/core like the rest of the shell's (ui.ts ic()). */
 export function Ph({ name, className = 'size-4' }: { name: PhName; className?: string }) {
