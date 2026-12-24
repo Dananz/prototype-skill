@@ -21,8 +21,9 @@ export async function catalogChecks({ proto, project, local, openPage, fail, bef
   const put = (path, body) => { const f = join(project, path); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, body) }
   put('src/ui/ReleaseCard.tsx', card)
   put('src/theme.css', ':root { --color-brand: #087455; --color-ink: #19232e; --color-line: #dce1e5; --color-paper: #ffffff; --color-muted: #62707f; --radius-card: 16px; }')
-  put('src/Releases.tsx', "import { ReleaseCard } from './ui/ReleaseCard'")
-  put('src/Overview.tsx', "import { ReleaseCard as Card } from './ui/ReleaseCard'")
+  put('src/Releases.tsx', "import { ReleaseCard } from './ui/ReleaseCard.js'")
+  put('src/Overview.tsx', "const { ReleaseCard: Card } = require('./ui/ReleaseCard')")
+  put('src/Unrelated.cjs', "const { Icon } = require('./ui/ReleaseCard'); /* require('./ui/ReleaseCard') */")
   put('src/ui/Failure.tsx', 'export function Failure() { throw Error("missing provider") }')
   put('src/ui/Toggle.tsx', 'export function Toggle({checked, onChange}) { return <button data-switch onClick={() => onChange(!checked)}>{String(checked)}</button> }')
   put('src/ui/Empty.tsx', 'export default function Empty() { return null }')
@@ -48,7 +49,7 @@ export default function Overview() {
   if (!before) {
     const list = await (await api({ op: 'list' })).json()
     const item = list.flatMap(a => a.entries).find(e => e.name === 'ReleaseCard')
-    if (JSON.stringify(list).includes(project) || item?.uses.length !== 3 || !item.lines) fail('catalog source or uses')
+    if (JSON.stringify(list).includes(project) || item?.uses.join(',') !== '.prototypes/_project/src/protos/releases/A.tsx,src/Overview.tsx,src/Releases.tsx' || !item.lines) fail('catalog source or uses')
     const weight = async () => (await (await api({ op: 'weight', id: item.id })).json()).bytes
     const bytes = await weight()
     if (!(bytes > 0) || await weight() !== bytes) fail('missing gzip estimate')

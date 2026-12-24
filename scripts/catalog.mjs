@@ -100,7 +100,8 @@ export function usages(entries, edges) {
 
 function imports(parse, file, text) {
   if (/\.(vue|svelte)$/.test(file)) text = [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-  const mod = parse(file.replace(/\.(vue|svelte)$/, '.ts'), text).module
+  const parsed = parse(file.replace(/\.(vue|svelte)$/, '.ts'), text)
+  const mod = parsed.module
   const out = []
   for (const row of mod.staticImports) for (const i of row.entries) {
     if (!i.isType) out.push({ spec: row.moduleRequest.value, name: i.importName.name ?? (i.importName.kind === 'Default' ? 'default' : '*') })
@@ -111,6 +112,26 @@ function imports(parse, file, text) {
   for (const row of mod.dynamicImports) {
     const s = text.slice(row.moduleRequest.start, row.moduleRequest.end).match(/^['"]([^'"]+)['"]$/)
     if (s) out.push({ spec: s[1], name: '*' })
+  }
+  // The module table covers ESM. Only decode the AST for possible CommonJS calls.
+  if (/\brequire\s*\(/.test(text)) {
+    const visit = (node, parent) => {
+      if (node.type === 'CallExpression' && node.callee.name === 'require' && node.arguments.length === 1) {
+        const spec = node.arguments[0].value
+        if (typeof spec !== 'string') return
+        const name = key => key.name ?? key.value ?? '*'
+        if (parent.type === 'VariableDeclarator' && parent.id.type === 'ObjectPattern') {
+          for (const prop of parent.id.properties) out.push({ spec, name: prop.key && !prop.computed ? name(prop.key) : '*' })
+        } else if (parent.type === 'MemberExpression' && parent.object === node && !parent.computed) {
+          out.push({ spec, name: name(parent.property) })
+        } else out.push({ spec, name: '*' })
+      }
+      for (const value of Object.values(node)) {
+        if (Array.isArray(value)) { for (const child of value) if (child?.type) visit(child, node) }
+        else if (value?.type) visit(value, node)
+      }
+    }
+    visit(parsed.program)
   }
   return out
 }
@@ -145,7 +166,11 @@ export function catalog(project, dir) {
     })
     if (!full) return apps
     return cached('detail', version, () => {
-      const resolver = new tools.ResolverFactory({ extensions: ['.tsx', '.ts', '.jsx', '.js', '.vue', '.mjs', '.svelte'], tsconfig: 'auto', alias: { '@project': [root] } })
+      const resolver = new tools.ResolverFactory({
+        extensions: ['.tsx', '.ts', '.jsx', '.js', '.vue', '.mjs', '.svelte', '.cjs', '.mts', '.cts'],
+        extensionAlias: { '.js': ['.js', '.ts', '.tsx', '.jsx'], '.jsx': ['.jsx', '.tsx'], '.mjs': ['.mjs', '.mts'], '.cjs': ['.cjs', '.cts'] },
+        tsconfig: 'auto', alias: { '@project': [root] },
+      })
       const edges = []
       for (const f of src.filter(f => web.test(f))) {
         const abs = join(root, f)
