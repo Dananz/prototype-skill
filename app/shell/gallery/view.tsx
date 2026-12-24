@@ -2,6 +2,7 @@
 // first, each section a panel on the desk. A card opens its options in a drawer under its row; an option
 // opens it.
 import { Level } from '../creativity'
+import { CARD_MARK, CARD_META, CARD_NAME, CARD_WORDS } from '../card-text'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Proto } from '../shell'
 import { t, tn } from '../i18n'
@@ -35,12 +36,14 @@ const REC = 'text-indigo-600 dark:text-indigo-300'
 const recOf = (p: Proto) => !p.picked && p.recommend ? p.recommend.pick : ''
 const suggests = (agent: string | undefined, n: number | string) => t('{agent} suggests {v}', { agent: agent || t('The agent'), v: `#${n}` })
 
+/** On one line: the suggestion gives way first, with an ellipsis (its tooltip has all of it). */
 function Status({ p, agent }: { p: Proto; agent?: string }) {
   const rec = recOf(p)
-  if (!p.picked && rec) return <span className="inline-flex items-center gap-2"><span className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"><span className="size-1.5 rounded-full bg-current" />{tn(p.variants.length, '1 option', '{n} options')}</span><span data-rec-pill title={suggests(agent, numberOf(rec))} className={'inline-flex items-center gap-1 text-xs font-medium ' + REC}><Ph name="sparkle" className="size-3" />{suggests(agent, numberOf(rec))}</span></span>
-  return p.picked
-    ? <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400"><Ph name="checkFill" className="size-3.5" />{t('Picked #{n}', { n: numberOf(p.picked) })}</span>
-    : <span className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"><span className="size-1.5 rounded-full bg-current" />{tn(p.variants.length, '1 option', '{n} options')}</span>
+  if (p.picked) return <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-emerald-600 dark:text-emerald-400"><Ph name="checkFill" className="size-3.5" />{t('Picked #{n}', { n: numberOf(p.picked) })}</span>
+  const waiting = <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-amber-600 dark:text-amber-400"><span className="size-1.5 rounded-full bg-current" />{tn(p.variants.length, '1 option', '{n} options')}</span>
+  if (!rec) return waiting
+  const says = suggests(agent, numberOf(rec))
+  return <span className="inline-flex min-w-0 max-w-full items-center gap-2">{waiting}<span data-rec-pill title={says} className={'inline-flex min-w-0 items-center gap-1 text-xs font-medium ' + REC}><Ph name="sparkle" className="size-3" /><span className="truncate">{says}</span></span></span>
 }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short' })
@@ -65,7 +68,7 @@ function Card({ p, on, dim, pic, onClick, agent }: { p: Proto; on: boolean; dim:
         <Thumb p={p} letter={p.picked ?? p.variants[0]?.id ?? 'A'} pic={pic} want={seen} />
       </div>
       <div dir="auto" className="mt-2.5 truncate text-start text-[14px] font-medium">{p.title}</div>
-      <div className="mt-0.5 flex items-center gap-2"><Status p={p} agent={agent} /><span className="text-xs text-zinc-400">· {day(p.created)}</span></div>
+      <div className="mt-0.5 flex items-center gap-2"><Status p={p} agent={agent} /><span className="shrink-0 whitespace-nowrap text-xs text-zinc-400">· {day(p.created)}</span></div>
     </button>
   )
 }
@@ -90,8 +93,8 @@ function Drawer({ p, pic, open, pick, agent }: { p: Proto | null; pic: Pic; open
       {shown && <div className="min-h-0 overflow-hidden">{(
         <div className="pb-5 sm:pb-7">
           <div data-gallery-options={shown.id} className="-mx-1 rounded-2xl bg-zinc-900/[.03] p-3 sm:-mx-2 sm:p-4 ring-1 ring-black/[.06] dark:bg-white/[.03] dark:ring-white/[.06]">
-            <div className="mb-3 flex items-center gap-3 text-sm"><b dir="auto" className="font-semibold">{shown.title}</b><Status p={shown} agent={agent} /></div>
-            {recOf(shown) && shown.recommend!.why && <p data-rec-why dir="auto" title={shown.recommend!.why} className="-mt-1 mb-3 line-clamp-2 max-w-[72ch] text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-300"><span className={'font-semibold ' + REC}>{t('Why {v}:', { v: `#${numberOf(recOf(shown))}` })}</span> {shown.recommend!.why}</p>}
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><b dir="auto" className={'min-w-0 font-semibold ' + CARD_WORDS}>{shown.title}</b><Status p={shown} agent={agent} /></div>
+            {recOf(shown) && shown.recommend!.why && <p data-rec-why dir="auto" title={shown.recommend!.why} className={'-mt-1 mb-3 line-clamp-2 max-w-[72ch] text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-300 ' + CARD_WORDS}><span className={'font-semibold ' + REC}>{t('Why {v}:', { v: `#${numberOf(recOf(shown))}` })}</span> {shown.recommend!.why}</p>}
             <div className="-mx-3 -mt-3 -mb-1.5 flex gap-4 overflow-x-auto p-3 [scrollbar-width:thin]">
               {shown.variants.map((v, i) => {
                 const route = `${shown.id}/${v.id}`, rec = recOf(shown) === v.id, take = shown.recommend?.takes[v.id]
@@ -100,9 +103,9 @@ function Drawer({ p, pic, open, pick, agent }: { p: Proto | null; pic: Pic; open
                   <div key={v.id} data-rec-card={rec || undefined} className={'w-40 shrink-0 sm:w-52 motion-safe:animate-[proto-gallery-rise_.4s_cubic-bezier(.32,.72,0,1)_both] ' + (rec ? 'rounded-[18px] bg-indigo-500/[.07] p-2.5 shadow-[0_8px_30px_-8px_rgb(99_102_241/.35)] ring-1 ring-indigo-500/25 dark:bg-indigo-400/[.09] dark:ring-indigo-400/30 sm:w-56' : '')} style={{ animationDelay: `${60 + i * 35}ms` }}>
                     <button type="button" data-gallery-option={route} onClick={() => open(route)} title={t('Open')} className="group block w-full cursor-pointer text-start">
                       <div className={`rounded-xl transition-[box-shadow,translate] duration-200 ${LIFT} ${shown.picked === v.id ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-[var(--gallery-bg,var(--desk-card))]' : rec ? 'ring-2 ring-indigo-500 dark:ring-indigo-400' : ''}`}><Thumb p={shown} letter={v.id} pic={pic} want /></div>
-                      <div className="mt-2 flex items-center gap-1.5 text-[13px]"><span className="tabular-nums text-zinc-400">{numberOf(v.id)}</span><span dir="auto" className="truncate">{v.name}</span><Level level={v.level} />{shown.picked === v.id && <Ph name="checkFill" className="size-3.5 text-emerald-500" />}
-                        {rec && <span className={'ms-auto flex shrink-0 items-center gap-1 text-xs font-medium ' + REC}><Ph name="sparkle" className="size-3" />{t('{agent}’s pick', { agent: agent || t('The agent') })}</span>}</div>
-                      {take && <p data-rec-take dir="auto" className={'mt-0.5 text-xs leading-snug ' + (rec ? REC : 'text-zinc-500 dark:text-zinc-400')}>{take}</p>}
+                      <div className={'mt-2 text-[13px] ' + CARD_META}><span className={CARD_NAME}><span className="shrink-0 tabular-nums text-zinc-400">{numberOf(v.id)}</span><span data-fit-name dir="auto" className="truncate">{v.name}</span></span><Level level={v.level} />{shown.picked === v.id && <Ph name="checkFill" className="size-3.5 text-emerald-500" />}
+                        {rec && <span className={CARD_MARK + ' ' + REC}><Ph name="sparkle" className="size-3" /><span className="truncate">{t('{agent}’s pick', { agent: agent || t('The agent') })}</span></span>}</div>
+                      {take && <p data-rec-take dir="auto" className={`mt-0.5 text-xs leading-snug ${CARD_WORDS} ` + (rec ? REC : 'text-zinc-500 dark:text-zinc-400')}>{take}</p>}
                     </button>
                     {rec && <PickRec route={route} label={`#${numberOf(v.id)}`} pick={pick} />}
                   </div>
