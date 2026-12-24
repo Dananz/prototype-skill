@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, extname, join, relative } from 'node:path'
-import { ShareError, trimMeta } from './scope.mjs'
+import { ShareError, sharedLevels, trimMeta } from './scope.mjs'
 
 export const SOURCE_ID = 'proto-source'
 const SOURCE_VERSION = 1
@@ -134,10 +134,10 @@ export function checkSource(raw) {
   if (!Array.isArray(raw.protos) || !raw.protos.length) no('it holds no prototypes')
   const protos = raw.protos.map(p => {
     if (!p || !SLUG.test(p.id ?? '')) no(`"${p?.id}" is not a prototype's name`)
-    const meta = p.meta && typeof p.meta === 'object' ? p.meta : {}
+    const { levels, ...meta } = p.meta && typeof p.meta === 'object' ? p.meta : {}
     const variants = Object.fromEntries(Object.entries(meta.variants || {}).filter(([k, v]) => LETTER.test(k) && typeof v === 'string'))
     if (!Object.keys(variants).length) no(`${p.id} has no variants`)
-    return { id: p.id, meta: { ...meta, variants } }
+    return { id: p.id, meta: { ...meta, variants, ...sharedLevels(levels, Object.keys(variants)) } }
   })
   const entries = Object.entries(raw.files && typeof raw.files === 'object' ? raw.files : {})
   if (entries.length > MAX_FILES) no(`it holds ${entries.length} files`)

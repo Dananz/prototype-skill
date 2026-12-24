@@ -26,6 +26,7 @@ Read this file only when `proto inbox` contains an `action:` line, `from a link`
 | `build` | Picked & working variant | Read `references/build.md` (`proto brief`, `proto handoff`, build into app, `--as built` overlay), then reply `--done`. |
 | `try-it` | Queued | Check not withdrawn; read `references/hints.md`, add useful `useHints` to this variant only, verify, reply `--done`. |
 | `unslop` | Queued | Follow [the polish workflow](polish.md) for the saved skill and source variant. |
+| `closer`, `bolder` | Queued for one level down or up | Follow [the creativity scale](creativity.md). Run `proto level <slug>/<number> --request <batch>/<n>` and edit only the new copy. |
 | `sketch` | Queued, with the sketch and before/after pictures | Follow [the sketch workflow](sketch.md): `proto sketch <slug>/<letter> --request <batch>/<n>`, rebuild the layout in the copy, reply `--until`, then `proto done`. |
 | `intake` | Answers saved | Read printed answers + dropped files (copy to `src/assets/`), reply `--done` with brief, then plan & build. |
 | `copy-options` | Queued | Check not withdrawn; read `references/copy.md`, add `useCopy` to requested lines (or highlighted element only), verify fit, reply `--done`. |

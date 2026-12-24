@@ -9,7 +9,7 @@ import { numberOf } from '../variants'
 export type ExpState = 'open' | 'waits' | 'stale' | 'done' | 'building'
 export type TreeNode = {
   kind: 'design' | 'flow' | 'screen' | 'exploration' | 'option' | 'section'
-  key: string; label: string; route?: string; state?: ExpState
+  key: string; label: string; level?: number; route?: string; state?: ExpState
   /** A nested exploration: the number of the parent's option it is built on. */
   on?: number
   /** A screen with no pick: its first option stands in for it. */
@@ -71,7 +71,7 @@ export function treeOf(protos: Proto[], designs: Design[], o: { filter: Filter; 
     const keep = o.filter === 'open' ? NEEDS.includes(s) || below.length > 0 : favs ? p.favorites.length > 0 || below.length > 0 : mine(p) || below.length > 0
     if (!keep) return null
     const options: TreeNode[] = p.variants.filter(v => !favs || p.favorites.includes(v.id)).map(v => ({
-      kind: 'option', key: `opt:${p.id}/${v.id}`, label: v.name, route: `${p.id}/${v.id}`,
+      kind: 'option', key: `opt:${p.id}/${v.id}`, label: v.name, level: v.level, route: `${p.id}/${v.id}`,
       ...(p.picked === v.id ? { picked: true } : {}), ...(became.has(`${p.id}/${v.id}`) ? { became: became.get(`${p.id}/${v.id}`) } : {}), children: [],
     }))
     return {

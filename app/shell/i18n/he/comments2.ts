@@ -1,6 +1,16 @@
 // Hebrew for the comment panel and copy strings: the English as written in t(), then the Hebrew. Address the user in
 // masculine singular (בחר, שלח). Keep variant letters, shortcuts and placeholders ({n}) as they are.
 export default {
+  'Exact': 'נאמן למקור',
+  'Rearranged': 'סידור חדש',
+  'Extended': 'מורחב',
+  'Restyled': 'סגנון חדש',
+  'Free': 'חופשי',
+  'Closer to existing': 'קרוב יותר למקור',
+  'Bolder': 'נועז יותר',
+  'Make a version of {v} closer to existing': 'צור גרסה של {v} קרובה יותר למקור',
+  'Make a bolder version of {v}': 'צור גרסה נועזת יותר של {v}',
+  'Requested a new version of {v}': 'נשלחה בקשה לגרסה חדשה של {v}',
   '{label} options': 'אפשרויות עבור {label}',
   'Now': 'כעת',
   'Write my own…': 'כתוב נוסח משלך…',

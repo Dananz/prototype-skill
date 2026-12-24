@@ -15,6 +15,7 @@
 //
 // Comments (phase 1): a count badge on each label opens the bar on that design's comments, and the
 // pins sit on the previews, the same size on screen at any zoom; a pin opens the bar on its comment.
+import { Level } from '../creativity'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
 import { rtl, t, tn } from '../i18n'
 import { useTalk } from './comments'
@@ -330,7 +331,7 @@ export function Desk({ screens, size, phone, sel, store, api, onCentre, open, hi
                 <div data-label className="flex items-center gap-2 pb-2 text-[13px]" style={{ zoom: 'var(--inv, 1)', width: `calc(${W}px * var(--z, 1))`, height: LABEL }}>
                   <button onClick={() => open(s.key)} className="flex min-w-0 items-center gap-1.5 rounded-md text-start">
                     <bdi dir="ltr" className={`font-semibold tabular-nums transition-colors motion-reduce:transition-none ${on ? 'text-sky-600 dark:text-sky-400' : 'text-zinc-400 dark:text-zinc-500'}`}>#{s.n}</bdi>
-                    <bdi className={`truncate transition-colors motion-reduce:transition-none ${on ? 'font-semibold text-zinc-900 dark:text-zinc-100' : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'}`}>{s.name}</bdi>
+                    <bdi className={`truncate transition-colors motion-reduce:transition-none ${on ? 'font-semibold text-zinc-900 dark:text-zinc-100' : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'}`}>{s.name}</bdi><Level level={s.v.level} />
                   </button>
                   {count > 0 && (
                     <button data-count-badge onClick={() => onBadge(s.key)} aria-label={tn(count, '{n} comment on #{v}', '{n} comments on #{v}', { v: s.n })}

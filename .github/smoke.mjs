@@ -66,6 +66,7 @@ import { zoomResetChecks } from './zoom-reset-checks.mjs'
 import { virtualVariantsChecks } from './virtual-variants-checks.mjs'
 import { virtualWindowChecks } from './virtual-window-checks.mjs'
 import { virtualReactChecks } from './virtual-react-checks.mjs'
+import { creativityChecks } from './creativity-checks.mjs'
 import { variantLabelsChecks } from './variant-labels-checks.mjs'
 import { favoritesChecks } from './favorites-checks.mjs'
 import { recommendChecks } from './recommend-checks.mjs'
@@ -247,6 +248,12 @@ let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
 const postJson = (path, body) => fetch(`${local}__proto/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
 if (process.argv.includes('--built-only')) {
   await builtChecks({ proto, app, project, local, openPage, postJson })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
+if (process.argv.includes('--creativity-only')) {
+  await creativityChecks({ proto, app, project, local, openPage, fail, keepShots, before: process.argv.includes('--before') })
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   process.exit(0)
