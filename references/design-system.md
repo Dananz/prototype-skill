@@ -131,7 +131,10 @@ of a build (`references/build.md`), offer to add them.
 
 The components tab in the project tree opens the local catalog. The session server reads
 the catalog and computes usage, tokens and weight. Inspect works on a component or a
-prototype. Press I, select an element, then hover another to measure the gap. Esc exits.
+prototype. Press I or Shift+D, select an element,
+then hold Option (Alt on Windows) over another to measure the gap. As in Figma, Enter goes into
+the selection, Shift+Enter or \ goes out to its parent, Tab and Shift+Tab move between siblings, and
+a click on a value copies it. Esc clears the selection, then exits.
 
 Only when the inbox requests a story, use the project-relative story path it prints,
 under `.prototypes/_design/[app/]stories/`. Export a default React component with

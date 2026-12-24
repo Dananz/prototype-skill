@@ -3655,7 +3655,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function inspectKey(e: KeyboardEvent) {
     if (framed || e.defaultPrevented || e.repeat || !commentHost()) return false
     const exit = inspecting && e.key === 'Escape'
-    if (!exit && (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || (e.code !== 'KeyI' && e.key.toLowerCase() !== 'i') ||
+    // Shift D as well, which is Figma's key for Dev Mode.
+    const letter = e.shiftKey ? 'D' : 'I'
+    if (!exit && (e.metaKey || e.ctrlKey || e.altKey || (e.code !== 'Key' + letter && e.key.toUpperCase() !== letter) ||
       (e.target as Element)?.closest?.('input, textarea, select, [contenteditable]'))) return false
     e.preventDefault()
     setInspect(!inspecting)
