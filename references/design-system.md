@@ -1,7 +1,7 @@
 # The product's design system: DESIGN.md and the component catalog
 
 Read this for any prototype in a project that already has UI, whatever the request calls it (a new
-screen, a flow, a redesign). A prototype there uses the product's real tokens and real components.
+screen, a flow, a redesign). Follow the [creativity level](creativity.md) for each variant when reusing tokens and components.
 Rebuilding a dropdown the product already has is the mistake this prevents. A project with no UI yet
 has nothing to reuse: skip this.
 
@@ -51,7 +51,7 @@ For each element a design needs, before writing any markup for it:
 3. Use that import in the variant, with sample data, and check with `proto shoot <route> --click "<css>"`
    that it looks and opens right (`--click` also reaches a popup it opens on `<body>`; for a phone's open
    popup add `--size 390x844`). Style it only through its own props.
-4. Nothing found: build the element in the product's own look.
+4. Nothing found: at levels 1 and 2 compose existing pieces. At level 3 mark any new component with `@new Name`. At levels 4 and 5 follow the chosen visual direction.
 
 Add only what the design uses. Don't fill the catalog by scanning the project.
 

@@ -32,7 +32,7 @@ jobs:
       - name: Theme merge
         run: node --test .github/theme-merge-unit-checks.mjs
       - name: DESIGN.md and component catalog
-        run: node --test .github/design-system-checks.mjs .github/built-unit-checks.mjs
+        run: node --test .github/design-system-checks.mjs .github/built-unit-checks.mjs .github/creativity-unit-checks.mjs
       - name: Import of session apps
         run: node --test .github/import-checks.mjs
       - name: Effective external skills

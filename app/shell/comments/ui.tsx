@@ -178,6 +178,8 @@ export const ACTION: Record<Action, { say: (v: string) => string; icon: string }
   pick: { say: v => `Picked ${v}`, icon: 'check' },
   'more-variants': { say: () => 'More variants', icon: 'more' },
   unpick: { say: v => `Unpicked ${v}`, icon: 'undo' },
+  closer: { say: v => `Make a version of ${v} closer to existing`, icon: 'closer' },
+  bolder: { say: v => `Make a bolder version of ${v}`, icon: 'bolder' },
   more: { say: v => `More like ${v}`, icon: 'more' },
   build: { say: v => `Build ${v}`, icon: 'code' },
   'try-it': { say: v => `Needs explanation: ${v}`, icon: 'help' },
@@ -203,6 +205,8 @@ export const aboutOf = (i: Item) => i.action === 'more-variants'
   ? tn(i.count ?? 5, '{n} more variant', '{n} more variants')
   : i.action === 'pick' ? t('Picked {v}', { v: variantRef(null, i.variant) })
   : i.action === 'unpick' ? t('Unpicked {v}', { v: variantRef(null, i.variant) })
+  : i.action === 'closer' ? t('Make a version of {v} closer to existing', { v: variantRef(null, i.variant) })
+  : i.action === 'bolder' ? t('Make a bolder version of {v}', { v: variantRef(null, i.variant) })
   : i.action === 'more' ? t('More like {v}', { v: variantRef(null, i.variant) })
   : i.action === 'build' ? t('Build {v}', { v: variantRef(null, i.variant) })
   : i.action === 'try-it' ? t('Needs explanation: {v}', { v: variantRef(null, i.variant) })

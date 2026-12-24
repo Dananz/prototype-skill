@@ -49,6 +49,8 @@ export function trimMeta(meta, keep, shared) {
   for (const k of ['variants', 'about']) {
     if (meta[k] && typeof meta[k] === 'object') out[k] = Object.fromEntries(Object.entries(meta[k]).filter(([id]) => keep.includes(id)))
   }
+  const levels = Object.entries(meta.levels ?? {}).filter(([id, n]) => keep.includes(id) && Number.isInteger(n) && n >= 1 && n <= 5)
+  if (levels.length) out.levels = Object.fromEntries(levels)
   if (typeof meta.from === 'string' && shared.has(slugOf(meta.from))) {
     out.from = meta.from
     if (typeof meta.slot === 'string' && meta.slot) out.slot = meta.slot
