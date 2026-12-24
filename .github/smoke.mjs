@@ -71,6 +71,7 @@ import { creativityChecks } from './creativity-checks.mjs'
 import { variantLabelsChecks } from './variant-labels-checks.mjs'
 import { favoritesChecks } from './favorites-checks.mjs'
 import { recommendChecks } from './recommend-checks.mjs'
+import { cardTextChecks } from './card-text-checks.mjs'
 import { treeChecks } from './tree-checks.mjs'
 import { goChecks } from './go-checks.mjs'
 import { shareDesignChecks } from './share-design-checks.mjs'
@@ -294,6 +295,12 @@ if (process.argv.includes('--sketch-flex') || process.argv.includes('--sketch-on
   process.exit(0)
 }
 
+if (process.argv.includes('--card-text-only')) {
+  await cardTextChecks({ proto, app, local, openPage, fail, keepShots, before: process.argv.includes('--before') })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
 if (process.argv.includes('--resume-only')) {
   await resumeChecks({ proto, app, local, openPage, fail })
   proto(['rm', '--all'])
@@ -698,6 +705,7 @@ await zoomResetChecks({ proto, app, local, openPage, fail })
 await variantLabelsChecks({ proto, app, local, openPage, fail })
 await favoritesChecks({ proto, app, local, openPage, fail })
 await recommendChecks({ proto, app, local, openPage, fail })
+await cardTextChecks({ proto, app, local, openPage, fail })
 await treeChecks({ proto, app, local, openPage, fail })
 await goChecks({ proto, app, local, openPage, fail })
 await focusChecks({ proto, app, local, openPage, fail })

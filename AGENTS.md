@@ -65,3 +65,12 @@ focusable row in the shell gets it without a class. Don't add `focus-visible:out
 `--proto-focus` or that rule. A control that needs something else (a separator showing its
 line, a text field's ring) styles it with `focus-visible:` utilities, which override the base
 rule. Designs inside `[data-mount]` keep the browser's own focus style.
+
+## Shell UI: text stays on its card
+
+A card with a name and marks (a level, a pick) takes its line from `app/shell/card-text.ts`: the line
+wraps, only the name shortens, and a long word breaks. Don't lay out a new mark with a bare `shrink-0`
+in a row that can't wrap: it squeezes the name to nothing and then runs out of the card, first in
+Hebrew and on a phone. After changing a card, run `node .github/smoke.mjs --card-text-only`. It measures
+the words in both languages from 320 px to a wide desk. For a new kind of card, add its selector there
+and mark its name with `data-fit-name`.

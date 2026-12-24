@@ -6,7 +6,7 @@ export function levelLabel(level?: number) {
   return name ? `${level} · ${t(name)}` : ''
 }
 
-const badge = 'shrink-0 whitespace-nowrap rounded-md bg-zinc-900/[.05] px-1.5 py-0.5 text-[11px] font-medium leading-4 text-zinc-600 dark:bg-white/[.08] dark:text-zinc-300'
+const badge = 'max-w-full shrink-0 truncate rounded-md bg-zinc-900/[.05] px-1.5 py-0.5 text-[11px] font-medium leading-4 text-zinc-600 dark:bg-white/[.08] dark:text-zinc-300'
 export function Level({ level }: { level?: number }) {
   return level ? createElement('span', { 'data-level': level, className: badge }, levelLabel(level)) : null
 }

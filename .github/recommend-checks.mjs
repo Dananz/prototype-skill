@@ -1,6 +1,7 @@
 // The agent's recommendation: `proto recommend` keeps it in meta.ts, the tree marks it with a sparkle,
-// the open card in the gallery puts it first with its reason, every variant's take and a Pick button,
-// and that button picks it as Decide does. A pick of another variant leaves a faint mark of it.
+// the open card in the gallery highlights it in its numbered place, with its reason, every variant's take
+// and a Pick button, and that button picks it as Decide does. A pick of another variant leaves a faint
+// mark of it.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -29,18 +30,18 @@ export async function recommendChecks({ proto, app, local, openPage, fail }) {
   assert(/recommends #3 \(C\)/.test(said), `proto recommend should say #3: ${said}`)
   assert(!meta()?.picked, 'a recommendation must not pick')
 
-  // The classic overview (the project tree off): the card first, in its panel, with the reason and the takes.
+  // The classic overview (the project tree off): the card in its numbered place, in its panel, with the reason and the takes.
   const classic = await openPage(`${local}recfx?theme=dark`)
   try {
     await until(classic, `!!document.querySelector('[data-layers] [data-rec-card] [data-act="pv:recfx:C"]')`, 'the classic overview should hold #3 as the recommended card')
-    assert(await classic.run(`document.querySelector('[data-layers] [data-act^="pv:recfx:"]').dataset.act === 'pv:recfx:C'`), 'the recommended card should come first in the classic overview')
+    assert(await classic.run(`[...document.querySelectorAll('[data-layers] [data-act^="pv:recfx:"]')].map(e => e.dataset.act.slice(-1)).join('') === 'ABCD'`), 'the classic overview should keep the recommended card in its numbered place')
     assert(await classic.run(`document.querySelectorAll('[data-layers] [data-rec-take]').length === 2 && !!document.querySelector('[data-layers] [data-rec-why]') && !!document.querySelector('[data-layers] [data-rec-pill]') && !!document.querySelector('[data-layers] [data-rec-pick]')`), 'the classic overview should have the takes, the reason, the pill and Pick')
   } finally { classic.close() }
 
   const page = await openPage(`${local}recfx?tree=1&conv=0&theme=dark`, { classic: false })
   try {
     await until(page, `!!document.querySelector('[data-rec-card] [data-gallery-option="recfx/C"]')`, 'the open card should hold #3 as the recommended option')
-    assert(await page.run(`document.querySelector('[data-gallery-options="recfx"] [data-gallery-option]').dataset.galleryOption === 'recfx/C'`), 'the recommended option should come first')
+    assert(await page.run(`[...document.querySelectorAll('[data-gallery-options="recfx"] [data-gallery-option]')].map(e => e.dataset.galleryOption.slice(-1)).join('') === 'ABCD'`), 'the recommended option should keep its numbered place')
     assert(await page.run(`document.querySelectorAll('[data-gallery-options="recfx"] [data-rec-take]').length === 2`), 'the two takes should show under their options')
     assert(await page.run(`/It answers the question first\\./.test(document.querySelector('[data-rec-why]')?.textContent ?? '')`), 'the reason should show above the options')
     assert(await page.run(`!!document.querySelector('[data-gallery-options="recfx"] [data-rec-pill]')`), 'the card should say who suggests what')
