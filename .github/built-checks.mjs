@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 export async function builtChecks({ proto, app, project, local, openPage, postJson }) {
   const before = !!process.env.PROTO_BUILT_BEFORE, shots = process.env.PROTO_BUILT_SHOTS
   const folder = join(app, 'src/protos/orders')
-  proto(['add', 'orders', '--title', 'Orders', '--variants', 'A:Summary,B:By status,C:Timeline'])
+  proto(['add', 'orders', '--title', 'Orders', '--variants', 'A:Summary,B:By status,C:Timeline', '--spread', '1,2,3'])
   writeFileSync(join(folder, 'parts.tsx'), `export function OrderStatus() { return <span data-order="planned" className="rounded-full bg-teal-100 px-3 py-1 text-xs font-medium text-teal-900">Ready</span> }`)
   for (const v of ['A', 'B', 'C']) writeFileSync(join(folder, v + '.tsx'), `import { OrderStatus } from './parts'
 export default function Orders() {
@@ -38,8 +38,8 @@ export default function Orders() {
     for (let i = 0; i < 120; i++) { if (await page.run(expr)) return; await wait(80) }
     assert.fail(expr + ' in ' + await page.run('document.body.innerText.slice(0, 300)'))
   }
-  for (const [name, phone, theme, lang] of [['desktop', false, 'light', 'en'], ['phone', true, 'light', 'en'], ['dark', false, 'dark', 'en'], ['hebrew', true, 'dark', 'he']]) {
-    const page = await openPage(`${local}orders/B?lang=${lang}&theme=${theme}`, { classic: false, ...(phone ? { width: 390, height: 844, phone } : {}) })
+  for (const [name, phone, theme, lang, width = 390] of [['desktop', false, 'light', 'en'], ['phone', true, 'light', 'en'], ['dark', false, 'dark', 'en'], ['hebrew', true, 'dark', 'he'], ['narrow', true, 'light', 'en', 320]]) {
+    const page = await openPage(`${local}orders/B?lang=${lang}&theme=${theme}`, { classic: false, ...(phone ? { width, height: 844, phone } : {}) })
     try {
       await until(page, `!!document.querySelector('[data-order]')`)
       if (!before && name === 'desktop') {
@@ -48,7 +48,32 @@ export default function Orders() {
         writeFileSync(join(project, 'src/OrderStatus.tsx'), 'export function OrderStatus() { return <span data-order="real">Ready</span> }')
         proto(['built', 'orders/B', 'OrderStatus=src/OrderStatus.tsx'])
       }
-      if (!before) await until(page, `[...document.querySelectorAll('[data-built]')].some(e => e.offsetWidth && e.textContent.trim() === '${lang === 'he' ? 'נבנה' : 'Built'}' && e.querySelector('svg'))`)
+      if (!before) {
+        await until(page, `[...document.querySelectorAll('[data-built]')].some(e => e.offsetWidth && e.textContent.trim() === '${lang === 'he' ? 'נבנה' : 'Built'}' && e.querySelector('svg'))`)
+        const label = lang === 'he' ? '2 · סידור חדש' : '2 · Rearranged'
+        const pairFits = (view, selector) => until(view, `(() => {
+          const built = [...document.querySelectorAll('${selector} [data-built]')].find(e => e.offsetWidth)
+          const level = built?.previousElementSibling
+          if (level?.textContent !== '${label}' || level.dataset.level !== '2') return false
+          const [a, b] = [built, level].map(e => e.getBoundingClientRect()).sort((a, b) => a.left - b.left)
+          const bar = built.closest('[data-phone-bar]')
+          return a.left >= 0 && a.right < b.left && b.right <= innerWidth && Math.abs(a.top - b.top) < 2
+            && (!bar || bar.scrollWidth <= bar.clientWidth && [...bar.querySelectorAll('[data-shoot=bar-title], [data-shoot=bar-state] span')].every(e => e.scrollWidth <= e.clientWidth))
+        })()`)
+        await pairFits(page, 'body')
+        if (name === 'desktop') {
+          const overview = await openPage(local + 'orders?theme=light')
+          try {
+            await until(overview, `!!document.querySelector('[data-act="stack:0"]')`)
+            await until(overview, `document.querySelector('[data-side] [data-mv="orders:B"] [dir=auto]')?.clientWidth > 40`)
+            for (const [mode, selector] of [['grid', '[data-layers] [data-act="pv:orders:B"]'], ['stack', '[data-stack-item]']]) {
+              await overview.run(`document.querySelector('[data-act="stack:${mode === 'grid' ? 0 : 1}"]').click()`)
+              await pairFits(overview, selector)
+              if (shots) { await wait(700); await overview.screenshot(join(shots, mode + '-after.png')) }
+            }
+          } finally { overview.close() }
+        }
+      }
       if (shots) {
         await wait(700)
         await page.screenshot(join(shots, name + (before ? '-before.png' : '-after.png')))
