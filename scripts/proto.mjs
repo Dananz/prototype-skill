@@ -136,7 +136,7 @@ import { sharedLines } from '../app/share/viewer-text.mjs'
 import { BASE, SHELL, STACKS, installApp, syncApp } from './app-sync.mjs'
 import { ensureWarmChrome, stopWarmChrome } from './chrome.mjs'
 import { scheduleSkillUpdate, skillUpdateCached } from './self-update.mjs'
-import { legacySessions, locked as lockApp, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
+import { legacySessions, locked as lockApp, longPath, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
 import { importSession, untold } from './import.mjs'
 
@@ -245,9 +245,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 let cachedProjectRoot = null
 function projectRoot() {
   if (cachedProjectRoot !== null) return cachedProjectRoot
-  if (flags.project) return (cachedProjectRoot = resolve(flags.project))
+  if (flags.project) return (cachedProjectRoot = longPath(resolve(flags.project)))
   const git = run('git', ['rev-parse', '--show-toplevel'])
-  return (cachedProjectRoot = git.status === 0 ? git.stdout.trim() : process.cwd())
+  return (cachedProjectRoot = longPath(git.status === 0 ? git.stdout.trim() : process.cwd()))
 }
 // A page link for the user, naming this conversation (?c=): the tab it opens shows this conversation's work
 // and follows it, though other conversations share the app (app/shell/shell.ts). A UUID goes as its last 8
@@ -531,6 +531,8 @@ async function up() {
   const depsMoved = await importLegacy(dir, project)
   beat(dir)
   let s = readSession(dir)
+  // Made under the project's Windows short name, before those were expanded.
+  if (s.project && s.project !== project && longPath(s.project) === project) s = patchSession(dir, { project })
   // --name names this conversation; the page's title is the project's.
   registerSession(dir, sessionId(), { name: typeof flags.name === 'string' ? flags.name : undefined, lang: langFlag() ?? undefined })
   if (langFlag() && langFlag() !== (s.lang ?? 'en')) s = patchSession(dir, { lang: langFlag() })
