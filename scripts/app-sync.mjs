@@ -149,6 +149,12 @@ function depsKey(dir) {
   return createHash('sha256').update(raw).digest('hex').slice(0, 12)
 }
 
+// The only package pool this session can be linked to.
+export function sessionCache(dir) {
+  const key = depsKey(dir)
+  return key ? join(homedir(), '.prototypes', '_cache', `base-${key}`) : null
+}
+
 /** Link top-level node_modules entries (excluding .vite) into `nm` in ~2 ms, giving each session its own .vite cache. */
 function linkModules(cacheNm, nm) {
   mkdirSync(nm, { recursive: true })
@@ -180,8 +186,7 @@ function runPackageInstall(dir) {
 
 /** Installs the session's packages (instant cached top-level symlink pool when available, else pnpm/npm). */
 export function installApp(dir) {
-  const key = process.env.PROTO_NO_CACHE === '1' ? null : depsKey(dir)
-  const cacheBase = key ? join(homedir(), '.prototypes', '_cache', `base-${key}`) : null
+  const cacheBase = process.env.PROTO_NO_CACHE === '1' ? null : sessionCache(dir)
   const cacheNm = cacheBase ? join(cacheBase, 'node_modules') : null
   const nm = join(dir, 'node_modules')
 

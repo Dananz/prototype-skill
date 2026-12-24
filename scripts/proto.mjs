@@ -200,7 +200,7 @@ const shown = id => numberOf(id) ? `#${numberOf(id)} (${id})` : String(id)
 // A prototype's variants as the user knows them, by number, in the page's order.
 const choices = meta => Object.keys(meta?.variants || {}).sort((a, b) => a.length - b.length || a.localeCompare(b)).map(id => numberOf(id) ? `#${numberOf(id)}` : id).join(', ')
 // A route with the number the user saw beside it: hero/AC (#29), so a reply can say #29.
-const routeShown = r => { const n = numberOf(String(r).split('/')[1]); return n ? `${r} (#${n})` : String(r) }
+const routeShown = r => { if (String(r).startsWith('__catalog/')) return r; const n = numberOf(String(r).split('/')[1]); return n ? `${r} (#${n})` : String(r) }
 let cleanupBeforeExit = null
 const die = msg => {
   const fn = cleanupBeforeExit
@@ -2479,7 +2479,7 @@ function recordBatchAsks(dir, batches) {
   const byRoute = new Map()
   for (const b of batches) {
     for (const c of b.comments || []) {
-      if (c.withdrawn || c.action || !c.route?.includes('/') || !c.text?.trim()) continue
+      if (c.catalog || c.withdrawn || c.action || !c.route?.includes('/') || !c.text?.trim()) continue
       const [slug, letter] = c.route.split('/')
       const key = `${slug}/${letter}`
       if (!byRoute.has(key)) byRoute.set(key, [])
@@ -2519,6 +2519,11 @@ function printBatch(dir, b) {
       continue
     }
     console.log(`\n${c.n}. ${routeShown(c.route)}${c.re ? `  (reply to ${c.re.batch}/${c.re.n})` : ''}`)
+    if (c.catalog) {
+      const { name, source, file, story, exported } = c.catalog
+      console.log(`   component: ${name} (${exported}) in ${source || file || 'DESIGN.md'}${file && file !== source ? ', copy: ' + file : ''}`)
+      if (c.request === 'story') console.log(`   create or improve the live story: ${story} (references/design-system.md)`)
+    }
     if (c.re) for (const t of turnsBefore(dir, c.re)) console.log(t.gone ? `   earlier: ${t.gone} (no longer in the inbox)` : `   earlier: "${oneLine(t.text, 160)}"  ->  ${t.reply ? `${WHO[t.reply.by] ?? 'Claude'}: "${oneLine(t.reply.text, 160)}"` : 'no reply'}`)
     console.log(`   ${c.text.split('\n').join('\n   ')}`)
     // The box on an exploration's own page: about all of it, so no element and no one variant.
@@ -2531,7 +2536,8 @@ function printBatch(dir, b) {
     if (c.region) console.log(`   region: ${c.region.x},${c.region.y} ${c.region.w}x${c.region.h} (dragged out with the mouse; its picture is attached)`)
     // On the motion (the page's motion dock): a moment or a range of its take, and how to see it.
     if (c.take) console.log(`   at: ${spanOf(c)} of the motion (its take is ${secs(c.take)}): see it with proto shoot ${c.route} ${c.to !== undefined ? `--frames 8 --at ${c.at}-${c.to}` : `--at ${c.at}`}`)
-    if (c.target) console.log(`   ${c.point || c.region ? 'in' : 'on'}: ${where(c.target)}`)
+    if (c.catalog && c.target?.whole) console.log('   on: the whole component')
+    else if (c.target) console.log(`   ${c.point || c.region ? 'in' : 'on'}: ${where(c.target)}`)
     if (c.target?.src) printSource(dir, c.target.src)
     if (c.target?.uses) printUses(dir, c.target, c.route)
     // How the user wants it answered, when chosen in the composer (the agent's call is the default and prints nothing).
@@ -2550,10 +2556,10 @@ function printBatch(dir, b) {
     for (const img of c.images || []) console.log(`   image: ${join(inboxDir(dir), 'taken', b.id, img.file)}${img.name ? `  (${img.name})` : ''}`)
   }
   printBatchContext(dir, live)
-  if (live.some(c => c.target && !c.action)) console.log(`\nSee one as the user saw it (their page size, the way to it opened, beside their pictures): proto shoot --pin ${b.id}/<n>`)
+  if (live.some(c => !c.catalog && c.target && !c.action)) console.log(`\nSee one as the user saw it (their page size, the way to it opened, beside their pictures): proto shoot --pin ${b.id}/<n>`)
   console.log(`\nReply to all at once: proto reply ${b.id} 1 "…" 2 "…" … --done   (or ${b.id}/<n> "…" for one, ${b.id} "…" for the batch). Each reply: one line, at most 10 words, no values unless asked.\n`)
   // The prototype the owner's comments are on, or the app when they are on several. Intake answers are on none.
-  const s = readSession(dir), slugs = new Set(live.filter(c => !c.from && c.action !== 'intake').map(c => String(c.route).split('/')[0]))
+  const s = readSession(dir), slugs = new Set(live.filter(c => !c.from && c.action !== 'intake').map(c => c.catalog ? c.route : String(c.route).split('/')[0]))
   const link = linkFor(s?.url || s?.localUrl, slugs.size === 1 ? [...slugs][0] : '')
   if (slugs.size && link) console.log(`Link for your final answer: ${link}\n`)
 }

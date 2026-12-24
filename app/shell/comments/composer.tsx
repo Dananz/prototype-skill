@@ -131,7 +131,7 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
   const [empty, setEmpty] = useState(!initial || !initial.body.some(s => typeof s !== 'string' || s.trim()))
   // On one element of the design: how the agent should answer it (options in place, variants, or its own call).
   // Not on a comment already sent (its edit carries only words, tags and pictures).
-  const askable = !!target && !target.whole && !time && !target.commentRef && !target.variantRef && !target.protoRef && !sentItem
+  const askable = !s.place?.proto.startsWith('__catalog-') && !!target && !target.whole && !time && !target.commentRef && !target.variantRef && !target.protoRef && !sentItem
   const [ask, setAsk] = useState<AskMode>(initial?.ask ?? 'agent')
   const askRef = useRef(ask)
   askRef.current = ask

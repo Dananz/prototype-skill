@@ -126,3 +126,17 @@ the new entries.
 
 After that, new components wait in the local file and are read together with the shared one. At the end
 of a build (`references/build.md`), offer to add them.
+
+## Live component previews
+
+The components tab in the project tree opens the local catalog. The session server reads
+the catalog and computes usage, tokens and weight. Inspect works on a component or a
+prototype. Press I, select an element, then hover another to measure the gap. Esc exits.
+
+Only when the inbox requests a story, use the project-relative story path it prints,
+under `.prototypes/_design/[app/]stories/`. Export a default React component with
+sample data and local state. Additional named components such as `Empty` or `Loading`
+appear in the state picker. Import the real component or its recorded copy with
+`@project/`. Keep examples local and free of network writes. Verify at the catalog link
+in the batch and reply normally. A pin on a component describes its preview and does
+not authorize changes to production code.

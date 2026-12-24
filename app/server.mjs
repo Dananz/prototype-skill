@@ -1,5 +1,6 @@
 // The dev-server side of a prototype session: status for the shell, the Keep and Stop
 // buttons, and stopping by itself after hours with no edits and nobody looking.
+import { Worker } from 'node:worker_threads'
 import { compression } from './compress.mjs'
 import { batchOwner, commentListener, listenerSids, listenerStatus } from './listener.mjs'
 import { execFile } from 'node:child_process'
@@ -8,8 +9,8 @@ import { get as httpGet } from 'node:http'
 import { get as httpsGet } from 'node:https'
 import { BlockList, isIP } from 'node:net'
 import { randomBytes } from 'node:crypto'
-import { cpSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync, statSync, watch } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { realpathSync, cpSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, renameSync, rmSync, statSync, watch } from 'node:fs'
+import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assignmentNeeded, buildUpNeeded, isCurrent } from './assignment.mjs'
 import { snapshot } from './history.mjs'
@@ -526,7 +527,7 @@ export const sketchOf = s => {
  * each on its own, so one that fails says why in its comment and never keeps the batch from
  * arriving. Returns the batch, and whether the working variant moved.
  */
-export function receive(data, root = dir, { check = false } = {}) {
+export function receive(data, root = dir, { check = false, catalog = new Map() } = {}) {
   const inbox = join(root, '.proto', 'inbox')
   const comments = Array.isArray(data.comments) ? data.comments : []
   if (!comments.length) throw Object.assign(new Error('no comments'), { status: 400 })
@@ -535,7 +536,9 @@ export function receive(data, root = dir, { check = false } = {}) {
   const files = []
   const list = comments.map((c, i) => {
     if (typeof c?.text !== 'string') throw bad(i, ' has no text')
-    if (typeof c.route !== 'string' || !/^[a-z0-9][a-z0-9-]*(\/[A-Z]{1,2}(\/[\w-]+)?)?$/.test(c.route)) throw bad(i, ': route is <slug>[/<letter>[/<state>]]')
+    const component = catalog.get(c.route)
+    if (component && (c.action !== undefined || c.ask !== undefined || c.from !== undefined || (c.story && !component.story))) throw bad(i, ': invalid catalog request')
+    if (!component && (typeof c.route !== 'string' || !/^[a-z0-9][a-z0-9-]*(\/[A-Z]{1,2}(\/[\w-]+)?)?$/.test(c.route))) throw bad(i, ': route is <slug>[/<letter>[/<state>]]')
     const time = timeOf(c)
     if (time === false) throw bad(i, `: a moment of the motion is at (and to, for a range) in ms inside the take, and take, its length in ms (up to ${MAX_TAKE})`)
     if (time && (!/^[^/]+\/[A-Z]{1,2}(\/|$)/.test(c.route) || c.action !== undefined || c.point !== undefined || c.region !== undefined)) throw bad(i, ': a comment on the motion is on a variant (<slug>/<letter>), with no action, point or region')
@@ -604,6 +607,7 @@ export function receive(data, root = dir, { check = false } = {}) {
     }).filter(Boolean)
     if (!c.text.trim() && !images.length) throw bad(i, ' has no text or images')
     return {
+      ...(component ? { catalog: component, ...(c.story === true ? { request: 'story' } : {}) } : {}),
       n: i + 1, route: c.route, text: c.text.trim().slice(0, 4000),
       ...(c.action ? { action: c.action } : {}),
       ...(polish ? { polishSkill: polish.key, polishLabel: polish.label } : {}),
@@ -906,6 +910,47 @@ export function prototypeServer(session) {
         try { host = new URL(req.headers.origin).host } catch { /* "null", or not a URL */ }
         return host && host === String(req.headers.host || '').trim().toLowerCase() ? null : [403, 'only the prototype page itself can do this']
       }
+      // One lazy worker per server keeps filesystem walks and compilation off Vite's loop.
+      let worker, seq = 0
+      const catalogPending = new Map()
+      async function catalog(data) {
+        if (!worker) {
+          if (!process.env.PROTO_SKILL) return Promise.reject(Error('missing skill'))
+          worker = new Worker(join(process.env.PROTO_SKILL, 'scripts', 'catalog.mjs'), { workerData: { catalog: true, project: session.project, dir } })
+          worker.on('message', ({ seq, result, error }) => {
+            const task = catalogPending.get(seq)
+            catalogPending.delete(seq)
+            if (error) task?.reject(Error('catalog unavailable'))
+            else task?.resolve(result)
+          })
+          worker.on('error', e => console.error('catalog worker', e))
+          worker.on('exit', () => {
+            worker = null
+            for (const task of catalogPending.values()) task.reject(Error('worker stopped'))
+            catalogPending.clear()
+          })
+        }
+        return new Promise((resolve, reject) => {
+          catalogPending.set(++seq, { resolve, reject })
+          worker.postMessage({ seq, data })
+        })
+      }
+      server.httpServer?.once('close', () => worker?.terminate())
+      // Vite serves the approved module with its usual aliases, React instance and HMR.
+      // Never accept a path from the page or put an absolute path in the catalog JSON.
+      server.middlewares.use((req, res, next) => {
+        if (req.url.split('?')[0] !== '/__proto/catalog/preview.js') return next()
+        const url = new URL(req.url, 'http://localhost')
+        const miss = () => { res.statusCode = 404; res.end() }
+        if (req.method !== 'GET') return miss()
+        catalog({ op: 'preview', id: url.searchParams.get('id') }).then(file => {
+          if (!file) return miss()
+          const f = realpathSync(join(session.project, file))
+          if (!f.startsWith(realpathSync(session.project) + sep)) return miss()
+          req.url = '/@fs/' + encodeURI(f.replaceAll('\\', '/').replace(/^\//, ''))
+          next()
+        }).catch(miss)
+      })
       // Share links: the owner's side, with the poll that fills the tray (`proto:shares`). Loaded
       // here rather than imported above, so server.mjs still loads on its own (as the checks copy it).
       let shares = null
@@ -961,13 +1006,21 @@ export function prototypeServer(session) {
         })
         // Whatever one request does wrong (a body that is valid JSON but no object, a file that
         // can't be written), it gets an error back and the server keeps running.
-        req.on('end', () => {
+        req.on('end', async () => {
           try {
             if (size > MAX_BODY) return fail(413, `over ${MAX_BODY / 1048576} MB; send fewer or smaller screenshots`)
             const route = req.url.split('?')[0]
             let data = {}
             try { if (size) data = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return fail(400, 'not JSON') }
             if (!data || typeof data !== 'object' || Array.isArray(data)) return fail(400, 'send a JSON object')
+            if (route === '/catalog') {
+              if (!['summary', 'list', 'weight'].includes(data.op)) return fail(400, 'unknown catalog operation')
+              const result = await catalog({ op: data.op, id: data.id }).catch(() => undefined)
+              if (result === undefined) return fail(503, 'catalog unavailable')
+              if (!result) return fail(404, 'unknown component')
+              res.setHeader('content-type', 'application/json')
+              return res.end(JSON.stringify(result))
+            }
             // Share links (app/share/routes.mjs): the Share sheet and the "From links" tray.
             if (route.startsWith('/share/')) {
               sharesReady.then(sh => sh.handle(route.slice('/share/'.length), data, { host: req.headers.host })).then(({ status, body }) => {
@@ -1013,7 +1066,16 @@ export function prototypeServer(session) {
               // A viewer's comment reaches the inbox only through Send (/__proto/share/send), from the
               // host's own copy of it: the page never says where a comment came from.
               if (Array.isArray(data.comments) && data.comments.some(c => c && typeof c === 'object' && 'from' in c)) return fail(400, 'comments from share links are sent with /__proto/share/send')
-              try { got = receive(data) } catch (e) { return fail(e.status || 500, e.message) }
+              const context = new Map()
+              if (Array.isArray(data.comments)) for (const c of data.comments) {
+                if (typeof c?.route !== 'string') continue
+                const match = /^__catalog\/([\w.-]+)$/.exec(c?.route)
+                if (!match || context.has(c.route)) continue
+                const entry = await catalog({ op: 'context', id: match[1] }).catch(() => null)
+                if (!entry) return fail(400, 'unknown component')
+                context.set(c.route, entry)
+              }
+              try { got = receive(data, dir, { catalog: context }) } catch (e) { return fail(e.status || 500, e.message) }
             }
             let heard
             if (route === '/intake') {

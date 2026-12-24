@@ -1,3 +1,4 @@
+import catalog from './catalog'
 // Hebrew, in one dictionary per part of the page so each can grow on its own.
 import core from './core'
 import shell from './shell'
@@ -12,4 +13,4 @@ import options from './options'
 import round from './round'
 import sketch from './sketch'
 
-export const he: Record<string, string> = { ...core, ...shell, ...comments, ...comments2, ...panels, ...misc, ...viewer, ...shareLink, ...tree, ...options, ...round, ...sketch }
+export const he: Record<string, string> = { ...core, ...shell, ...comments, ...comments2, ...panels, ...misc, ...viewer, ...shareLink, ...tree, ...options, ...round, ...sketch, ...catalog }

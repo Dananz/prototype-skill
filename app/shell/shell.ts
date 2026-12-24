@@ -1,3 +1,6 @@
+import { componentId, componentSubject, prefix } from './catalog/data'
+import { mountComponent } from './catalog/stage'
+import { mountInspector } from './catalog/inspect'
 // The session shell: a switcher whose dropdown is the session in columns (a prototype built from
 // another one's variant comes after that variant), a sidebar with the same columns stacked, the
 // variant your requests change on top, edge arrows, focus mode with a growing dock, and a
@@ -95,7 +98,7 @@ type Mount = (el: HTMLElement, component: any) => () => void
 type Tool = 'play' | 'all' | 'history'
 const TOOL_LIST: Tool[] = ['play', 'all', 'history']
 type Place = { view: 'session' } | { view: 'proto'; proto: string } | { view: 'variant'; proto: string; variant: string; state?: string; tool?: Tool }
-type Layer = { el: HTMLElement; refs: unknown[]; ready: Promise<unknown>; dispose: () => void; player?: { toggle: () => void; jump: (i: number) => void }; remount?: () => Promise<unknown>; refresh?: () => void }
+type Layer = { component?: HTMLElement; el: HTMLElement; refs: unknown[]; ready: Promise<unknown>; dispose: () => void; player?: { toggle: () => void; jump: (i: number) => void }; remount?: () => Promise<unknown>; refresh?: () => void }
 // Comments sent from the page to the agent running the session (`proto inbox`), and what came back.
 export type Inbox = {
   polish?: { id: string; key: string; label: string; warning?: string }
@@ -114,7 +117,7 @@ export type Pinned = { source?: { proto: string; variant: string; state?: string
 /** One send: route is <slug>/<letter>[/<state>]; images are data URLs (png, jpeg, webp). A decision
  *  on a variant (pick, unpick, more, build) is a comment with an action and no target. */
 export type CommentBatch = {
-  comments: { route: string; text: string; action?: Action; note?: string; count?: number; point?: { x: number; y: number }; region?: { x: number; y: number; w: number; h: number }; target?: Pinned; tags?: Pinned[]; images?: { dataUrl: string; name?: string }[]
+  comments: { route: string; text: string; story?: boolean; action?: Action; note?: string; count?: number; point?: { x: number; y: number }; region?: { x: number; y: number; w: number; h: number }; target?: Pinned; tags?: Pinned[]; images?: { dataUrl: string; name?: string }[]
     /** On the motion (motion/): a moment of its take in ms, or a range to `to`, and the take's length. */
     at?: number; to?: number; take?: number
     /** Written in a device view (view/): about that layout. */
@@ -329,7 +332,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const opened = (k: string) => st.open === k || (st.open === 'vmenu' && st.under === k)
   const active = () => protos.filter(p => !p.archived)
   const archived = () => protos.filter(p => p.archived)
-  const byId = (id: string) => protos.find(p => p.id === id)
+  const byId = (id: string) => componentSubject(id) ?? protos.find(p => p.id === id)
+  const catalogId = () => st.place.view === 'variant' ? componentId(st.place.proto) : ''
+  let inspecting = false
   // A variant is building from `proto add` until `proto done` (or, if that never comes, a few
   // minutes after its last edit: seen here, or, for edits before this page loaded, known to the
   // dev server's status): it is marked, and a render error keeps its last good frame.
@@ -372,7 +377,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const asks = x.before.map(b => b.text).filter(a => !/^Picked [A-Z]{1,2}$/.test(a))
     return x.note || (asks.length ? t('Before: {asks}', { asks: asks.join(' · ') }) : x.before.length ? t('As picked') : t('Saved by hand'))
   }
-  const pathOf = (p: Place) => p.view === 'session' ? '/' : p.view === 'proto' ? `/${p.proto}` : `/${p.proto}/${p.variant}${p.tool ? `/~${p.tool}` : ''}${p.state ? `/${encodeURIComponent(p.state)}` : ''}`
+  const pathOf = (p: Place) => p.view === 'session' ? '/' : componentId(p.proto) ? '/__catalog/' + componentId(p.proto) : p.view === 'proto' ? `/${p.proto}` : `/${p.proto}/${p.variant}${p.tool ? `/~${p.tool}` : ''}${p.state ? `/${encodeURIComponent(p.state)}` : ''}`
   // Where the address points: its path, or an older link's #/ route, which then gives way to the path.
   const address = () => location.hash.startsWith('#/') ? location.hash.slice(1) : location.pathname
   const urlOf = (p: Place) => pathOf(p) + location.search
@@ -381,11 +386,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (p.view === 'session') return true
     const proto = byId(p.proto)
     if (!proto) return false
-    if (p.view === 'proto') return true
+    if (p.view === 'proto') return !componentId(p.proto)
     return proto.variants.some(v => v.id === p.variant) && (!p.state || !!stateOf(proto, p.variant, p.state)) && toolOk(proto, p.variant, p.tool)
   }
   const parsePlace = (route = address()): Place | null => {
     const [proto, variant, a, b] = route.replace(/^#?\/?/, '').split('/').filter(Boolean).map(decodeURIComponent)
+    if (proto === '__catalog' && variant && componentSubject(prefix + variant)) return { view: 'variant', proto: prefix + variant, variant: 'A' }
     const tool = a?.startsWith('~') ? a.slice(1) as Tool : undefined
     const state = tool ? b : a
     const p: Place = !proto ? { view: 'session' } : !variant ? { view: 'proto', proto } : { view: 'variant', proto, variant }
@@ -885,7 +891,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // drives the layout's zoom. The gallery has nothing to zoom: no pill over it.
   /** The tree's sidebar is on screen, so the open variant's states sit at its foot instead of in the strip. */
   const dockHome = () => st.side && wide()
-  const zoomPillOn = () => treeOn && !framed && deskMq.matches && !st.focus && st.place.view === 'variant' && !chosenHere()
+  const zoomPillOn = () => !catalogId() && treeOn && !framed && deskMq.matches && !st.focus && st.place.view === 'variant' && !chosenHere()
   let zoomKey = ''
   function paintZoom() {
     const el = root.querySelector<HTMLElement>('[data-zoom-pill]')
@@ -968,7 +974,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       : d ? `<button data-act="open:decide" data-decide-btn data-strip-word data-shoot="strip-decide" aria-haspopup="menu" aria-expanded="${st.open === 'decide'}" aria-label="${d.picked ? t('Picked') : t('Decide')}" title="${decideSay} · P" class="${IB} ${decideShape} ${d.picked ? '!bg-emerald-500/10 !text-emerald-700 hover:!bg-emerald-500/15 dark:!text-emerald-300' : '!bg-proto-primary-soft !text-proto-primary-soft-fg hover:!bg-proto-primary-soft'} ${st.open === 'decide' ? `ring-1 ring-inset ${d.picked ? 'ring-emerald-500/40' : 'ring-proto-primary-ring'}` : ''}">${ic(d.picked ? 'picked' : 'pick')}${decideWord(d.picked ? t('Picked') : t('Decide'))}</button>` : ''
     // Move is the page as it is (clicks reach the design); Comment picks what to comment on (C).
     const hands = inScreen && commentHost()
-      ? [tool(picking ? 'comment:toggle' : 'noop', 'strip-move', picking ? 'tap' : 'tap-on', t('Move'), 'Esc', !picking), tool('comment:toggle', 'strip-comment', picking ? 'select-on' : 'select', t('Comment'), 'C', picking)]
+      ? [tool(inspecting ? 'inspect' : picking ? 'comment:toggle' : 'noop', 'strip-move', picking || inspecting ? 'tap' : 'tap-on', t('Move'), 'Esc', !picking && !inspecting), tool('comment:toggle', 'strip-comment', picking ? 'select-on' : 'select', t('Comment'), 'C', picking), tool('inspect', 'strip-inspect', 'ruler', t('Inspect'), 'I', inspecting)]
       : [off('strip-move', 'tap', t('Move')), off('strip-comment', 'select', t('Comment'))]
     // The three layouts, each its own button (the stage's own layout when none is chosen); a phone
     // prototype has its scale instead, and a chosen layout its zoom (the layout menu).
@@ -1162,6 +1168,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     // of covering the shell. The inner box scrolls.
     const el = document.createElement('div')
     el.className = 'absolute inset-0 [contain:layout_paint]'
+    if (p.view === 'variant' && componentId(p.proto)) {
+      const preview = mountComponent(el, componentId(p.proto), id => sendBatch({ comments: [{
+        route: '__catalog/' + id, story: true, text: 'Create or improve the local interactive component preview with representative states.',
+      }] }), render)
+      return { el, component: preview.host, refs: refsFor(p), ready: Promise.resolve(), dispose: preview.dispose }
+    }
     // Each host runs its design while it is mounted; lobbies mount a host only while it is on or
     // near the screen, so a long grid or the full-size list costs what is visible, not all of it.
     const live = new Map<HTMLElement, () => void>()
@@ -1624,6 +1636,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     recenter = !stay
     stay = false
     const moved = JSON.stringify(p) !== JSON.stringify(st.place) || !layer
+    if (moved && inspecting) setInspect(false, false)
     st.place = p
     if (!keepOpen) { st.open = null; st.under = null; st.menu = ''; st.drawer = false }
     keepOpen = false
@@ -1816,8 +1829,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       const row = (act: string, shoot: string, icon: string, label: string, kbd = '', cls = '') => `<button data-act="${act}" data-shoot="${shoot}" class="${cls || 'flex'} h-10 w-full items-center gap-3 rounded-lg px-3 text-start text-zinc-700 hover:bg-zinc-900/[.04] dark:text-zinc-300 dark:hover:bg-white/5">${ic(icon, 'size-4 text-zinc-500 dark:text-zinc-400')}<span class="flex-1">${label}</span>${kbd ? `<kbd class="font-sans text-xs text-zinc-400">${kbd}</kbd>` : ''}</button>`
       const rows = [
         view === 'variant' ? row('focus', 'focus', 'grow', t('Focus mode'), 'F', 'hidden [@media(hover:hover)]:flex') : '',
-        !framed && p ? row('share-link', 'share-link', 'link-simple', t('Share link…')) : '',
-        !framed && p ? row('share', 'share', 'share', t('Share screenshots…')) : '',
+        !framed && p && !catalogId() ? row('share-link', 'share-link', 'link-simple', t('Share link…')) : '',
+        !framed && p && !catalogId() ? row('share', 'share', 'share', t('Share screenshots…')) : '',
         row('settings:shortcuts', 'shortcuts', 'keyboard', t('Keyboard shortcuts')),
         `<div class="mx-1 my-1 border-t border-black/[.06] dark:border-white/10"></div>`,
         row('settings', 'settings', 'settings', t('Settings')),
@@ -1870,10 +1883,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         <div class="flex min-w-0 flex-1 flex-col items-start">
           <button data-act="phone-tree" data-shoot="bar-title" aria-haspopup="dialog" aria-label="${t('Project tree')}: ${esc(view === 'session' ? session.name : p!.title)}" class="max-w-full truncate rounded-md ${titlePad} text-start font-semibold leading-tight active:bg-zinc-900/5 dark:active:bg-white/10"><span dir="auto">${esc(view === 'session' ? session.name : p!.title)}</span></button>
           ${dv && (dvStates.length || versionsOf(p!, dv.id).length) ? `<button data-act="states" data-shoot="bar-state" aria-haspopup="dialog" aria-label="${t('States: {state}. Show all states', { state: esc(dvState) })}" class="mt-0.5 flex h-[18px] min-w-0 max-w-full items-center gap-1 rounded-full ${titlePad} text-[12px] leading-none text-sky-700 active:bg-zinc-900/5 dark:text-sky-300 dark:active:bg-white/10"><span dir="auto" class="min-w-0 truncate">${esc(dvState)}</span>${dvN ? `<span class="shrink-0 tabular-nums text-zinc-400 dark:text-white/40">${dvN}</span>` : ''}${ic('caret-up', 'size-2.5 shrink-0 text-zinc-400')}</button>`
-            : dv ? `<span dir="auto" class="max-w-full truncate ${titlePad} text-[11px] text-zinc-500">${variantRef(p!, dv.id)} · ${esc(dv.name)}${dv.level && !dv.built ? ' · ' + levelLabel(dv.level) : ''}</span>` : ''}
+            : catalogId() ? '' : dv ? `<span dir="auto" class="max-w-full truncate ${titlePad} text-[11px] text-zinc-500">${variantRef(p!, dv.id)} · ${esc(dv.name)}${dv.level && !dv.built ? ' · ' + levelLabel(dv.level) : ''}</span>` : ''}
         </div>
         ${builtMarks}
-        ${dv ? `<button data-act="phone-decide" data-shoot="bar-decide" aria-haspopup="dialog" class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 ${paired ? 'max-[360px]:px-1.5' : ''} text-[12px] font-semibold ring-1 ring-inset ${dvPicked ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300' : 'bg-white text-zinc-800 ring-black/[.1] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/15'}">${ic(dvPicked ? 'picked' : 'pick', 'size-4')}${dvPicked ? `${pickedLabel} ${variantRef(p!, dv.id)}` : t('Pick')}</button>` : ''}
+        ${dv && !catalogId() ? `<button data-act="phone-decide" data-shoot="bar-decide" aria-haspopup="dialog" class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 ${paired ? 'max-[360px]:px-1.5' : ''} text-[12px] font-semibold ring-1 ring-inset ${dvPicked ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300' : 'bg-white text-zinc-800 ring-black/[.1] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/15'}">${ic(dvPicked ? 'picked' : 'pick', 'size-4')}${dvPicked ? `${pickedLabel} ${variantRef(p!, dv.id)}` : t('Pick')}</button>` : ''}
       </div>`
     const phoneBar = treeOn && !framed ? treeBar : `<div class="grid min-w-0 flex-1 ${paired ? 'grid-cols-[minmax(2rem,1fr)_minmax(0,2fr)_auto]' : 'grid-cols-[1fr_auto_1fr]'} items-center gap-1 sm:hidden">
         <div class="flex min-w-0">${up ? `<button data-act="${up.act}" class="flex h-9 min-w-0 items-center gap-0.5 rounded-lg pe-2 text-zinc-600 active:bg-zinc-900/5 dark:text-zinc-400 dark:active:bg-white/10">${ic('left', 'size-5')}<span dir="auto" class="truncate">${esc(up.label)}</span></button>` : ''}</div>
@@ -1906,7 +1919,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       const toGallery = (label: string, cls: string) => `<button data-act="lobby:session" data-crumb-gallery class="min-w-0 truncate rounded-md px-1.5 py-1 hover:bg-zinc-900/5 dark:hover:bg-white/10 ${cls}"><span dir="auto">${esc(label)}</span></button>`
       const option = (q: Proto) => `<b class="shrink-0">${variantRef(q, vid)}</b>${q.picked === vid ? ic('check', `size-3.5 shrink-0 ${PICK}`) : ''}`
       const toProto = (q: Proto) => `<button data-act="lobby:proto:${esc(q.id)}" data-crumb-proto class="min-w-0 truncate rounded-md px-1 py-1 font-medium hover:bg-zinc-900/5 dark:hover:bg-white/10"><span dir="auto">${esc(q.title)}</span></button>`
-      const crumb = !p || view !== 'variant' ? `${toGallery(session.name, 'font-semibold')}${sep}${p ? `<span dir="auto" data-crumb-here class="min-w-0 truncate font-medium">${esc(p.title)}</span>` : `<span class="shrink-0 text-zinc-500">${t('Gallery')}</span>`}`
+      const crumb = catalogId() ? `<span class="px-1 text-zinc-500">${t('Components')}</span>${sep}<bdi class="px-1 font-medium">${esc(p!.title)}</bdi>` : !p || view !== 'variant' ? `${toGallery(session.name, 'font-semibold')}${sep}${p ? `<span dir="auto" data-crumb-here class="min-w-0 truncate font-medium">${esc(p.title)}</span>` : `<span class="shrink-0 text-zinc-500">${t('Gallery')}</span>`}`
         : w?.design && w.flow && w.screen ? `${toGallery(w.design.title, 'font-semibold')}${sep}<span dir="auto" class="min-w-0 shrink truncate text-zinc-500">${esc(w.flow.name)}</span>${sep}
             ${flowArrow(-1)}<button data-act="${goTo(w.flow.routes[w.at])}" data-crumb-screen class="min-w-0 truncate rounded-md px-1 py-1 font-medium hover:bg-zinc-900/5 dark:hover:bg-white/10"><span dir="auto">${esc(w.screen.title)}</span></button><span class="shrink-0 text-[11px] tabular-nums text-zinc-400">${w.at + 1}/${w.flow.routes.length}</span>${flowArrow(1)}
             ${w.exploration ? `${sep}${toProto(w.exploration)}${option(w.exploration)}` : option(p)}`
@@ -1920,7 +1933,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       ${switcher}${builtMarks}
       <div class="ms-auto flex shrink-0 items-center gap-1">
         ${stepper}${stepper && (view === 'variant' || viewOk() || railOn() || copyCounts().lines || hasMotion() || decideOf()) ? '<span class="mx-1 h-5 w-px bg-black/10 dark:bg-white/10"></span>' : ''}
-        ${replayBtn()}${deviceBtn()}${commentBtn()}${tweaksBtn()}${copyBtn()}${roundBtn()}${motionBtn()}${decideBtn()}${shareBtn()}${moreBtn()}
+        ${replayBtn()}${deviceBtn()}${commentBtn()}${commentHost() ? `<button data-act="inspect" title="${t('Inspect')} · I" aria-label="${t('Inspect')}" aria-pressed="${inspecting}" class="${IB} ${inspecting ? ON : ''}">${ic('ruler')}</button>` : ''}${tweaksBtn()}${copyBtn()}${roundBtn()}${motionBtn()}${decideBtn()}${shareBtn()}${moreBtn()}
       </div></div>`)
     menus = { protos: drill(), session: '' }
     paintStrip(deviceBtn, replayBtn, centerBtn)
@@ -1967,7 +1980,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     grip.setAttribute('aria-valuenow', String(st.sideW))
     keepScroll(side, st.side && !treeOn ? sideNav(false) : '')
     if (treeOn) { mountTreeOnce(); paintTree() }
-    if (st.place.view === 'variant') lastFocus = `${st.place.proto}/${st.place.variant}`
+    if (st.place.view === 'variant' && !catalogId()) lastFocus = `${st.place.proto}/${st.place.variant}`
     paintGallery()
     keepScroll(drawer, st.drawer && !treeOn ? `<div class="fixed inset-0 z-50 lg:hidden"><div data-act="drawer:0" class="absolute inset-0 bg-black/30"></div><div class="absolute inset-y-0 start-0 flex w-[19rem] max-w-[85%] flex-col bg-white shadow-2xl dark:bg-zinc-950">${sideNav(true)}</div></div>` : '')
 
@@ -2114,7 +2127,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const pv = st.place.view === 'variant' ? st.place : null
     const sts = p && pv ? statesOf(p, pv.variant) : []
     const stateOn = pv && sts.length ? pv.tool === 'play' ? st.playing : pv.tool === 'all' ? null : pv.state ?? '' : null
-    const key = pillOn() ? JSON.stringify([p!.id, vid, vs.map(v => [v.id, v.name]), editing(p!.id, vid), st.sheet, st.states, sts.map(x => [x.id, x.name]), pv?.state, pv?.tool, st.playing, pillComments(), copyCounts().on, roundNow(), trySheet, tweakList().length, tweaksOpen, tweakList().filter(isChanged).length, joined, viewOk() && shownSize(), !!p && favOf(p, vid)]) : ''
+    const key = pillOn() ? JSON.stringify([inspecting, p!.id, vid, vs.map(v => [v.id, v.name]), editing(p!.id, vid), st.sheet, st.states, sts.map(x => [x.id, x.name]), pv?.state, pv?.tool, st.playing, pillComments(), copyCounts().on, roundNow(), trySheet, tweakList().length, tweaksOpen, tweakList().filter(isChanged).length, joined, viewOk() && shownSize(), !!p && favOf(p, vid)]) : ''
     if (key !== pillKey) {
       pillKey = key
       if (!key) { pill.innerHTML = ''; closeCard(true) }
@@ -2130,7 +2143,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         // menu, so the name keeps its room on a 360 px phone however many a design has. A tool
         // opened from the menu makes its button the way out (an X), or, for Try it put away while
         // a spot is lit, the key that brings it back.
-        const mode = copyCounts().on ? { act: 'copymode', icon: 'x', label: t('Close copy options') }
+        const mode = inspecting ? { act: 'inspect', icon: 'x', label: t('Exit Inspect') } : copyCounts().on ? { act: 'copymode', icon: 'x', label: t('Close copy options') }
           : trySheet === 'open' ? { act: 'try', icon: 'x', label: t('Close Try it') }
           : trySheet === 'away' ? { act: 'try', icon: 'key', label: t('Bring Try it back') } : null
         const menuBtn = mode
@@ -2138,7 +2151,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
           : `<button data-pill-menu data-shoot="menu" aria-label="${t('Menu')}" aria-haspopup="dialog" aria-expanded="false" class="${btn} transition-colors ${cardBtnCls()}">${ic('menu', 'size-5')}</button>`
         // Its end: Tweaks when the variant has any, else the layouts when it has those, else the star.
         const fav = !!v && favOf(p!, v.id)
-        const end = tweakList().length ? `<button data-act="tweaks" data-shoot="tweaks" aria-label="${t('Tweaks')}" aria-haspopup="dialog" aria-expanded="${tweaksOpen}" class="${btn} relative ${tweaksOpen ? '!bg-sky-700 !text-white' : ''}">${ic('tweaks', 'size-5')}${tweakList().some(isChanged) ? `<span class="absolute end-0 top-0 grid min-w-3.5 rounded-full bg-sky-500 px-1 text-[9px] font-semibold text-white">${tweakList().filter(isChanged).length}</span>` : tweaksDot}</button>`
+        const end = catalogId() ? `<button data-act="inspect" aria-label="${t('Inspect')}" aria-pressed="${inspecting}" class="${btn}">${ic('ruler')}</button>` : tweakList().length ? `<button data-act="tweaks" data-shoot="tweaks" aria-label="${t('Tweaks')}" aria-haspopup="dialog" aria-expanded="${tweaksOpen}" class="${btn} relative ${tweaksOpen ? '!bg-sky-700 !text-white' : ''}">${ic('tweaks', 'size-5')}${tweakList().some(isChanged) ? `<span class="absolute end-0 top-0 grid min-w-3.5 rounded-full bg-sky-500 px-1 text-[9px] font-semibold text-white">${tweakList().filter(isChanged).length}</span>` : tweaksDot}</button>`
           : viewOk() ? `<button data-pill-layout data-shoot="pill-layout" aria-label="${t('Layout')}" aria-haspopup="dialog" aria-expanded="false" class="${btn} transition-colors">${ic(sizeIcon(shownSize() ?? nativeOf(innerWidth), st.view.land), 'size-5')}</button>`
           : v ? `<button data-act="fav:${esc(p!.id)}:${esc(v.id)}" data-shoot="pill-fav" aria-pressed="${fav}" aria-label="${fav ? t('Unfavorite') : t('Favorite')}" class="${btn} ${fav ? '!text-amber-400' : ''}">${ic(fav ? 'star-fill' : 'star', 'size-5')}</button>` : ''
         // The round of decisions, put away: its way back.
@@ -2148,7 +2161,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         const stateText = pv?.tool === 'all' ? t('All states') : pv?.tool === 'history' ? t('History · v{n}', { n: versionOf(p!, pv.variant)?.n ?? '' }) : sOn?.name ?? t('At rest')
         const stateN = pv?.tool || !sts.length ? '' : `${sts.indexOf(sOn!) + 2}/${sts.length + 1}`
         const stateLine = !(treeOn && !framed) && v && (sts.length || versionsOf(p!, v.id).length) ? `<button data-act="states" data-pill-state data-shoot="pill-state" aria-haspopup="dialog" aria-expanded="${st.states}" aria-label="${t('States: {state}. Show all states', { state: esc(stateText) })}" class="mx-auto flex h-[18px] min-w-0 max-w-full items-center gap-1 rounded-full px-2 text-[11px] leading-none text-sky-700 dark:text-sky-300 ${k.press}">${pv?.tool === 'play' ? ic('play', 'size-2.5 shrink-0') : ''}<span data-pill-state-name dir="auto" class="min-w-0 truncate">${esc(stateText)}</span>${stateN ? `<span class="shrink-0 tabular-nums ${k.n}">${stateN}</span>` : ''}${ic('caret-up', `size-2.5 shrink-0 ${k.n}`)}</button>` : ''
-        const pillRow = (flush: boolean) => `<div data-ruler hidden class="pointer-events-none absolute left-1/2 h-9 w-56 -translate-x-1/2 overflow-hidden rounded-full bg-white/95 shadow-lg ring-1 ring-black/[.08] dark:bg-zinc-800/95 dark:ring-white/10 ${flush ? 'bottom-[calc(100%+var(--isl-h,0px)+.75rem)]' : 'bottom-full mb-2'} [mask-image:linear-gradient(90deg,transparent,#000_25%,#000_75%,transparent)]"></div>
+        const pillRow = (flush: boolean) => catalogId() ? `${menuBtn}<button data-act="phone-tree" class="h-10 min-w-0 flex-1 truncate rounded-lg text-sm font-medium">${esc(p!.title)}</button>${end}` : `<div data-ruler hidden class="pointer-events-none absolute left-1/2 h-9 w-56 -translate-x-1/2 overflow-hidden rounded-full bg-white/95 shadow-lg ring-1 ring-black/[.08] dark:bg-zinc-800/95 dark:ring-white/10 ${flush ? 'bottom-[calc(100%+var(--isl-h,0px)+.75rem)]' : 'bottom-full mb-2'} [mask-image:linear-gradient(90deg,transparent,#000_25%,#000_75%,transparent)]"></div>
             ${menuBtn}${sep}
             <button data-act="variant:${prev.id}" aria-label="${t('Previous variant: {label} {name}', { label: variantRef(p!, prev.id), name: prev.name })}" class="${btn}">${ic('left')}</button>
             <div class="flex h-10 ${flush ? 'flex-1' : end ? 'w-28' : 'w-40'} min-w-0 flex-col">
@@ -2302,14 +2315,15 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       [treeOn && !framed ? `<button data-act="settings" data-shoot="menu-session" aria-label="${esc(session.name)}, ${t('Settings')}" class="flex h-11 w-full items-center gap-2 rounded-[18px] px-3 text-start hover:bg-zinc-900/5 active:bg-zinc-900/5 dark:hover:bg-white/10 dark:active:bg-white/10"><span class="relative grid size-6 shrink-0 place-items-center rounded-md bg-zinc-900 text-[11px] font-bold text-white dark:bg-white dark:text-zinc-900">${esc((session.name.trim()[0] || 'P').toUpperCase())}<span class="absolute -end-1 -top-1 flex rounded-full ring-2 ring-white dark:ring-zinc-800">${pulse('size-2', st.live && !st.stopped)}</span></span><span dir="auto" class="min-w-0 flex-1 truncate font-medium">${esc(session.name)}</span><span class="grid size-6 shrink-0 place-items-center text-zinc-600 dark:text-white/70">${ic('settings', 'size-[18px]')}</span></button>` : ''],
       // Getting around and what this design holds. Jump is the phone's way around the project with the tree on.
       [treeOn && !framed ? menuRow({ act: 'jump', shoot: 'menu-jump', icon: 'search', label: t('Jump to') }) : '',
-        menuRow({ act: 'lobby:proto', shoot: 'all-variants', icon: 'grid', label: t('All variants'), detail: String(visible(p).length), on: st.place.view === 'proto' }),
-        !framed && st.place.view === 'variant'
+        commentHost() ? menuRow({ act: 'inspect', shoot: 'menu-inspect', icon: 'ruler', label: t('Inspect'), on: inspecting }) : '',
+        catalogId() ? '' : menuRow({ act: 'lobby:proto', shoot: 'all-variants', icon: 'grid', label: t('All variants'), detail: String(visible(p).length), on: st.place.view === 'proto' }),
+        !framed && !catalogId() && st.place.view === 'variant'
           ? menuRow({ act: 'sketch', shoot: 'sketch-mode', icon: 'share-pencil', label: t('Sketch Mode') }) : '',
         c.lines ? menuRow({ act: 'copymode', shoot: 'copy-mode', icon: 'text', label: t('Copy options'), detail: tn(c.lines, '{n} line', '{n} lines') }) : '',
         n ? menuRow({ act: 'try', shoot: 'try-it', icon: 'key', tint: 'text-amber-600 dark:text-amber-300', label: t('Try it'), detail: t('{n} to try', { n }) }) : '',
         hasMotion() ? menuRow({ act: 'motion', shoot: 'motion', icon: 'curves', label: st.motion ? t('Hide motion') : t('Motion'), detail: st.motion ? '' : t('Timeline'), on: st.motion }) : ''],
-      [!framed ? menuRow({ act: 'share-link', shoot: 'share-link', icon: 'link-simple', label: t('Share link') }) : '',
-        !framed ? menuRow({ act: 'share', shoot: 'share', icon: 'share', label: t('Share screenshots') }) : ''],
+      [!framed && !catalogId() ? menuRow({ act: 'share-link', shoot: 'share-link', icon: 'link-simple', label: t('Share link') }) : '',
+        !framed && !catalogId() ? menuRow({ act: 'share', shoot: 'share', icon: 'share', label: t('Share screenshots') }) : ''],
     ].map(group => group.join('')).filter(Boolean).join(MENU_LINE)
     // Replay and Focus mode are icon buttons side by side, above the layout.
     const tools = cardKind === 'layout' ? '' : [
@@ -2681,7 +2695,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     switch (name) {
       case 'share': {
         const p = arg ? byId(arg) : cur()
-        if (framed || !p) return
+        if (framed || !p || componentId(p.id)) return
         const selected = arg2 || (here?.proto === p.id ? here.variant : null)
         shareOpen = true
         st.open = null; st.menu = ''; closeCard(true); render()
@@ -2698,7 +2712,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         // A link to the prototypes themselves (share-link.ts): from a variant's menu that variant
         // alone, from the page's menus the prototype on screen.
         const q = arg ? byId(arg) : cur()
-        if (framed || !q) return
+        if (framed || !q || componentId(q.id)) return
         return openLinkSheet(q, arg2 || (here?.proto === q.id ? here.variant : q.variants[0]?.id ?? ''), arg2 ? 'variant' : 'proto')
       }
       case 'settings': settingsCategory = arg === 'session' || arg === 'shortcuts' ? arg : undefined; settingsOpen = true; st.open = null; st.menu = ''; st.drawer = false; render(); void refreshStatus(); return
@@ -2709,11 +2723,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         return render()
       }
       case 'unchoose': selection.toggle(`${arg}/${arg2}`); return
+      case 'inspect': closeCard(true); return setInspect(!inspecting)
       case 'comment': if (arg === 'tap') { comments.copy.off(); return comments.tap() } return toggleComment()
       // The phone's Try it key: the sheet up, or down. Brought back from away, the spot goes out.
       case 'try': { const to = trySheet === 'open' ? 'closed' : 'open'; trySheet = to; setTry(null); return setTrySheet(to) }
       case 'sketch': {
-        if (!here || framed) return
+        if (!here || framed || catalogId()) return
         closeCard(true)
         return comments.sketch.start(here.proto, here.variant)
       }
@@ -3004,6 +3019,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   listen(window, 'keydown', e => {
     const t = e.target as Element
     if (settingsOpen || shareOpen || linkOpen) return
+    if (inspectKey(e)) return
     if (resetViewKey(e)) return
     if ((e.metaKey || e.ctrlKey) && e.key === '\\') { e.preventDefault(); return act('side', (wide() ? st.side : treeOn && !framed ? st.tree : st.drawer) ? '0' : '1', '') }
     // ⌘K is Jump's unless the design took it (its own palette, a field that uses it).
@@ -3044,7 +3060,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (e.key === 'Escape' && tour) { e.preventDefault(); return act('tour', 'end', '') }
     if (e.key === 'Escape' && st.place.view === 'variant') {
       const from = pathOf(st.place)
-      setTimeout(() => { if (!e.defaultPrevented && st.place.view === 'variant' && pathOf(st.place) === from) go({ view: 'proto', proto: st.place.proto }) })
+      setTimeout(() => { if (!e.defaultPrevented && st.place.view === 'variant' && pathOf(st.place) === from) go(catalogId() ? { view: 'session' } : { view: 'proto', proto: st.place.proto }) })
       return
     }
     // On a tour the arrows walk the flow's screens, not the screen's options.
@@ -3061,9 +3077,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     else if (e.key === 'f' && st.place.view === 'variant' && !framed) act(st.focus ? 'unfocus' : 'focus', '', '')
     else if (e.key === 'w' && workOf()) act('work', 'go', '')
     // M: from a screen out to the gallery, and from the gallery back into the last screen.
-    else if (e.key === 'm' && treeOn) st.place.view === 'variant' ? go({ view: 'proto', proto: st.place.proto }) : lastFocus && galleryApi.open(lastFocus)
+    else if (e.key === 'm' && treeOn) st.place.view === 'variant' ? go(catalogId() ? { view: 'session' } : { view: 'proto', proto: st.place.proto }) : lastFocus && galleryApi.open(lastFocus)
     else if (e.key === 'p' && decideOf() && !phoneMq.matches && !framed) act('open', 'decide', '')
-    else if (e.key === 's' && st.place.view === 'variant' && !framed) act('fav', st.place.proto, st.place.variant)
+    else if (e.key === 's' && !catalogId() && st.place.view === 'variant' && !framed) act('fav', st.place.proto, st.place.variant)
     else if ((e.key === '[' || e.key === ']') && !framed) stepDevice(e.key === ']' ? 1 : -1)
   })
 
@@ -3150,7 +3166,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Closed on a wide page the panel is a hairline on the edge; hovering or pressing it peeks the panel over the design.
   let peek = false, peekTimer = 0
   const EDGE_W = 12
-  const hintHost = () => st.place.view === 'variant' && !st.place.tool ? layer?.el.querySelector<HTMLElement>('[data-mount]') ?? null : null
+  const hintHost = () => st.place.view === 'variant' && !st.place.tool ? layer?.component ?? layer?.el.querySelector<HTMLElement>('[data-mount]') ?? null : null
   // The design the tools work on: the one in the device view while it is on (it reports here, see
   // shared.ts), else the one on the stage. The page inside a view has none: the page outside runs them.
   const toolHost = () => frameOn() ? deviceView.mount() : hintHost()
@@ -3160,7 +3176,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Also once the frame has its design but before it has declared anything (its hints, copy lines
   // and motion come in effects, a moment after it mounts): the stage's copy has declared the same.
   const countHost = () => { const t = toolHost(); return t && (hints.of(t).length || copy.of(t).length || motion.of(t) || tweaks.of(t).length) ? t : hintHost() ?? t }
-  const hintList = () => framed || q.get('hints') === '0' ? [] : hints.of(countHost())
+  const hintList = () => framed || catalogId() || q.get('hints') === '0' ? [] : hints.of(countHost())
   const tweakList = () => framed || q.get('hints') === '0' || !hintHost() ? [] : tweaks.of(toolHost())
   let tweaksOpen = false, tweaksUp = false, tweakActive = ''
   // While the tweaks are open, the arrows step a select's options instead of the variants: the
@@ -3186,7 +3202,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Options in place (comments/options.tsx): dots on the elements of the design the tools work on, on
   // its own page only: not in a share, a shot (unless it asks, ?options=1), a tool, or side by side;
   // ?options=0 turns them off anywhere.
-  const optionsHost = () => !framed && q.get('options') !== '0' && (q.get('hints') !== '0' || q.get('options') === '1') && !compareHost() ? toolHost() : null
+  const optionsHost = () => !framed && !catalogId() && q.get('options') !== '0' && (q.get('hints') !== '0' || q.get('options') === '1') && !compareHost() ? toolHost() : null
   /** A prototype's own page: no design on it to point at, but it takes comments as a whole. */
   const cardOn = () => !framed && !st.focus && q.get('hints') !== '0' && st.place.view === 'proto' && !!cur()
   // The comments island floats over the stage and opens into the list; a phone has it as the top
@@ -3469,7 +3485,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // what is in it can be commented on.
   const COMMENT_UI = '[data-comments], [data-island], [data-comments-sheet], [data-comment-ui], [data-composer], [data-tag-menu], [data-act^="comment:"]'
   quiet(e => {
-    if (comments.busy()) return true
+    if (inspecting || comments.busy() || (e.target as Element)?.closest?.('[data-act=inspect]')) return true
     const t = e.target instanceof Element ? e.target : null
     if (t?.closest(COMMENT_UI)) return true
     if (t?.closest('[data-settings-ui]')) {
@@ -3502,7 +3518,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // keep the stage as it is.
   // Focus mode leaves a chosen layout, as it always did, but keeps the stage's own artboard: the frame
   // and the design in it stay as they are (an open menu, what was typed), as on the stage.
-  const frameable = () => !framed && q.get('hints') !== '0' && st.place.view !== 'session' && cur()?.kind !== 'phone' && !chosenHere()
+  const frameable = () => !catalogId() && !framed && q.get('hints') !== '0' && st.place.view !== 'session' && cur()?.kind !== 'phone' && !chosenHere()
   const viewOk = () => frameable() && !st.focus && (!phoneMq.matches || pillOn())
   const fillOk = () => frameable() && !phoneMq.matches && st.place.view === 'variant' && !st.place.tool
   const native = (): Size | null => {
@@ -3621,6 +3637,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
    *  actions and S stars it, as out here, and Esc stops. */
   function viewKey(e: KeyboardEvent) {
     if (settingsOpen || shareOpen || linkOpen) return
+    if (inspectKey(e)) return
     if (resetViewKey(e)) return
     const t = e.target as Element
     if (e.metaKey || e.ctrlKey || e.altKey || t.closest?.('input, textarea, select, [contenteditable]')) return
@@ -3628,13 +3645,37 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     else if (isC(e) && e.shiftKey && commentHost() && st.place.view === 'variant') { e.preventDefault(); commentWhole() }
     else if (e.key === 'f' && st.place.view === 'variant') act(st.focus ? 'unfocus' : 'focus', '', '')
     else if (e.key === 'p' && decideOf() && !phoneMq.matches) act('open', 'decide', '')
-    else if (e.key === 's' && st.place.view === 'variant') act('fav', st.place.proto, st.place.variant)
+    else if (e.key === 's' && !catalogId() && st.place.view === 'variant') act('fav', st.place.proto, st.place.variant)
     else if (e.key === '[' || e.key === ']') stepDevice(e.key === ']' ? 1 : -1)
     else if (e.key === 'Escape' && comments.counts().picking) { e.preventDefault(); comments.escape() }
     // Esc leaves the view from inside it too, as it does out here, unless the design used it first.
     else if (e.key === 'Escape' && !e.defaultPrevented && viewOn()) patchView({ size: null, zoom: 0 })
   }
-  /** The bar's three sizes: icons, the name and size on hover. */
+  function inspectKey(e: KeyboardEvent) {
+    if (framed || e.defaultPrevented || e.repeat || !commentHost()) return false
+    const exit = inspecting && e.key === 'Escape'
+    if (!exit && (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || (e.code !== 'KeyI' && e.key.toLowerCase() !== 'i') ||
+      (e.target as Element)?.closest?.('input, textarea, select, [contenteditable]'))) return false
+    e.preventDefault()
+    setInspect(!inspecting)
+    return true
+  }
+  let stopInspector: (() => void) | null = null
+  function setInspect(on: boolean, redraw = true) {
+    if (on && !commentHost()) return
+    stopInspector?.()
+    stopInspector = null
+    inspecting = false
+    if (on) {
+      comments.sketch.stop()
+      comments.copy.off()
+      comments.act.close()
+      inspecting = true
+      stopInspector = mountInspector(toolHost, catalogId(), () => setInspect(false))
+    }
+    root.toggleAttribute('data-inspecting', inspecting)
+    if (redraw) render()
+  }
   const commentsKeyOf = () => { const c = comments.counts(); return JSON.stringify([c.drafts, c.total, c.picking, c.held, [...c.by]]) }
   let commentsKey = commentsKeyOf()
   const pillComments = () => commentHost() ? commentsKeyOf() : ''
@@ -3686,7 +3727,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     return w?.__protoRemount?.() ?? Promise.resolve()
   }
   /** A variant shown on its own (not through a tool) can be loaded again: its entrance plays again. */
-  function canReplay() { return st.place.view === 'variant' && !st.place.tool }
+  function canReplay() { return !catalogId() && st.place.view === 'variant' && !st.place.tool }
   function replayDesign() {
     if (!canReplay()) return
     if (card && card.phase !== 'exit') closeCard()
@@ -3707,7 +3748,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // frame or on the stage, so its own document is the one to read.
   ;(window as unknown as { __protoDesign: () => HTMLElement | null }).__protoDesign = () => toolHost() ?? hintHost()
   /** The design the tools work on declared its motion: the menu and the bar offer the dock. */
-  const hasMotion = () => !!commentHost() && !!motion.of(countHost())
+  const hasMotion = () => !catalogId() && !!commentHost() && !!motion.of(countHost())
   // A design declares its motion as it renders, after the chrome was drawn for it: draw it again,
   // once that's done, so the menu and the bar learn of it.
   motion.subscribe(() => queueMicrotask(() => { const k = String(hasMotion()); if (k !== motionKey) { motionKey = k; render() } }))
@@ -3722,6 +3763,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     : `<button data-act="motion" data-shoot="motion" aria-pressed="${st.motion}" aria-label="${t('Motion')}" title="${st.motion ? t('Hide the motion timeline') : t('Show the motion timeline: scrub it, see its curves, comment on a moment')}" class="hidden h-9 min-w-9 items-center justify-center rounded-lg sm:inline-flex ${st.motion ? 'bg-proto-primary-soft text-proto-primary-soft-fg' : 'text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white'}">${ic('curves')}</button>`
   // The chrome shows counts (the bar's button, the pill, the tree): repaint it when they change.
   comments.store.subscribe(() => {
+    if (inspecting && comments.busy()) setInspect(false)
     const k = commentsKeyOf()
     if (k === commentsKey) return
     commentsKey = k
@@ -3743,10 +3785,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // copy mode is on (comments/copy.tsx). The picker works in focus mode and in shots too, so it
   // follows the stage, not commentHost.
   // The page inside a view has no copy mode of its own: the page outside runs it on its design.
-  const copyHost = () => framed ? null : toolHost()
+  const copyHost = () => framed || catalogId() ? null : toolHost()
   // On while copy mode is on for this design, or for the same variant about to move here (the stage
   // and a device view hand it over as the page redraws, which the button is drawn before).
-  const copyCounts = () => { const h = copyHost(), n = countHost(), c = comments.copy.store.get(); return { lines: copy.of(n).length, changed: copy.changed(n).length, on: !!h && c.on && (c.stage === h || c.route === copy.routeOf(h)) } }
+  const copyCounts = () => { const h = copyHost(), n = catalogId() ? null : countHost(), c = comments.copy.store.get(); return { lines: copy.of(n).length, changed: copy.changed(n).length, on: !!h && c.on && (c.stage === h || c.route === copy.routeOf(h)) } }
   const copySay = (c: ReturnType<typeof copyCounts>) => c.on ? t('Close copy options · Esc') : c.changed ? t('Copy options for {lines}, {changed} changed', { lines: tn(c.lines, '{n} line', '{n} lines'), changed: c.changed }) : t('Copy options for {lines}', { lines: tn(c.lines, '{n} line', '{n} lines') })
   const copyCount = (c: ReturnType<typeof copyCounts>, ring: string) => c.on ? '' : `<span aria-hidden="true" class="absolute -end-0.5 -top-0.5 grid size-4 place-items-center rounded-full bg-proto-primary text-[10px] font-semibold tabular-nums text-proto-primary-fg ring-2 ${ring}">${c.lines}</span>`
   const copyBtn = () => {
@@ -3786,6 +3828,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // once. A wide page has them behind the bar's check button (or P), next to Comment; a phone at the
   // top of the variant sheet, which its pill's name opens.
   function decideOf(): Subject | null {
+    if (catalogId()) return null
     const p = cur(), pl = st.place
     const v = p && pl.view === 'variant' ? p.variants.find(x => x.id === pl.variant) : undefined
     return p && v ? { proto: p.id, variant: v.id, label: variantRef(p, v.id), name: v.name, level: v.level, picked: pickOf(p) === v.id, hints: hints.of(toolHost()).length > 0, copy: copy.of(toolHost()).length > 0 } : null
@@ -3823,6 +3866,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     return p ? { proto: p.id, variant: pl.view === 'variant' && pl.proto === p.id ? pl.variant : p.variants[0]?.id ?? '' } : null
   }
   function shareBtn() {
+    if (catalogId()) return ''
     if (framed || !cur()) return ''
     const on = st.open === 'share', b = shareBadge()
     const say = [t('Share'), b.now ? tn(b.now, '{n} person in a link now', '{n} people in a link now') : '', b.behind ? t('A link is behind your edits') : ''].filter(Boolean).join(' · ')
@@ -3942,6 +3986,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
    * phone's list) and puts the cursor in it. From another variant's row it goes there first.
    */
   function commentWhole(proto?: string, variant?: string) {
+    if (inspecting) setInspect(false)
     if (proto && variant && !(st.place.view === 'variant' && st.place.proto === proto && st.place.variant === variant)) go({ view: 'variant', proto, variant })
     comments.act.openSheet(false)
     if (railOn()) openRail()
@@ -3992,7 +4037,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function openCtx(on: CtxOn, x: number, y: number, beside?: { left: number; right: number }) {
     st.ctx = null
     if (on.kind === 'variant') return openVmenu(on.proto, on.variant, x, y, { beside })
-    if (on.kind === 'art') {
+    if (on.kind === 'art' && !catalogId()) {
       const pl = st.place
       if (pl.view !== 'variant') return
       return openVmenu(pl.proto, pl.variant, x, y, { art: true, el: on.el })
@@ -4049,7 +4094,13 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     }
     const el = m.el
     if (!m.art) return commands
-    if (el && comments.inDesign(el)) {
+    if (el) lead.push(...elementRows(el))
+    lead.push(comment)
+    return commands
+  }
+  function elementRows(el: HTMLElement) {
+    const lead: VariantCommand[] = []
+    if (comments.inDesign(el)) {
       lead.push({ id: 'comment-el', label: t('Comment on this element'), icon: 'comment', run: () => { commentElement(el) } })
       const up = comments.parentOf(el)
       if (up) lead.push({ id: 'comment-up', label: t('Comment on the parent'), icon: 'up', run: () => commentElement(up) })
@@ -4057,8 +4108,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       if (text) lead.push({ id: 'copy-text', label: t('Copy text'), icon: 'copy', run: () => copyText(text) })
       if (optionsHost()?.contains(el)) lead.push({ id: 'options-el', label: t('Options for this element…'), icon: 'sparkle', run: () => { comments.copy.off(); comments.options.openOn(el) } })
     }
-    lead.push(comment)
-    return commands
+    return lead
   }
   /** Comment on an element picked by a right-click: the panel (or the phone's list) opens around the new comment. */
   function commentElement(el: HTMLElement) {
@@ -4070,6 +4120,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const drawCtx = comments.mountContext(root.querySelector<HTMLElement>('[data-ctx]')!)
   function ctxRows(on: CtxOn): { title?: string; sub?: string; rows: MenuRow[] } | null {
     switch (on.kind) {
+      case 'art':
+        return { title: cur()?.title, rows: [
+          ...elementRows(on.el),
+          { id: 'whole', label: t('Comment on the entire component'), icon: 'comment', run: () => commentWhole() },
+          { id: 'inspect', label: t('Inspect'), icon: 'ruler', kbd: 'I', run: () => setInspect(true) },
+        ] }
       case 'proto': {
         const p = byId(on.proto)
         if (!p) return null
@@ -4553,6 +4609,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   /** Sends comments to the session's agent. Resolves to the batch's id and how each decision in it
    *  went; throws with the server's reason when the batch itself was turned down. */
   async function sendBatch(batch: CommentBatch): Promise<Sent> {
+    batch = { ...batch, comments: batch.comments.map(c => {
+      const id = componentId(c.route.split('/')[0])
+      return id ? { ...c, route: '__catalog/' + id } : c
+    }) }
     // A pick made here moves the working variant. That move is the user's own, so the strip doesn't
     // offer it back as one Claude made: where it goes is known before sending, since session.json
     // can arrive before the answer does.

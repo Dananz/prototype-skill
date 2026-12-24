@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { runsElsewhere } from '../app/project-code.mjs'
 import { planned } from './components.mjs'
 import { mergeThemes } from '../app/theme-merge.mjs'
-import { aboutComponent, appOfFile, appsOf, codeTokens, filesOf, findComponents, namesFor, themeCss, tokenFiles } from './code-design.mjs'
+import { aboutComponent, appOfFile, appsOf, inProject, codeTokens, filesOf, findComponents, namesFor, themeCss, tokenFiles } from './code-design.mjs'
 import { conflicts, docComponents, entryText, frontMatter, keyOf, kitSection, mergeCatalog, splitForShare, withEntries, withoutEntry, KIT_NOTES } from './design-md.mjs'
 
 const slash = p => p.split(sep).join('/')
@@ -46,7 +46,7 @@ export function designOf(project, app) {
   const sharedPaths = [...new Set([...canonical, ...otherDocsIn(project, app)])]
   const paths = sharedPaths.map(path => ({ path, shared: true, canonical: canonical.has(path), base: dirname(path) }))
   if (existsSync(localDoc(project, app))) paths.push({ path: localDoc(project, app), shared: false, canonical: false, base: join(project, app) })
-  const docs = paths.map(d => { const text = read(d.path) ?? ''; return { ...d, text, label: slash(relative(project, d.path)), components: docComponents(text, { base: d.base, project }) } })
+  const docs = paths.filter(d => inProject(project, d.path)).map(d => { const text = read(d.path) ?? ''; return { ...d, text, label: slash(relative(project, d.path)), components: docComponents(text, { base: d.base, project }) } })
   const sources = docs.map(d => ({ where: d.shared ? 'shared' : 'local', components: d.components }))
   const catalog = mergeCatalog(sources), picks = planned(project, app, catalog)
   return { app, docs, components: picks.length ? mergeCatalog([...sources, { where: 'local', components: picks }]) : catalog }

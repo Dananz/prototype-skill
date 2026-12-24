@@ -111,7 +111,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const chosen = !onCard && s.chosen && s.chosen.length > 1 ? s.chosen : null
   const chosenOn = chosen ? chosen.filter(c => !s.chosenOff.includes(c.route)) : null
   const refsOf = (l: Chosen[]) => new Intl.ListFormat(lang, { type: 'conjunction' }).format(l.map(c => `#${c.label}`))
-  const wholeLabel = onCard ? t('Comment on the entire prototype')
+  const wholeLabel = s.place?.proto.startsWith('__catalog-') ? t('Comment on the entire component') : onCard ? t('Comment on the entire prototype')
     : chosen && chosenOn ? (!chosenOn.length ? t('Turn one on to comment') : chosenOn.length === chosen.length ? t('Comment on all {n}', { n: chosen.length }) : chosenOn.length === 1 ? t('Comment on {v} only', { v: `#${chosenOn[0].label}` }) : chosen.length > 3 ? t('Comment on {k} of {n}', { k: chosenOn.length, n: chosen.length }) : t('Comment on {list}', { list: refsOf(chosenOn) }))
     : t('Comment on the entire variant')
   const fanLabel = chosenOn && chosenOn.length > 1 ? t('Send to {n}', { n: chosenOn.length }) : ''
@@ -372,7 +372,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
       </button></div>}
       <div className={`relative min-w-0 flex-1 ${phone ? 'rounded-[20px] bg-zinc-900/[.05] dark:bg-white/[.08]' : ''}`}>
         <div {...field.props} data-shoot="whole-input" enterKeyHint="enter" inert={tapSelected} aria-hidden={tapSelected || undefined}
-          aria-label={wholeLabel} aria-placeholder={placeholder} title={`${onCard ? wholeLabel : t('Comment on the whole variant')} · ⇧C`}
+          aria-label={wholeLabel} aria-placeholder={placeholder} title={`${onCard || s.place?.proto.startsWith('__catalog-') ? wholeLabel : t('Comment on the whole variant')} · ⇧C`}
           onFocus={() => { setFocus(true); act.wholeFocus(true) }} onBlur={() => { field.props.onBlur(); setFocus(false); act.wholeFocus(false) }}
           style={phone ? { transition: `max-height .42s ${SOFT}` } : undefined}
           className={`${lift ? 'max-h-[264px]' : rest1 ? 'max-h-10 !overflow-hidden line-clamp-1 [mask-image:linear-gradient(#000_32px,transparent_32px)]' : 'max-h-[116px]'} w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} ${phone ? '' : 'bg-zinc-900/[.05] focus:ring-2 focus:ring-proto-primary-ring dark:bg-white/[.08]'} ${tapSelected ? 'opacity-0' : ''}`} />
@@ -550,7 +550,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
                   className={`grid size-8 place-items-center rounded-full transition-colors ${picking ? 'bg-proto-primary text-proto-primary-fg' : 'bg-zinc-900/[.05] text-zinc-600 hover:bg-zinc-900/10 hover:text-zinc-900 dark:bg-white/[.08] dark:text-zinc-300 dark:hover:bg-white/15 dark:hover:text-white'}`}><Icon name={picking ? 'select-on' : 'select'} className="size-4" /></button>
               </Rise>
               <Rise open={rail} at={55} order={2}>
-                <button type="button" data-shoot="island-write" onClick={toWrite} aria-label={t('Comment on the entire variant')} title={`${t('Comment on the whole variant')} · ⇧C`}
+                <button type="button" data-shoot="island-write" onClick={toWrite} aria-label={wholeLabel} title={`${wholeLabel} · ⇧C`}
                   className="grid size-8 place-items-center rounded-full bg-zinc-900/[.05] text-zinc-600 hover:bg-zinc-900/10 hover:text-zinc-900 dark:bg-white/[.08] dark:text-zinc-300 dark:hover:bg-white/15 dark:hover:text-white"><Icon name="chat-text" className="size-4" /></button>
               </Rise>
               <Rise open={rail} at={46} order={1}><span className="block h-px w-5 bg-zinc-900/10 dark:bg-white/10" /></Rise>

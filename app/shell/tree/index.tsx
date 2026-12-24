@@ -3,6 +3,7 @@
 // Conversation first on, the page's scope cuts it (this conversation, the whole project, starred);
 // off, four filters do (everything, still open, from this conversation, starred). The shell hands it what it needs through
 // an api and tells it when that changed; picking inline and the island's modes come later.
+import { Sidebar } from '../catalog/sidebar'
 import { Level } from '../creativity'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Menu } from '@base-ui/react/menu'
@@ -576,11 +577,14 @@ function StaleNote({ n, protos }: { n: TreeNode; protos: Proto[] }) {
 }
 
 /** The tree as a component, for a host that renders it in a root of its own (the phone's tree sheet). */
-export function TreeView({ api }: { api: TreeApi }) { return <Tree api={api} /> }
+export function TreeView({ api, desk }: { api: TreeApi; desk?: boolean }) {
+  const { place } = useSyncExternalStore(api.subscribe, api.get)
+  return <Sidebar place={place} go={api.go} hide={desk ? api.hide : undefined}><Tree api={api} desk={desk} /></Sidebar>
+}
 
 /** Draws the tree into host; the shell calls the api's listeners when anything it reads changed. */
 export function mountTree(host: HTMLElement, api: TreeApi) {
-  createRoot(host).render(<Tree api={api} desk />)
+  createRoot(host).render(<TreeView api={api} desk />)
 }
 
 type ScopeItem = { k: string; label: string; on: boolean; pick(): void; star?: boolean }
