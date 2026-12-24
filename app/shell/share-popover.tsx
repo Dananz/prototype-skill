@@ -15,7 +15,7 @@ import { variantLabel } from './variants'
 import { Icon } from './comments/ui'
 import {
   Again, CopyButton, Gate, ICON_BTN, LinkActions, MESSAGE_MAX, Made, MessageField, NoHost, PRIMARY_BTN, Preview, Quick, ReviewBox, SECTION, SMALL, Spinner, TEXT_BTN,
-  keyOf, useLinkActions, type P, type Step,
+  Trouble, keyOf, troubleOf, useLinkActions, type P, type Review, type Step,
 } from './share-link-sheet'
 import { isNow, loadList, loadOwner, mustSignIn, mustWait, notLetIn, nowIn, route, shareState, signedOut, type LinkOffer, type LinkViewer, type Owner, type ShareRow } from './share-state'
 
@@ -58,8 +58,8 @@ function Faces({ viewers }: { viewers: LinkViewer[] }) {
   return <span data-pop-faces className="flex -space-x-1.5">{viewers.slice(0, 3).map(v => <Face key={v.login} who={v} ring now={isNow(v)} />)}</span>
 }
 
-type Up = { step: Step | null; done: number; note: string }
-type Held = { ups: Record<string, Up>; what: Pick3; step: Step | null; made: { link: string; title: string; message?: string } | null }
+type Up = { step: Step | null; done: number; note: string; review?: Review }
+type Held = { ups: Record<string, Up>; what: Pick3; step: Step | null; made: { link: string; title: string; message?: string; review?: Review } | null }
 /** What the popover holds across closing: each link's update, and the New link under way. */
 let held: Held = { ups: {}, what: 'proto', step: null, made: null }
 const heldSubs = new Set<() => void>()
@@ -67,29 +67,25 @@ const hold = (next: Partial<Held>) => { held = { ...held, ...next }; heldSubs.fo
 const useHeld = () => useSyncExternalStore(f => { heldSubs.add(f); return () => { heldSubs.delete(f) } }, () => held)
 const NO_UP: Up = { step: null, done: 0, note: '' }
 
-/** Updating a link: the review when there is something to say, then the new version. */
+/** Updating a link: the new version, with what may go wrong for its viewers, or what stopped it. */
 function useUpdate(s: ShareRow) {
   const up = useHeld().ups[s.id] ?? NO_UP
   const put = (next: Partial<Up>) => hold({ ups: { ...held.ups, [s.id]: { ...(held.ups[s.id] ?? NO_UP), ...next } } })
-  const run = async (note: string, yes = false) => {
-    put({ step: { phase: 'busy' } })
-    const r = await route('update', { id: s.id, ...(note.trim() ? { note: note.trim() } : {}), ...(yes ? { yes: true } : {}) })
-    if (r.status === 200 && r.body.ok) { put({ step: null, done: r.body.share?.version ?? s.version + 1, note: '' }); void loadList() }
-    else if (r.status === 200 && r.body.needsYes) put({ step: { phase: 'review', review: r.body.review } })
+  const run = async (note: string) => {
+    put({ step: { phase: 'busy' }, review: undefined })
+    const r = await route('update', { id: s.id, ...(note.trim() ? { note: note.trim() } : {}), yes: true })
+    if (r.status === 200 && r.body.ok) { put({ step: null, done: r.body.share?.version ?? s.version + 1, note: '', review: r.body.review }); void loadList() }
     else if (r.status === 422) put({ step: { phase: 'blocked', review: r.body.review } })
     else put({ step: failed(r) })
   }
-  return { step: up.step, setStep: (step: Step | null) => put({ step }), run, done: up.done, busy: up.step?.phase === 'busy', note: up.note, setNote: (note: string) => put({ note }) }
+  return { step: up.step, setStep: (step: Step | null) => put({ step }), run, done: up.done, review: up.review, busy: up.step?.phase === 'busy', note: up.note, setNote: (note: string) => put({ note }) }
 }
 
-function UpdateTrouble({ u, note }: { u: ReturnType<typeof useUpdate>; note: string }) {
+function UpdateTrouble({ u }: { u: ReturnType<typeof useUpdate> }) {
   const st = u.step
-  if ((st?.phase === 'review' || st?.phase === 'blocked') && st.review) return (
-    <ReviewBox review={st.review} blocked={st.phase === 'blocked'}>
-      <div className="flex justify-end gap-1">
-        <button type="button" onClick={() => u.setStep(null)} className={TEXT_BTN}>{t('Cancel')}</button>
-        {st.phase === 'review' && <button type="button" data-link-anyway onClick={() => void u.run(note, true)} className={PRIMARY_BTN}>{t('Update anyway')}</button>}
-      </div>
+  if (st?.phase === 'blocked' && st.review) return (
+    <ReviewBox review={st.review}>
+      <div className="flex justify-end"><button type="button" onClick={() => u.setStep(null)} className={TEXT_BTN}>{t('Cancel')}</button></div>
     </ReviewBox>
   )
   if (st?.phase === 'down' || st?.phase === 'error') return <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{st.phase === 'down' ? t('Can’t reach the share host. Ask Claude to share again (it starts the host), then retry.') : st.error}</p>
@@ -183,7 +179,7 @@ function HereCard({ s, protos, routeName, open, dark, pathOf }: { s: ShareRow; p
           {changed.length > 0 && <ul data-pop-changed className="space-y-0.5 ps-3.5 text-xs text-amber-900/80 dark:text-amber-100/80">{changed.map(c => <li key={c.key} dir="auto">{nameOf(c.key, c.name)}</li>)}</ul>}
           <input data-pop-note value={note} disabled={u.busy} onChange={e => setNote(e.target.value.slice(0, MESSAGE_MAX))} dir="auto" aria-label={t('Tell viewers what changed (optional)')} placeholder={t('Tell viewers what changed (optional)')}
             className="h-9 w-full rounded-lg bg-white/70 px-3 text-xs outline-none placeholder:text-zinc-500 focus:ring-2 focus:ring-amber-500/50 dark:bg-black/25 dark:text-zinc-100" />
-          <UpdateTrouble u={u} note={note} />
+          <UpdateTrouble u={u} />
           <div className="flex items-center justify-end gap-1">
             <span className="me-auto text-[11px] text-amber-900/60 dark:text-amber-100/60">{t('Same link, comments kept')}</span>
             <button type="button" data-pop-update disabled={u.busy} onClick={() => void u.run(note)}
@@ -194,6 +190,7 @@ function HereCard({ s, protos, routeName, open, dark, pathOf }: { s: ShareRow; p
         </div>
       )}
       {u.done > 0 && <p data-pop-updated role="status" className="border-t border-black/[.06] px-3 py-2 text-xs text-emerald-700 dark:border-white/[.06] dark:text-emerald-300">{t('Updated to v{n}. Viewers are offered the new version.', { n: u.done })}</p>}
+      {u.done > 0 && troubleOf(u.review).length > 0 && <div className="px-3 pb-3"><Trouble review={u.review} /></div>}
     </section>
   )
 }
@@ -222,7 +219,8 @@ function OtherRow({ s }: { s: ShareRow }) {
         <MoreButton s={s} m={m} />
       </div>
       <MoreStrip s={s} m={m} className="mt-1" />
-      {u.step && u.step.phase !== 'busy' && <div className="mt-1.5"><UpdateTrouble u={u} note="" /></div>}
+      {u.step && u.step.phase !== 'busy' && <div className="mt-1.5"><UpdateTrouble u={u} /></div>}
+      {u.done > 0 && troubleOf(u.review).length > 0 && <div className="mt-1.5"><Trouble review={u.review} /></div>}
     </li>
   )
 }
@@ -368,13 +366,13 @@ function NewLink({ p, onBack, message, setMessage }: { p: PopProps; onBack: () =
   const n = what === 'variant' ? 1 : what === 'proto' ? here?.variants.length ?? 0 : live.reduce((a, x) => a + x.variants.length, 0)
   const busy = step?.phase === 'busy'
   const choose = (w: Pick3) => { if (!busy) { setWhat(w); setStep(null) } }
-  const create = async (yes = false) => {
+  // The press is the yes to what the review notes; only what must not go out stops it.
+  const create = async () => {
     setStep({ phase: 'busy' })
     const said = message.trim().slice(0, MESSAGE_MAX)
     const scope = what === 'all' ? { scope: [start], all: true } : what === 'proto' ? { scope: [start, p.proto] } : { scope: [start] }
-    const r = await route('publish', { ...scope, ...(said ? { message: said } : {}), ...(yes ? { yes: true } : {}) })
-    if (r.status === 200 && r.body.ok) { setStep(null); setMade({ link: r.body.link, title: r.body.share?.title ?? '', message: said || undefined }); setMessage(''); void loadList() }
-    else if (r.status === 200 && r.body.needsYes) setStep({ phase: 'review', review: r.body.review })
+    const r = await route('publish', { ...scope, ...(said ? { message: said } : {}), yes: true })
+    if (r.status === 200 && r.body.ok) { setStep(null); setMade({ link: r.body.link, title: r.body.share?.title ?? '', message: said || undefined, review: r.body.review }); setMessage(''); void loadList() }
     else if (r.status === 422) setStep({ phase: 'blocked', review: r.body.review })
     else if (r.status === 409 && r.body.code === 'sign_in') { setStep(null); signedOut() }
     else if (r.status === 409 && (r.body.code === 'pending' || r.body.code === 'banned')) { setStep(null); notLetIn() }
@@ -388,7 +386,7 @@ function NewLink({ p, onBack, message, setMessage }: { p: PopProps; onBack: () =
         <span className="text-[13px] font-semibold">{t('New link')}</span>
       </header>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-3">
-        {made ? <Made link={made.link} title={made.title} message={made.message} /> : (
+        {made ? <Made link={made.link} title={made.title} message={made.message} review={made.review} /> : (
           <fieldset disabled={busy} className="m-0 min-w-0 space-y-4 border-0 p-0">
             <section>
               <h3 className={SECTION}>{t('What to share')}</h3>
@@ -402,12 +400,9 @@ function NewLink({ p, onBack, message, setMessage }: { p: PopProps; onBack: () =
               <h3 className={SECTION}>{t('Message for viewers')}</h3>
               <MessageField value={message} onChange={setMessage} />
             </section>
-            {(step?.phase === 'review' || step?.phase === 'blocked') && step.review && (
-              <ReviewBox review={step.review} blocked={step.phase === 'blocked'}>
-                <div className="flex justify-end gap-1">
-                  <button type="button" onClick={() => setStep(null)} className={TEXT_BTN}>{t('Back')}</button>
-                  {step.phase === 'review' && <button type="button" data-link-anyway onClick={() => void create(true)} className={PRIMARY_BTN}>{t('Create link anyway')}</button>}
-                </div>
+            {step?.phase === 'blocked' && step.review && (
+              <ReviewBox review={step.review}>
+                <div className="flex justify-end"><button type="button" onClick={() => setStep(null)} className={TEXT_BTN}>{t('Back')}</button></div>
               </ReviewBox>
             )}
             {(step?.phase === 'down' || step?.phase === 'error') && <p data-link-error role="alert" className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">{step.phase === 'down' ? t('Can’t reach the share host. Ask Claude to share again (it starts the host), then retry.') : step.error}</p>}
@@ -422,7 +417,7 @@ function NewLink({ p, onBack, message, setMessage }: { p: PopProps; onBack: () =
       ) : (
         <footer className="flex shrink-0 items-center gap-3 border-t border-black/[.07] px-4 py-3 dark:border-white/10">
           <p role="status" className={`min-w-0 flex-1 truncate ${SMALL}`}>{busy ? <span className="inline-flex items-center gap-1.5"><Spinner />{t('Building and uploading…')}</span> : `${tn(n, '{n} variant', '{n} variants')} · ${t('anyone with the link')}`}</p>
-          <button type="button" data-link-create disabled={!n || busy || step?.phase === 'blocked' || step?.phase === 'review'} onClick={() => void create(false)} className={PRIMARY_BTN}><Icon name="link-simple" className="size-4" />{t('Create link')}</button>
+          <button type="button" data-link-create disabled={!n || busy || step?.phase === 'blocked'} onClick={() => void create()} className={PRIMARY_BTN}><Icon name="link-simple" className="size-4" />{t('Create link')}</button>
         </footer>
       )}
     </>

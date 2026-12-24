@@ -35,8 +35,10 @@ export type LinkProps = {
   returnFocus: () => HTMLElement | null
 }
 export type What = 'variant' | 'proto' | 'all' | 'custom'
-export type Review = { sizeMiB: number; block: { message: string; where?: string }[]; notes: string[] }
-export type Step = { phase: 'busy' | 'review' | 'blocked' | 'down' | 'error'; review?: Review; error?: string }
+export type Found = { code?: string; message: string; where?: string }
+/** found: the notes with their codes; a session server from before them sends only notes. */
+export type Review = { sizeMiB: number; block: Found[]; notes: string[]; found?: Found[] }
+export type Step = { phase: 'busy' | 'blocked' | 'down' | 'error'; review?: Review; error?: string }
 /** The most a message for viewers can be (the host keeps 280). */
 export const MESSAGE_MAX = 280
 
@@ -161,17 +163,14 @@ export function Quick({ value, onChange, options }: { value: What; onChange: (w:
 }
 
 /** What a review found, as the agent reads it under the owner's words. */
-export const findingsOf = (review: Review) => [
-  ...review.block.map(b => `- ${b.message}${b.where ? ` (${b.where})` : ''}`),
-  ...review.notes.map(n => `- ${n}`),
-].join('\n')
+export const findingsOf = (found: Found[]) => found.map(f => `- ${f.message}${f.where ? ` (${f.where})` : ''}`).join('\n')
 
 /**
  * Fix before sharing: the owner tells the agent what to change about what the review found (use a
  * hosted font, drop a file), sent as a request of its own with the findings quoted. It waits with
- * the agent like a comment; the owner makes the link again once it is done.
+ * the agent like a comment; the owner makes the link again, or updates the one made, once it is done.
  */
-function AskFix({ review, on, open, setOpen }: { review: Review; on?: { proto: string; variant: string }; open: boolean; setOpen: (on: boolean) => void }) {
+function AskFix({ found, made = false, on, open, setOpen }: { found: Found[]; made?: boolean; on?: { proto: string; variant: string }; open: boolean; setOpen: (on: boolean) => void }) {
   const ask = shareAsk()
   const [note, setNote] = useState('')
   const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle')
@@ -179,13 +178,13 @@ function AskFix({ review, on, open, setOpen }: { review: Review; on?: { proto: s
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (open) box.current?.focus() }, [open])
   if (!ask) return null
-  if (state === 'sent') return <p data-link-asked className="flex items-start gap-2 font-medium"><Icon name="check" className="mt-px size-4" /><span>{t('Sent to {agent}. Make the link again once it is done.', { agent: ask.agent })}</span></p>
+  if (state === 'sent') return <p data-link-asked className="flex items-start gap-2 font-medium"><Icon name="check" className="mt-px size-4" /><span>{made ? t('Sent to {agent}. Update the link once it is done.', { agent: ask.agent }) : t('Sent to {agent}. Make the link again once it is done.', { agent: ask.agent })}</span></p>
   if (!open) return <button type="button" data-link-ask onClick={() => setOpen(true)} className={`${TEXT_BTN} -ms-2 !text-current`}><Icon name="comment" className="size-4" />{t('Ask {agent} to fix this', { agent: ask.agent })}</button>
   const send = async () => {
     setState('sending'); setErr('')
     const words = note.trim()
     try {
-      await ask.send(on ?? null, `${words || 'Fix what the review found'}\n\nThe share review found:\n${findingsOf(review)}`)
+      await ask.send(on ?? null, `${words || 'Fix what the review found'}\n\nThe share review found:\n${findingsOf(found)}`)
       setState('sent'); setOpen(false)
     } catch (e) { setState('idle'); setErr(e instanceof Error ? e.message : t('Could not send')) }
   }
@@ -205,19 +204,45 @@ function AskFix({ review, on, open, setOpen }: { review: Review; on?: { proto: s
   )
 }
 
-/** What a review found. capped: a long list scrolls in itself, so the buttons under it stay in sight. */
-export function ReviewBox({ review, blocked, on, capped = false, children }: { review: Review; blocked: boolean; on?: { proto: string; variant: string }; capped?: boolean; children?: ReactNode }) {
-  // While the owner writes to the agent, its Send is the one action: Back and Create anyway wait.
+/** What stops a share. capped: a long list scrolls in itself, so the buttons under it stay in sight. */
+export function ReviewBox({ review, on, capped = false, children }: { review: Review; on?: { proto: string; variant: string }; capped?: boolean; children?: ReactNode }) {
+  // While the owner writes to the agent, its Send is the one action: Back waits.
   const [asking, setAsking] = useState(false)
   return (
-    <div data-link-review className={`space-y-2 rounded-xl p-3 text-xs ${blocked ? 'bg-rose-500/10 text-rose-800 dark:text-rose-200' : 'bg-amber-500/10 text-amber-900 dark:text-amber-100'}`}>
-      <p className="flex items-center gap-2 font-medium"><Icon name="warning" className="size-4" />{blocked ? t('This can’t be shared yet') : t('Check before it goes out')}<span className="ms-auto font-normal tabular-nums opacity-70">{t('{size} MiB', { size: review.sizeMiB })}</span></p>
+    <div data-link-review className="space-y-2 rounded-xl bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
+      <p className="flex items-center gap-2 font-medium"><Icon name="warning" className="size-4" />{t('This can’t be shared yet')}<span className="ms-auto font-normal tabular-nums opacity-70">{t('{size} MiB', { size: review.sizeMiB })}</span></p>
       <ul className={`list-disc space-y-1 ps-5 ${capped ? 'max-h-[30dvh] overflow-y-auto overscroll-contain' : ''}`}>
-        {review.block.map((b, i) => <li key={`b${i}`}>{b.message}{b.where && <code dir="ltr" className="ms-1 break-all rounded bg-black/5 px-1 font-mono text-[11px] dark:bg-white/10">{b.where}</code>}</li>)}
-        {review.notes.map((n, i) => <li key={`n${i}`}>{n}</li>)}
+        {review.block.map((b, i) => <li key={i} dir="auto">{b.message}{b.where && <code dir="ltr" className="ms-1 break-all rounded bg-black/5 px-1 font-mono text-[11px] dark:bg-white/10">{b.where}</code>}</li>)}
       </ul>
-      <AskFix review={review} on={on} open={asking} setOpen={setAsking} />
+      <AskFix found={review.block} on={on} open={asking} setOpen={setAsking} />
       {!asking && children}
+    </div>
+  )
+}
+
+// Notes about who sees what rather than about something wrong: the page shows the variants in the
+// link as pictures, so real screens go unsaid, and the code is one line where the link is made.
+const ABOUT_CODE = ['project-code', 'forkable']
+const notesOf = (review: Review): Found[] => review.found ?? review.notes.map(message => ({ message }))
+/** Whether a link's code is the owner's own, which its viewers can read too. */
+const showsCode = (review?: Review) => !!review?.found?.some(f => ABOUT_CODE.includes(f.code ?? ''))
+/** What may go wrong for viewers of a link: what a finished publish has left to say. */
+export const troubleOf = (review?: Review) => review ? notesOf(review).filter(f => f.code !== 'real-screens' && !ABOUT_CODE.includes(f.code ?? '')) : []
+
+/** What may go wrong for viewers, said once the link is made or updated: nothing waits for it. */
+export function Trouble({ review, on }: { review?: Review; on?: { proto: string; variant: string } }) {
+  const [asking, setAsking] = useState(false)
+  const found = troubleOf(review)
+  if (!review || !found.length) return null
+  const unloaded = found.filter(f => f.where && (f.code === 'outside-url' || f.code === 'private-url'))
+  const rest = found.filter(f => !unloaded.includes(f))
+  return (
+    <div data-link-trouble className="space-y-2 rounded-xl bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-100">
+      <ul className="max-h-[30dvh] space-y-1.5 overflow-y-auto overscroll-contain">
+        {unloaded.length > 0 && <li>{t('This won’t load for viewers:')}{unloaded.map(f => <code key={f.where} dir="ltr" className="ms-1 break-all rounded bg-black/5 px-1 font-mono text-[11px] dark:bg-white/10">{f.where}</code>)}</li>}
+        {rest.map((f, i) => <li key={i} dir="auto">{f.code === 'heavy' ? t('At {size} MiB, it may open slowly on a phone.', { size: review.sizeMiB }) : f.message}</li>)}
+      </ul>
+      <AskFix found={found} made on={on} open={asking} setOpen={setAsking} />
     </div>
   )
 }
@@ -246,7 +271,7 @@ export function NoHost({ onRetry, busy, cmd }: { onRetry: () => void; busy: bool
 }
 
 /** The link once made: read-only with Copy, Open, and its QR code. */
-export function Made({ link, title, message }: { link: string; title: string; message?: string }) {
+export function Made({ link, title, message, review, on }: { link: string; title: string; message?: string; review?: Review; on?: { proto: string; variant: string } }) {
   const qr = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => { if (qr.current) drawQr(qr.current, link) }, [link])
   return (
@@ -263,8 +288,10 @@ export function Made({ link, title, message }: { link: string; title: string; me
         <p className={`${SMALL} max-w-64`}>
           {message && <span data-link-made-message className="mb-1 block">{t('Viewers see your message first:')} <q dir="auto" className="text-zinc-800 dark:text-zinc-200">{message}</q></span>}
           {t('Anyone with the link can view it. To comment, they sign in with GitHub; their comments come back to this page.')}
+          {showsCode(review) && <span data-link-made-code className="mt-1 block">{t('They can also read its code.')}</span>}
         </p>
       </div>
+      <Trouble review={review} on={on} />
     </div>
   )
 }
@@ -511,14 +538,15 @@ export function LinkActions({ s, a, hideEnable = false, children }: { s: ShareRo
 
 function Row({ s, protos, hold, onChanged }: { s: ShareRow; protos: P[]; hold: (on: boolean) => void; onChanged: () => void }) {
   const [step, setStep] = useState<Step | null>(null)
+  const [review, setReview] = useState<Review>()
   const a = useLinkActions(s, onChanged, hold)
   const n = s.scope.protos.reduce((a, x) => a + x.variants.length, 0)
+  const [proto, variant] = s.scope.start.split('/'), on = proto && variant ? { proto, variant } : undefined
   const names = s.scope.protos.map(x => protos.find(q => q.id === x.id)?.title ?? x.id).join(', ')
-  const update = async (yes = false) => {
-    setStep({ phase: 'busy' }); hold(true)
-    const r = await route('update', { id: s.id, ...(yes ? { yes: true } : {}) }).finally(() => hold(false))
-    if (r.status === 200 && r.body.ok) { setStep(null); onChanged() }
-    else if (r.status === 200 && r.body.needsYes) setStep({ phase: 'review', review: r.body.review })
+  const update = async () => {
+    setStep({ phase: 'busy' }); setReview(undefined); hold(true)
+    const r = await route('update', { id: s.id, yes: true }).finally(() => hold(false))
+    if (r.status === 200 && r.body.ok) { setStep(null); setReview(r.body.review); onChanged() }
     else if (r.status === 422) setStep({ phase: 'blocked', review: r.body.review })
     else setStep({ phase: r.status === 503 ? 'down' : 'error', error: r.body.error || t('The session server answered {status}.', { status: r.status }) })
   }
@@ -549,14 +577,12 @@ function Row({ s, protos, hold, onChanged }: { s: ShareRow; protos: P[]; hold: (
             className={s.changed ? `${TEXT_BTN} !text-proto-primary-soft-fg !font-semibold` : TEXT_BTN}><Icon name="refresh" className="size-4" />{t('Update link')}</button>
         </LinkActions>
       </div>
-      {(step?.phase === 'review' || step?.phase === 'blocked') && step.review && (
-        <div className="mt-2"><ReviewBox review={step.review} blocked={step.phase === 'blocked'}>
-          <div className="flex justify-end gap-1">
-            <button type="button" onClick={() => setStep(null)} className={TEXT_BTN}>{t('Cancel')}</button>
-            {step.phase === 'review' && <button type="button" data-link-anyway onClick={() => void update(true)} className={PRIMARY_BTN}>{t('Update anyway')}</button>}
-          </div>
+      {step?.phase === 'blocked' && step.review && (
+        <div className="mt-2"><ReviewBox review={step.review} on={on}>
+          <div className="flex justify-end"><button type="button" onClick={() => setStep(null)} className={TEXT_BTN}>{t('Cancel')}</button></div>
         </ReviewBox></div>
       )}
+      {troubleOf(review).length > 0 && <div className="mt-2"><Trouble review={review} on={on} /></div>}
       {a.error && <p role="alert" className="mt-2 text-xs text-rose-700 dark:text-rose-300">{a.error}</p>}
       {(step?.phase === 'error' || step?.phase === 'down') && <p role="alert" className="mt-2 text-xs text-rose-700 dark:text-rose-300">{step.phase === 'down' ? t('Can’t reach the share host. Ask Claude to share again (it starts the host), then retry.') : step.error}</p>}
     </li>
@@ -577,7 +603,7 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
   const [start, setStart] = useState(keyOf(p.proto, p.variant))
   const [open, setOpen] = useState<string[]>(() => [p.proto])
   const [step, setStep] = useState<Step | null>(null)
-  const [made, setMade] = useState<{ link: string; title: string; message?: string } | null>(null)
+  const [made, setMade] = useState<{ link: string; title: string; message?: string; review?: Review } | null>(null)
   const [message, setMessage] = useState(p.message ?? '')
   const owner = useOwner()
   const uid = useId()
@@ -621,14 +647,14 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
     }
     return { scope: out }
   }
-  const create = async (yes = false) => {
+  // The press is the yes to what the review notes; only what must not go out stops it.
+  const create = async () => {
     if (!startKey) return
     setStep({ phase: 'busy' }); setMade(null)
     p.hold(true)
     const said = message.trim().slice(0, MESSAGE_MAX)
-    const r = await route('publish', { ...words(), ...(said ? { message: said } : {}), ...(yes ? { yes: true } : {}) }).finally(() => p.hold(false))
-    if (r.status === 200 && r.body.ok) { setStep(null); setMade({ link: r.body.link, title: r.body.share?.title ?? '', message: said || undefined }); setMessage(''); void load() }
-    else if (r.status === 200 && r.body.needsYes) setStep({ phase: 'review', review: r.body.review })
+    const r = await route('publish', { ...words(), ...(said ? { message: said } : {}), yes: true }).finally(() => p.hold(false))
+    if (r.status === 200 && r.body.ok) { setStep(null); setMade({ link: r.body.link, title: r.body.share?.title ?? '', message: said || undefined, review: r.body.review }); setMessage(''); void load() }
     else if (r.status === 422) setStep({ phase: 'blocked', review: r.body.review })
     else if (r.status === 409 && r.body.code === 'sign_in') { setStep(null); signedOut() }
     else if (r.status === 409 && (r.body.code === 'pending' || r.body.code === 'banned')) { setStep(null); notLetIn() }
@@ -638,7 +664,7 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
   const noHost = !!listed && !listed.host
   // Signed out of the host: the New link view is the sign-in step (Your links still list and update).
   const gated = !noHost && (mustSignIn(owner) || mustWait(owner))
-  const reviewed = step?.phase === 'review' || step?.phase === 'blocked' ? step.review : undefined
+  const reviewed = step?.phase === 'blocked' ? step.review : undefined
   const reviewRef = useRef<HTMLDivElement>(null)
   useEffect(() => { if (reviewed) reviewRef.current?.focus() }, [reviewed])
   const mine = listed?.shares ?? []
@@ -735,7 +761,7 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
     </section>
   )
 
-  const newView = made ? <Made link={made.link} title={made.title} message={made.message} /> : gated ? <Gate signin={owner?.signin !== false} owner={owner} /> : (
+  const newView = made ? <Made link={made.link} title={made.title} message={made.message} review={made.review} on={startKey ? { proto: startProto, variant: startVariant } : undefined} /> : gated ? <Gate signin={owner?.signin !== false} owner={owner} /> : (
     <fieldset disabled={busy} className="m-0 min-w-0 space-y-5 border-0 p-0">
       {strip}
       <section>
@@ -788,7 +814,7 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
     : tab === 'new' ? newView : mineView
 
   // What Create link came back with is said in the footer, where it was pressed: under the list, which
-  // can be thousands of pixels long, the press looked like it did nothing. A review takes the place of
+  // can be thousands of pixels long, the press looked like it did nothing. What stops a share takes the place of
   // the Create link row and the focus, since the button pressed is gone.
   const footer = !listed || noHost ? null : tab === 'mine' || (gated && !made) ? null : made ? (
     <div className="flex items-center justify-end gap-1">
@@ -797,11 +823,8 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
     </div>
   ) : reviewed ? (
     <div ref={reviewRef} tabIndex={-1} className="outline-none">
-      <ReviewBox review={reviewed} blocked={step?.phase === 'blocked'} on={startKey ? { proto: startProto, variant: startVariant } : undefined} capped>
-        <div className="flex justify-end gap-1">
-          <button type="button" data-link-back onClick={() => setStep(null)} className={TEXT_BTN}>{t('Back')}</button>
-          {step?.phase === 'review' && <button type="button" data-link-anyway onClick={() => void create(true)} className={PRIMARY_BTN}>{t('Create link anyway')}</button>}
-        </div>
+      <ReviewBox review={reviewed} on={startKey ? { proto: startProto, variant: startVariant } : undefined} capped>
+        <div className="flex justify-end"><button type="button" data-link-back onClick={() => setStep(null)} className={TEXT_BTN}>{t('Back')}</button></div>
       </ReviewBox>
     </div>
   ) : (
@@ -812,7 +835,7 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
       {step?.phase === 'error' && <p data-link-error role="alert" className="max-h-[30dvh] overflow-y-auto overscroll-contain rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">{step.error}</p>}
       <div className="flex items-center gap-3">
         <p role="status" className={`min-w-0 flex-1 truncate ${SMALL}`}>{busy ? <span className="inline-flex items-center gap-1.5"><Spinner />{t('Building and uploading…')}</span> : order.length ? `${tn(order.length, '{n} variant', '{n} variants')} · ${tn(protosIn, '{n} prototype', '{n} prototypes')}` : t('Pick at least one variant')}</p>
-        <button type="button" data-link-create disabled={!order.length || busy} onClick={() => void create(false)} className={PRIMARY_BTN}><Icon name="link-simple" className="size-4" />{t('Create link')}</button>
+        <button type="button" data-link-create disabled={!order.length || busy} onClick={() => void create()} className={PRIMARY_BTN}><Icon name="link-simple" className="size-4" />{t('Create link')}</button>
       </div>
     </div>
   )
