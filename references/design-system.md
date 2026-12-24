@@ -58,6 +58,26 @@ Add only what the design uses. Don't fill the catalog by scanning the project.
 One agent does this before other variants are written, and passes the import lines to any
 subagent with the brief.
 
+### When a variant introduces a reusable component
+
+Export the component from a file in the prototype folder. Declare it before showing the variant,
+once per component and variant, using the named export or a file with a default export.
+
+```sh
+proto component orders/B OrderStatus --file parts.tsx --use "show an order's progress"
+```
+
+The file is relative to `src/protos/orders/`. Add `--app apps/web` in a monorepo. Repeat with a
+new file to replace the declaration, or use `proto component orders/B OrderStatus --off` to remove it.
+
+The local catalog reads declarations from the currently picked variants. Picks in the page and
+`proto pick` work alike. Other prototypes can immediately import a planned component using
+`proto system find OrderStatus`. An existing component with the same name or a known alias
+(such as Select for Dropdown) takes precedence. When two picks declare the same name, the last
+prototype in slug order supplies the import. Changing or clearing a pick removes its planned
+entries. Archiving hides them until you restore the prototype. A [completed Build](build.md#finish-every-verified-build)
+keeps its real entries even after an unpick or archive. Planned entries and source routes always stay local.
+
 ### When it can't be imported
 
 React Native, SwiftUI, Next.js modules (`next/link`, `next/image`), code that needs a server or a

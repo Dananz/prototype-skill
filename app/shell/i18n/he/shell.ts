@@ -9,6 +9,7 @@ export default {
   'States: {state}. Show all states': 'מצב: {state}. הצג את כל המצבים',
   'Prototypes': 'אבות טיפוס',
   'Built from {name}': 'נבנה מ-{name}',
+  'Built': 'נבנה',
   'Picked': 'נבחר',
   'Your requests change this one': 'הבקשות שלך משנות עיצוב זה',
   'Options for {name}': 'אפשרויות עבור {name}',

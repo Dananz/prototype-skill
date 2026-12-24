@@ -16,6 +16,7 @@ import { skillPolishSmoke } from './skill-polish-smoke.mjs'
 import { sketchSmoke } from './sketch-smoke.mjs'
 import { optionalExtras } from './optional-extras.mjs'
 import { designKit } from './design-kit.mjs'
+import { builtChecks } from './built-checks.mjs'
 import { projectCodeChecks } from './project-code-checks.mjs'
 import { speedChecks } from './speed-checks.mjs'
 import { commentParentChecks } from './comment-parent-checks.mjs'
@@ -234,7 +235,7 @@ async function inPage(url, expression) {
   try { return await page.run(expression) } finally { page.close() }
 }
 
-const out = proto(['up', '--name', 'Smoke'])
+const out = proto(['up', '--name', process.argv.includes('--built-only') ? 'Kestrel' : 'Smoke'])
 const local = (out.match(/^local (\S+)/m) || out.match(/^url (\S+)/m) || [])[1]
 if (!local || !await answers(`${local}__proto/status`)) fail(`the server does not answer at ${local}`)
 let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
@@ -244,9 +245,16 @@ let { pid } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
 // the server to close an idle kept-alive socket without fetch noticing.
 // A focused run uses the same real browser/server harness as the full suite.
 const postJson = (path, body) => fetch(`${local}__proto/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+if (process.argv.includes('--built-only')) {
+  await builtChecks({ proto, app, project, local, openPage, postJson })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
 if (process.argv.includes('--design-system-only')) {
   await designKit({ proto, app, project, local, fail })
   await projectCodeChecks({ proto, app, project, local, fail, openPage })
+  await builtChecks({ proto, app, project, local, openPage, postJson })
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   process.exit(0)
@@ -2145,6 +2153,7 @@ await optionalExtras({ proto, app, local, openPage, postJson, fail, keepShots })
 await designKit({ proto, app, project, local, fail })
 await projectCodeChecks({ proto, app, project, local, fail, openPage })
 await speedChecks({ proto, app, openPage, fail })
+await builtChecks({ proto, app, project, local, openPage, postJson })
 
 proto(['stop'])
 for (let i = 0; i < 40 && await answers(`${local}__proto/status`); i++) await new Promise(r => setTimeout(r, 250))

@@ -632,7 +632,11 @@ export function receive(data, root = dir, { check = false } = {}) {
     if (c.action === 'build') {
       const [slug, letter] = c.route.split('/')
       try {
-        if (metaOf(readFileSync(metaFile(slug), 'utf8'))?.picked !== letter) { moved = pick(c.route, false) === 'moved' || moved; c.picked = true }
+        // Keep the requested variant's component names with the batch, even if the pick changes.
+        // Only proto built, after the implementation is verified, sets the Built mark.
+        const meta = metaOf(readFileSync(metaFile(slug), 'utf8'))
+        if (Array.isArray(meta.components?.[letter])) c.components = meta.components[letter].map(e => e?.name).filter(Boolean)
+        if (meta.picked !== letter) { moved = pick(c.route, false) === 'moved' || moved; c.picked = true }
       } catch { /* the build is asked for either way */ }
       continue
     }
