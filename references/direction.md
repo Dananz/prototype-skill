@@ -14,7 +14,7 @@ type and risk within the brief.
 ## Build, verify, finish
 
 1. Read the selected guide, the applicable interaction build guides the parent passed, the brief JSON, and `data.ts` (if present, shared pure domain data, read-only) in **one** command. If the direction introduces another interaction, check the [Interaction guides](../SKILL.md#interaction-guides-read-only-when-the-task-matches) table for its build and QA references. Read any interaction QA guide when verifying that interaction.
-2. Write `src/protos/<slug>/<letter>.tsx` complete and clean in one pass (valid JSX, importing `./data` if provided, `font()` from `../../fonts`, Phosphor icons, Base UI with `container={rootRef}`, Tailwind classes, responsive >=360 px, working interactions). Where an image will land later, draw a clean placeholder shape using `image()`.
+2. Write `src/protos/<slug>/<letter>.tsx` complete and clean in one pass (valid JSX, importing `./data` if provided, `font()` from `../../fonts`, the product's own components through the import lines in your prompt or `proto system find <element>` (never rebuild one it has), Phosphor icons, Base UI with `container={rootRef}` for what you build yourself, Tailwind classes, responsive >=360 px, working interactions). Where an image will land later, draw a clean placeholder shape using `image()`.
 3. Shoot your variant (`proto shoot <slug>/<letter>`), inspect `-desktop.png` and `-mobile.png`, run design-qa.md questions 1, 5, and 7, fix any issue, and run `proto done <slug>/<letter>`. Where matching a reference, loop on `proto compare`.
 
 ## Images
@@ -39,5 +39,6 @@ const hero = image('kiosk-B-hero')
   (`.proto/briefs/<slug>-<letter>.md`). `parts.tsx`,
   `meta.ts`, `theme.css` and the other variants are read-only, and you install nothing; ask for
   those in your reply.
-- Every `proto` call carries the flags from your prompt. Never `proto up`, `add`, `pick` or `work`.
+- Every `proto` call carries the flags from your prompt. Never `proto up`, `add`, `pick` or `work`
+  (`proto system find` and `proto system add` are fine).
 - Reply in at most five lines: what you built, its weakest point, and which stock design default it is closest to.

@@ -134,7 +134,7 @@ export function projectCode({ root, appDir }) {
  *  would ask the dev server for, asked here. What fails only when it runs still needs a look. */
 async function loads(server, file, isProject) {
   const env = server.environments.client, problems = [], missing = new Set(), files = []
-  const seen = new Set(), todo = [file]
+  const seen = new Set(), todo = [real(file)] // Vite names modules by their real path
   while (todo.length && seen.size < 400) {
     const f = todo.shift()
     if (seen.has(f)) continue

@@ -162,6 +162,7 @@ saved until the next turn; send the agent "check the prototype comments" to pick
 
 - **Live variants:** one app and link per conversation, with placeholders that fill in as the agent writes. Changes appear without a reload.
 - **Your product first:** variant A, "Current", matches today's screen using its real assets, tokens and sizes. Other variants start from it. Supports React and Vue, including Hebrew and Arabic layouts.
+- **Your real components:** a prototype in an existing product imports its actual dropdown, button or dialog, with its tokens, and remembers it in a DESIGN.md. The file stays on your machine until you agree to share it with your team.
 - **Design kits:** matched screens, tokens and shared chrome are saved for later sessions. The agent checks whether the real product has changed before reusing them.
 - **Review tools:** side-by-side views, focus mode, desktop/tablet/phone layouts, state lists, autoplay and comparison. The agent checks screenshots on desktop and phone, then recommends a direction.
 - **Screenshot exports:** Share in a variant’s context menu opens a board for one or all variants. Edit captions, choose design-only, named or framed PNGs, and render phone/tablet/desktop layouts. Download selected shots one by one.

@@ -23,4 +23,4 @@
 | Throw prototypes away | Close & disable host task, then `proto rm` (this conversation's) or `proto rm --all` (whole project app, only if asked) |
 | Keep forever / list links / manual GC | `proto keep [--off]`, `proto ls [--mine]`, `proto gc` |
 
-Servers auto-stop after 6h idle (90m once all prototypes are picked/archived unless kept). Design kits (`.prototypes/_kits/`) outlive sessions.
+Servers auto-stop after 6h idle (90m once all prototypes are picked/archived unless kept). Design kits (`.prototypes/_kits/`) and the local design system (`.prototypes/_design/`) outlive sessions.

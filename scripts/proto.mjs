@@ -686,7 +686,7 @@ async function compiles() {
   const s = readSession(sessionDir())
   if (!s?.port || !alive(s.pid)) return true
   await sleep(150) // the server hears of the change first
-  try { return (await fetch(`http://127.0.0.1:${s.port}/shell/shell.css?t=${Date.now()}`, { headers: { accept: 'text/css' }, signal: AbortSignal.timeout(20_000) })).ok } catch { return true }
+  try { return (await fetch(`http://127.0.0.1:${s.port}/shell/shell.css?t=${Date.now()}`, { signal: AbortSignal.timeout(20_000) })).ok } catch { return true }
 }
 function addFiles() {
   const dir = sessionDir()

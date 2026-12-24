@@ -3,7 +3,7 @@
 // (.prototypes/_design/<app>/DESIGN.md, git-ignored) and moves into the repository only when the user
 // agrees; from then on new entries wait in the local file, which is read over the shared one.
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runsElsewhere } from '../app/project-code.mjs'
@@ -268,7 +268,8 @@ export async function main(args, flags, ctx) {
       got = await ask()
     }
     if (!got) return still()
-    return { ...got, problems: got.problems.map(p => ({ ...p, file: slash(relative(project, p.file)).startsWith('..') ? p.file : slash(relative(project, p.file)) })) }
+    const home = realpathSync(project)
+    return { ...got, problems: got.problems.map(p => ({ ...p, file: slash(relative(home, p.file)) })) }
   }
   // The version the nearest package.json asks for; workspace: and catalog: ones only its own install can give.
   function declared(from, pkg) {

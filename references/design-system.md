@@ -1,0 +1,104 @@
+# The product's design system: DESIGN.md and the component catalog
+
+Read this for any prototype in a project that already has UI, whatever the request calls it (a new
+screen, a flow, a redesign). A prototype there uses the product's real tokens and real components.
+Rebuilding a dropdown the product already has is the mistake this prevents. A project with no UI yet
+has nothing to reuse: skip this.
+
+One design system per app. In a monorepo, name the app with `--app <folder>` (`apps/web`); a shared
+package's components (`packages/ui`) belong to the app that uses them.
+
+## 1. Read it
+
+```sh
+proto system [--app <folder>]
+```
+
+It prints the documents to read for intent and rules, the tokens found in the code, where the two
+differ, and the components already known with their import lines.
+
+- **The code wins** for values and components. The document supplies what code can't show: intent,
+  rules, what a token is for. Tell the user each difference in one line, and don't edit their document
+  unless they ask.
+- A DESIGN.md in another format is read as it is. Never reformat it.
+
+## 2. Tokens
+
+`proto add` puts the product's tokens in `src/theme.css` when the theme is still empty (`--app` in a
+monorepo); `proto system theme [--sources <file.css>]` does it any time, and again when they change.
+Use them by name (`bg-brand`, `rounded-control`), and put the class it prints (`app`) on a design's
+root for the product's own font, text and element styles.
+
+Never `@import` the product's global stylesheet yourself: its `body`, `button` and Tailwind values
+restyle the page around the designs. Tailwind 3 names (`tailwind.config`) and native themes are not
+read into the theme: copy the values you need into `@theme`, with their source in a comment.
+
+## 3. Components: look, add, use
+
+For each element a design needs, before writing any markup for it:
+
+1. `proto system find <element>` (`dropdown`, `modal`, `date picker`). It looks in the catalog, then in
+   the code for that element only. In the catalog: use the import line it prints. Done.
+2. Found in the code: read the file that fits, then add it:
+   ```sh
+   proto system add Select --file src/ui/Select.tsx --use "one choice from a short list"
+   ```
+   It loads the component in the prototype app, adds packages the project declares but hasn't
+   installed, and prints the import line. `--use` says when to pick it; `--props` replaces the props it read.
+3. Use that import in the variant, with sample data, and check with `proto shoot <route> --click "<css>"`
+   that it looks and opens right. Style it only through its own props.
+4. Nothing found: build the element in the product's own look.
+
+Add only what the design uses. Don't fill the catalog by scanning the project.
+
+One agent does this before other variants are written, and passes the import lines to any
+subagent with the brief.
+
+### When it can't be imported
+
+React Native, SwiftUI, Next.js modules (`next/link`, `next/image`), code that needs a server or a
+provider you can't give it. `add` says why and names a file under `.prototypes/_design/`. Build one
+faithful copy there from the source (same look, states and props), then run the same command with
+`--copied` (and `--why "…"` when the reason only showed up while it ran). Every later prototype
+imports that copy. A component whose provider is simple (a theme, a locale) is better imported and
+wrapped in the variant.
+
+What doesn't come along: files the product serves from `public/` by a root path (`/logo.svg`), values
+from its `.env`, and a monorepo package that isn't installed. For the last, run the project's own
+install first.
+
+## 4. Write down what the code can't show
+
+The first component starts a local document, `.prototypes/_design/<app>/DESIGN.md`, git-ignored. It
+follows the [DESIGN.md format](https://github.com/google-labs-code/design.md): `## Overview`, `## Colors`,
+`## Typography`, `## Layout`, `## Shapes`, `## Components`, `## Do's and Don'ts`. Add a line where you learned
+something the next session needs: what a color is reserved for, a rule the user stated, a value you had
+to invent. Don't list token values: they are read from the code.
+
+A component's entry, which `proto system add` writes:
+
+```markdown
+- **Select**: `@src/ui/Select.tsx`
+  - Export: `Select`
+  - Use: one choice from a short list
+  - Props: `label`, `options`, `onChange`
+  - Prototypes: imported
+  - Status: existing
+```
+
+`@` paths are from the app's folder; a file outside it is a plain path from the project's root.
+`Prototypes` is `imported` or `copied: <why>`. `Status` is `existing`, or `planned` for a prototype's own
+component that isn't built yet. `proto system drop <Name>` takes one out.
+
+A design kit's old `design-system.md` is carried into this document the first time it is read. Kits still
+hold the theme, parts, saved Currents and references (`references/current-match.md`).
+
+## 5. Sharing it with the team
+
+`proto system share` shows what would go into the app's `DESIGN.md` in the repository. When a command says
+it is worth offering, offer it once, with the reason it gives. Run it with `--yes` only after the user
+says yes. It writes the file and never commits it. An existing document keeps every line and gains
+the new entries.
+
+After that, new components wait in the local file and are read together with the shared one. At the end
+of a build (`references/build.md`), offer to add them.
