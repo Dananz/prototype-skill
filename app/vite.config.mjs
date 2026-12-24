@@ -12,11 +12,14 @@ import { projectCode } from './project-code.mjs'
 
 const session = JSON.parse(readFileSync(new URL('./session.json', import.meta.url), 'utf8'))
 const appDir = fileURLToPath(new URL('.', import.meta.url))
+const real = p => { try { return realpathSync(p) } catch { return p } }
+const canon = p => { const s = real(p).replace(/[\\/]+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s }
 // Where the project's code can be: its monorepo's root when the project is one package of it, since a
 // component there imports from its neighbours (packages/ui). Never the home folder or one above it:
 // this server would then hand out every file in it.
 const workspace = searchForWorkspaceRoot(session.project, session.project)
-const projectRoot = `${homedir()}${sep}`.startsWith(workspace.endsWith(sep) ? workspace : `${workspace}${sep}`) ? session.project : workspace
+const homeCanon = canon(homedir()), wsCanon = canon(workspace)
+const projectRoot = `${homeCanon}${sep}`.startsWith(`${wsCanon}${sep}`) ? session.project : workspace
 // Only the session's own framework plugin is installed; a non-literal import keeps the
 // bundler from looking for the other one. Vue stamps where each element is written through its
 // template compiler; React through its JSX runtime (reactSource).
@@ -59,7 +62,7 @@ export default defineConfig(async ({ mode }) => ({
     // Vite checks a file's real path, so a project reached through a link (macOS /tmp is
     // /private/tmp) is allowed by both names.
     fs: {
-      allow: [session.project, realpathSync(session.project), projectRoot, join(homedir(), '.prototypes', '_cache')],
+      allow: [...new Set([session.project, real(session.project), projectRoot, real(projectRoot), join(homedir(), '.prototypes', '_cache')])],
       // Keep Vite's default sensitive-file exclusions and the server-only wakeup credentials (one per conversation).
       deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.proto/inbox/listener.json*', '**/.proto/inbox/listeners/**'],
     },

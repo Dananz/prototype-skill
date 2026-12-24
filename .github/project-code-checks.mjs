@@ -1,7 +1,7 @@
 // The product's own components in a prototype (app/project-code.mjs), in a real page: a component from
 // a project with an alias, Tailwind classes and packages that aren't installed renders and opens with
 // the project's look, the page around it keeps its own, and a share carries the same.
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -45,6 +45,12 @@ export async function projectCodeChecks({ proto, app, project, local, fail, open
   const no = await loads(nav)
   assert(!no.ok && no.problems[0].why.includes('Next.js'), `a Next.js one says why it can't: ${JSON.stringify(no)}`)
   assert((await fetch(`${local}__proto/loads?file=${encodeURIComponent(join(app, 'session.json'))}`)).status === 400, 'only the project\'s own source files can be asked about')
+  assert((await fetch(`${local}__proto/loads?file=${encodeURIComponent(`${project}/storefront/../.prototypes/_project/server.mjs`)}`)).status === 400, 'path traversal into appDir is rejected')
+  mkdirSync(join(project, 'storefront/src/dir.ts'), { recursive: true })
+  assert((await fetch(`${local}__proto/loads?file=${encodeURIComponent(join(project, 'storefront/src/dir.ts'))}`)).status === 400, 'a directory ending in .ts is rejected')
+  const escapeLink = join(project, 'storefront/src/escape.mjs')
+  symlinkSync(join(app, 'server.mjs'), escapeLink)
+  assert((await fetch(`${local}__proto/loads?file=${encodeURIComponent(escapeLink)}`)).status === 400, 'a symlink escaping into appDir is rejected')
 
   writeFileSync(themeFile, template)
   const said = proto(['system', 'theme', '--sources', 'storefront/src/index.css'])
@@ -54,9 +60,16 @@ export async function projectCodeChecks({ proto, app, project, local, fail, open
   const copied = proto(['system', 'add', 'SideNav', '--file', 'storefront/src/ui/SideNav.tsx', '--copied'])
   assert(copied.includes('@project/.prototypes/_design/copies/SideNav'), `a copy is imported from its own place: ${copied}`)
   proto(['add', 'realparts', '--title', 'Real parts', '--variants', 'A:Orders'])
+  // A planned component from another unshared prototype imports cleanly in a share, keeps its Tailwind
+  // classes, and invalidates the share cache even when reverted to an older mtime.
+  const plannedDir = join(app, 'src', 'protos', 'plannedsrc')
+  mkdirSync(plannedDir, { recursive: true })
+  const plannedFile = join(plannedDir, 'Badge.tsx')
+  writeFileSync(plannedFile, 'export function Badge() { return <span data-planned className="w-[151px]">Planned</span> }\n')
   writeFileSync(join(app, 'src', 'protos', 'realparts', 'A.tsx'), `import { Select } from '@project/storefront/src/ui/Select'
 import { SideNav } from '@project/.prototypes/_design/copies/SideNav'
-export default function A() { return <main className="app min-h-full p-8"><Select label="Status" options={['Open', 'Closed']} /><SideNav /></main> }
+import { Badge } from '@project/.prototypes/_project/src/protos/plannedsrc/Badge'
+export default function A() { return <main className="app min-h-full p-8"><Select label="Status" options={['Open', 'Closed']} /><SideNav /><Badge /></main> }
 `)
   proto(['done', 'realparts/A'])
 
@@ -75,13 +88,19 @@ export default function A() { return <main className="app min-h-full p-8"><Selec
 
   const file = join(project, 'realparts.html')
   proto(['share', 'file', 'realparts/1', '--out', file, '--yes'])
+  assert(readFileSync(file, 'utf8').includes('151px'), 'a planned component from another prototype brings its Tailwind classes into a share')
   const shared = await openPage(pathToFileURL(file).href)
   try { check('share', await shared.run(LOOK), false) } finally { shared.close() }
-  // The next share is of the component as it is now, not of the build kept from before.
+  // The next share is of the component as it is now, not of the build kept from before (even with an older mtime).
   put('storefront/src/lib/sizes.ts', 'export const sizes = { field: \'w-[213px] rotate-[3deg]\' }\n')
-  const first = statSync(file).mtimeMs
+  const older = new Date(Date.now() - 60_000)
+  utimesSync(join(project, 'storefront/src/lib/sizes.ts'), older, older)
   proto(['share', 'file', 'realparts/1', '--out', file, '--yes'])
-  assert(statSync(file).mtimeMs > first && readFileSync(file, 'utf8').includes('rotate-[3deg]'), 'a share follows a change in the project\'s component')
+  assert(readFileSync(file, 'utf8').includes('rotate-[3deg]'), 'a share follows a change in the project\'s component even with an older mtime')
+  writeFileSync(plannedFile, 'export function Badge() { return <span data-planned className="w-[159px]">Updated</span> }\n')
+  utimesSync(plannedFile, older, older)
+  proto(['share', 'file', 'realparts/1', '--out', file, '--yes'])
+  assert(readFileSync(file, 'utf8').includes('159px'), 'a share invalidates cache when a planned component changes')
 
   writeFileSync(themeFile, theme)
   proto(['archive', 'realparts'])

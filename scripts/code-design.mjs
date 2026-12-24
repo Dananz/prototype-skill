@@ -82,7 +82,11 @@ export function tokenFiles(project, app) {
 // Where a stylesheet's @import leads: a file of the project (followed), a package's, or nothing.
 function cssImport(project, from, spec) {
   if (/^(?:https?:)?\/\//.test(spec)) return { url: spec }
-  if (/^\.{0,2}\//.test(spec) || /^[\w-]+\.css$/.test(spec)) { const f = resolve(dirname(from), spec); return { file: isFile(f) ? f : isFile(`${f}.css`) ? `${f}.css` : null } }
+  if (spec.startsWith('/')) return { file: null }
+  if (/^\.{1,2}\//.test(spec) || isFile(resolve(dirname(from), spec)) || isFile(`${resolve(dirname(from), spec)}.css`)) {
+    const f = resolve(dirname(from), spec)
+    return { file: isFile(f) ? f : isFile(`${f}.css`) ? `${f}.css` : null }
+  }
   const name = spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/'), sub = spec.slice(name.length)
   for (let d = dirname(from); ; d = dirname(d)) {
     const home = join(d, 'node_modules', name)
@@ -118,8 +122,9 @@ function sheets(project, files) {
   return { list: out, outside, notes, root }
 }
 
-const LIGHT = /^(?:(?:html\s+)?body|html|:root|:host|:root\s+body|(?::root|html)?(?:\.light|\[data-(?:theme|mode|color-scheme)=["']?light["']?\]))$/
-const DARK = /^(?:(?::root|html|body)?(?:\.dark|\[data-(?:theme|mode|color-scheme)=["']?dark["']?\]))$/
+const LIGHT = /^(?:(?:html\s+)?body|html|:root|:host|:root\s+body|(?::root|html)?(?:\.light|\[data-(?:theme|mode|color-scheme)=["']?light["']?\])(?:\s*>?\s*body)?)$/
+const DARK = /^(?:(?::root|html|body)?(?:\.dark|\[data-(?:theme|mode|color-scheme)=["']?dark["']?\])(?:\s*>?\s*body)?)$/
+const DARK_PREFIX = /^(?:(?::root|html|body)?(?:\.dark|\[data-(?:theme|mode|color-scheme)=["']?dark["']?\]))\s*(?:>\s*)?(.+)$/
 const inside = p => p.text.slice(p.text.indexOf('{') + 1, p.text.lastIndexOf('}'))
 const head = p => p.text.slice(0, p.text.indexOf('{')).trim()
 const selectors = h => { const out = []; let depth = 0, at = ''; for (const c of h) { if (c === '(') depth++; if (c === ')') depth--; if (c === ',' && !depth) { out.push(at.trim()); at = '' } else at += c } return [...out, at.trim()].filter(Boolean) }
@@ -166,14 +171,24 @@ export function codeTokens(project, app, files = tokenFiles(project, app)) {
   }
   for (const s of list) take(s.pieces, s.file, false)
   const value = (v, dark, depth = 0) => v.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (all, n, fallback) => {
-    const hit = depth < 8 && ((dark && raw.find(r => r.name === n && r.dark)) || raw.find(r => r.name === n && !r.dark))
+    const hit = depth < 8 && ((dark && raw.findLast(r => r.name === n && r.dark)) || raw.findLast(r => r.name === n && !r.dark))
     return hit && hit.value !== v ? value(hit.value, dark, depth + 1) : fallback?.trim() || all
   })
-  const out = [], seen = new Set()
-  const add = t => { const key = `${t.kind}/${t.name}/${t.dark}`; if (!seen.has(key)) { seen.add(key); out.push(t) } }
-  for (const r of raw) { const v = value(r.value, r.dark), t = tokenOf(r.name, v); if (t) add({ ...t, dark: r.dark, value: v, as: r.name, file: r.file }) }
+  const darkNames = new Set(raw.filter(r => r.dark).map(r => r.name))
+  const refsDark = v => [...v.matchAll(/var\(\s*(--[\w-]+)/g)].some(m => darkNames.has(m[1]))
+  const byKey = new Map()
+  const add = t => byKey.set(`${t.kind}/${t.name}/${t.dark}`, t)
+  for (const r of raw) {
+    const v = value(r.value, r.dark), t = tokenOf(r.name, v)
+    if (t) add({ ...t, dark: r.dark, value: v, as: r.name, file: r.file })
+    // A light @theme/:root alias referencing a var() with a .dark override yields a dark token too.
+    if (!r.dark && refsDark(r.value)) {
+      const dv = value(r.value, true), dt = tokenOf(r.name, dv)
+      if (dt && dv !== v) add({ ...dt, dark: true, value: dv, as: r.name, file: r.file })
+    }
+  }
   for (const f of files) if (!f.endsWith('.css')) objectTokens(read(join(project, f)), f).forEach(add)
-  return out
+  return [...byKey.values()]
 }
 
 // ---------- a theme for prototypes ----------
@@ -247,15 +262,22 @@ export function themeCss({ project, files, dir, cls, defaults }) {
       if (light.length) onRoot(inside(p), dark, wrap, file)
       else if (night.length) onRoot(inside(p), true, wrap, file)
       if (!rest.length) continue
-      const body = urls(inside(p), file).trim(), named = rest.filter(s => /^[.#[]/.test(s)), tags = rest.filter(s => !/^[.#[]/.test(s))
-      const pre = dark ? '.dark ' : ''
-      if (named.length) keep.push(wrapped(`${named.map(s => pre + s).join(', ')} { ${body} }`, wrap))
-      if (tags.length) base.push(wrapped(`${tags.map(s => `${pre}${popups} ${s.replace(/^(?:html|body|:root)\s+/, '')}`).join(', ')} { ${body} }`, unlayered(wrap)))
+      const body = urls(inside(p), file).trim(), named = [], tags = []
+      for (const s of rest) {
+        const dm = !dark && s.match(DARK_PREFIX)
+        const isDarkSel = dark || !!dm
+        const inner = (dm ? dm[1] : s).replace(/^(?:html|body|:root)\s*(?:>\s*)?/, '').trim()
+        const pre = isDarkSel ? '.dark ' : ''
+        if (/^[.#[]/.test(inner)) named.push(`${pre}${inner}`)
+        else tags.push(`${pre}${popups} ${inner}`)
+      }
+      if (named.length) keep.push(wrapped(`${named.join(', ')} { ${body} }`, wrap))
+      if (tags.length) base.push(wrapped(`${tags.join(', ')} { ${body} }`, unlayered(wrap)))
     }
   }
   for (const s of list) walk(s.pieces, s.file, [])
   const css = [
-    `/* Read from ${list.map(s => slash(relative(root, s.file))).join(', ')} (proto system theme). Written again by that command. */`,
+    `/* Read from ${list.map(s => slash(relative(root, s.file))).join(', ')} (proto system theme: ${cls}). Written again by that command. */`,
     [...new Set(imports)].join('\n'),
     theme.length && `@theme {\n${theme.join('\n')}\n}`, inline.length && `@theme inline {\n${inline.join('\n')}\n}`,
     ...keep, base.length && `@layer base {\n${base.join('\n')}\n}`,
@@ -297,7 +319,7 @@ export function aboutComponent(file) {
   if (ext === '.dart') return { exports: [...text.matchAll(/\bclass\s+(\w+)\s+extends\s+\w*Widget\b/g)].map(m => ({ name: m[1] })), props }
   const found = new Map()
   for (const m of text.matchAll(/export\s+(default\s+)?(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)/g)) found.set(m[2], { name: m[2], ...(m[1] ? { default: true } : {}) })
-  for (const m of text.matchAll(/export\s*\{([^}]*)\}/g)) for (const part of m[1].split(',')) { const [from, as = from] = part.replace(/\btype\s+\w+/, '').trim().split(/\s+as\s+/); if (as === 'default') found.set(from, { name: from, default: true }); else if (/^[A-Z][a-z]\w*$/.test(as)) found.set(as, { name: as }) }
+  for (const m of text.matchAll(/export\s*\{([^}]*)\}/g)) for (const part of m[1].split(',')) { const [from, as = from] = part.replace(/\btype\s+\w+/, '').trim().split(/\s+as\s+/); if (as === 'default') found.set(from, { name: from, default: true }); else if (/^[A-Z]\w*$/.test(as)) found.set(as, { name: as }) }
   const def = text.match(/export\s+default\s+(?:(?:React\.)?(?:memo|forwardRef|observer)\s*\(\s*)?([A-Z]\w*)?/)
   if (def && ![...found.values()].some(e => e.default)) found.set(def[1] ?? pascal, { name: def[1] ?? pascal, default: true })
   return { exports: [...found.values()], props }

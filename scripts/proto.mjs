@@ -3462,19 +3462,26 @@ const commands = {
   fonts,
   kit: () => !args[0] ? kitStatus() : args[0] === 'save' ? kitSave() : args[0] === 'screen' ? kitScreen() : die(`proto kit ${args[0]}? It is proto kit, proto kit save or proto kit screen`),
   system: () => {
-    const dir = sessionDir(), session = readSession(dir)
+    const project = projectRoot(), dir = projectApp(project), session = readSession(dir)
     if (session) beat(dir)
     return system.main(args, flags, {
-      project: projectRoot(), dir, session, die, compiles, lock: fn => session ? locked(dir, fn) : fn(),
+      project, dir, session, die, compiles, lock: fn => session ? locked(dir, fn) : fn(),
       // Packages a component needs, at the versions its project asks for: only ever into the prototype app.
-      addPackages: want => {
-        const pkg = readJson(join(dir, 'package.json'), {}), fresh = Object.entries(want).filter(([p]) => !pkg.dependencies?.[p] && !pkg.devDependencies?.[p])
+      addPackages: want => locked(dir, () => {
+        const pkgFile = join(dir, 'package.json'), was = existsSync(pkgFile) ? readFileSync(pkgFile, 'utf8') : null
+        const pkg = readJson(pkgFile, {}), fresh = Object.entries(want).filter(([p]) => !pkg.dependencies?.[p] && !pkg.devDependencies?.[p])
         if (!fresh.length) return false
         console.log(`adding to the prototype app: ${fresh.map(([p, v]) => `${p}@${v}`).join(' ')}`)
         patchPackages(dir, fresh)
-        install(dir)
+        const t = Date.now()
+        if (!installApp(dir)) {
+          if (was !== null) writeFileSync(pkgFile, was)
+          console.error('adding those packages to the prototype app failed; restored package.json')
+          return false
+        }
+        console.log(`installed in ${((Date.now() - t) / 1000).toFixed(1)}s`)
         return true
-      },
+      }),
     })
   },
   // setup, stop, signin, signout, admin and where are about the host and this Mac, not a session: they run

@@ -101,7 +101,7 @@ try {
     }
     await frame()
   })()`)
-  const inStage = sel => `window.__protoPortals.findIn(document.querySelector('[data-layers]'), ${JSON.stringify(sel)})`
+  const inStage = sel => `((r) => window.__protoPortals?.findIn ? window.__protoPortals.findIn(r, ${JSON.stringify(sel)}) : r?.querySelector(${JSON.stringify(sel)}))(document.querySelector('[data-layers]'))`
   // A step that can't be taken means the state to measure was never reached: an error, not a
   // measurement of something else.
   for (const sel of clicks) {

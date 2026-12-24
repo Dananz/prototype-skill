@@ -6,19 +6,25 @@
 // - a package the project declares but hasn't installed, found among the prototype app's own;
 // - the Tailwind classes of each project file a design loads (shell.css only scans this app);
 // - an answer to "does this component load here?", for `proto system add`.
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 const slash = p => p.replaceAll('\\', '/')
 const bare = id => slash(id.split('?')[0])
 const real = p => { try { return realpathSync(p) } catch { return p } }
+const norm = p => { const s = slash(resolve(p)).replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s }
 const inside = (dir, f) => f.startsWith(`${dir}/`)
 const CODE = /\.(?:[jt]sx?|mjs|vue|svelte)$/
 
 /** Whether a module is the project's own source: under root, not in this app and not a package's. */
 export function projectFile({ root, appDir }) {
-  const roots = [...new Set([root, real(root)].map(slash))], apps = [...new Set([appDir, real(appDir)].map(p => slash(p).replace(/\/$/, '')))]
-  return id => { const f = bare(id); return !f.includes('/node_modules/') && !apps.some(a => inside(a, f)) && roots.some(r => inside(r, f)) }
+  const roots = [...new Set([root, real(root)].map(norm))], apps = [...new Set([appDir, real(appDir)].map(norm))]
+  return id => {
+    const raw = id.split('?')[0]
+    if (!raw || raw.startsWith('\0') || !isAbsolute(raw)) return false
+    const f = norm(raw)
+    return !f.includes('/node_modules/') && !apps.some(a => inside(a, f)) && roots.some(r => inside(r, f))
+  }
 }
 
 // What a component imports that only runs in its own framework or on a server. Each says why, for the
@@ -30,9 +36,26 @@ const ELSEWHERE = [
   [/^server-only$/, 'runs on the server only'],
   [/^(?:node:.+|fs|fs\/promises|path|child_process|crypto|net|http|https|os)$/, 'uses Node on the server'],
 ]
-const IMPORT = /(?:\bfrom|\bimport)\s*\(?\s*(['"])([^'"\n]+)\1/g
-// Types vanish when the file is compiled, and a commented import never ran.
-const importsOf = code => [...code.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '').replace(/\b(?:import|export)\s+type\b[^'"]*(['"])[^'"\n]+\1/g, '').matchAll(IMPORT)].map(m => m[2])
+// Strip JS comments while leaving string and template literals untouched (so URLs stay intact).
+const stripComments = code => code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/g, m => m.startsWith('/') ? ' ' : m)
+// Match only real JS/TS import/export syntax, skipping type-only imports and JSX/string copy.
+function importsOf(code) {
+  const src = stripComments(code), out = []
+  const staticRe = /(?:^|[;\n}])\s*(?:import|export)\s+(?!type\b)([\s\S]*?)\bfrom\s*(['"])([^'"\n]+)\2/g
+  for (const m of src.matchAll(staticRe)) {
+    const clause = m[1].trim()
+    // Skip inline type-only braces like `import { type Foo, type Bar } from '...'`.
+    if (/^\{[\s\S]*\}$/.test(clause)) {
+      const items = clause.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean)
+      if (items.length && items.every(s => /^type\s+/.test(s))) continue
+    }
+    if (/[<>\n]/.test(clause) && !/^[\s\w$*,{}]+$/.test(clause)) continue
+    out.push(m[3])
+  }
+  for (const m of src.matchAll(/(?:^|[;\n}])\s*import\s+(['"])([^'"\n]+)\1/g)) out.push(m[2])
+  for (const m of src.matchAll(/(?<![.\w$])import\s*\(\s*(['"])([^'"\n]+)\1\s*\)/g)) out.push(m[2])
+  return out
+}
 
 /** Why a file can't run in a prototype, read off its own text: a list, empty when nothing stands out. */
 export function runsElsewhere(code) {
@@ -71,9 +94,10 @@ export function projectCode({ root, appDir }) {
   let server = null, timer = null, serving = false
   const save = () => {
     mkdirSync(dirname(listFile), { recursive: true })
-    writeFileSync(listFile, `/* Project files the designs load, for Tailwind (project-code.mjs). */\n${[...listed].sort().map(f => `@source ${JSON.stringify(slash(relative(dirname(real(listFile)), f)))};\n`).join('')}`)
+    writeFileSync(listFile, `/* Project files the designs load, for Tailwind (project-code.mjs). */\n${[...listed].sort().map(f => `@source ${JSON.stringify(slash(relative(real(dirname(listFile)), real(f))))};\n`).join('')}`)
   }
   const list = file => {
+    file = slash(real(file))
     if (listed.has(file)) return
     listed.add(file)
     clearTimeout(timer)
@@ -82,7 +106,7 @@ export function projectCode({ root, appDir }) {
       try {
         save()
         const env = server?.environments.client
-        for (const m of env?.moduleGraph.getModulesByFile(sheet) ?? []) env.reloadModule(m).catch(() => {})
+        for (const sh of sheets) for (const m of env?.moduleGraph.getModulesByFile(sh) ?? []) env.reloadModule(m).catch(() => {})
       } catch (e) { console.error(`project classes: ${e?.message || e}`) }
     }, 40)
   }
@@ -93,14 +117,16 @@ export function projectCode({ root, appDir }) {
     configureServer(s) {
       server = s
       try {
-        for (const [, f] of readFileSync(listFile, 'utf8').matchAll(/@source ("[^"]+")/g)) { const p = slash(join(dirname(real(listFile)), JSON.parse(f))); if (existsSync(p)) listed.add(p) }
+        for (const [, f] of readFileSync(listFile, 'utf8').matchAll(/@source ("[^"]+")/g)) { const p = slash(join(real(dirname(listFile)), JSON.parse(f))); if (existsSync(p)) listed.add(p) }
       } catch { /* none yet */ }
       save()
       s.middlewares.use('/__proto/loads', (req, res) => {
         const file = new URL(req.url, 'http://x').searchParams.get('file') || ''
         const answer = (code, body) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)) }
-        if (req.method !== 'GET' || !isProject(file) || !CODE.test(file) || !existsSync(file)) return answer(400, { error: 'file: a source file of the project' })
-        loads(s, file, isProject).then(r => answer(200, r), e => answer(500, { error: String(e?.message || e).slice(0, 300) }))
+        const resolved = file ? resolve(file) : '', canonical = resolved && existsSync(resolved) ? real(resolved) : ''
+        const okFile = canonical && (() => { try { return statSync(canonical).isFile() } catch { return false } })()
+        if (req.method !== 'GET' || !okFile || !CODE.test(canonical) || !isProject(resolved) || !isProject(canonical)) return answer(400, { error: 'file: a source file of the project' })
+        loads(s, canonical, isProject).then(r => answer(200, r), e => answer(500, { error: String(e?.message || e).slice(0, 300) }))
       })
     },
     async resolveId(id, importer, options) {

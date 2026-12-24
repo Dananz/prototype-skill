@@ -53,6 +53,7 @@ const CASES = {
     'packages/ui/package.json': pkg('@kestrel/ui', { '@base-ui/react': '^1.9.0', clsx: '^2.1.1' }, { peerDependencies: { react: '^19.2.0' } }), 'packages/ui/src/cn.ts': CN, 'packages/ui/src/Select.tsx': select('./cn'),
   } },
   vue: { file: 'src/ui/Select.vue', files: { 'package.json': pkg('kestrel', { vue: '^3.5.0', 'reka-ui': '^2.6.0', clsx: '^2.1.1' }), 'tsconfig.json': TS, 'src/lib/cn.ts': CN, 'src/index.css': CSS, 'src/ui/Select.vue': VUE } },
+  uninstalled: { ...one('kestrel', react('^19.2.0')), skipInstall: true },
 }
 const LOOK = `(async () => {
   const g = getComputedStyle, wait = ms => new Promise(r => setTimeout(r, ms))
@@ -79,10 +80,12 @@ async function look(url) {
 }
 
 async function check(name) {
-  const { file, files, app = '' } = CASES[name], dir = join(root, name), vue = file.endsWith('.vue')
+  const { file, files, app = '', skipInstall = false } = CASES[name], dir = join(root, name), vue = file.endsWith('.vue')
   for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text) }
-  const got = await run(dir, 'pnpm', 'install', ...(app ? [] : ['--ignore-workspace']), '--silent')
-  if (got.code) return `could not install: ${got.out.slice(-300)}`
+  if (!skipInstall) {
+    const got = await run(dir, 'pnpm', 'install', ...(app ? [] : ['--ignore-workspace']), '--silent')
+    if (got.code) return `could not install: ${got.out.slice(-300)}`
+  }
   const proto = (...args) => run(dir, process.execPath, join(skill, 'scripts', 'proto.mjs'), ...args, '--project', dir, '--session', 'imports')
   try {
     const up = await proto('up', '--name', name), local = (up.out.match(/^local (\S+)/m) || up.out.match(/^url (\S+)/m) || [])[1]

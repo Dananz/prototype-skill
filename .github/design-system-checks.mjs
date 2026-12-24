@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { runsElsewhere } from '../app/project-code.mjs'
-import { appOfFile, appsOf, codeTokens, findComponents, themeCss, tokenFiles } from '../scripts/code-design.mjs'
-import { conflicts, docComponents, docTokens, entryText, frontMatter, mergeCatalog, sameValue, withEntries, withoutEntry } from '../scripts/design-md.mjs'
-import { designOf, forget, importLine, record } from '../scripts/system.mjs'
+import { projectFile, runsElsewhere } from '../app/project-code.mjs'
+import { aboutComponent, appOfFile, appsOf, codeTokens, findComponents, themeCss, tokenFiles } from '../scripts/code-design.mjs'
+import { conflicts, docComponents, docTokens, entryText, frontMatter, mergeCatalog, rgba, sameValue, withEntries, withoutEntry } from '../scripts/design-md.mjs'
+import { classOf, designOf, forget, importLine, record, writeTheme } from '../scripts/system.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
 const made = []
@@ -101,6 +101,8 @@ test('components: our entries, the format\'s own example, and a path that leads 
   const text = entryText(entry, { base: '/p/apps/web', project: '/p' })
   assert.match(text, /^- \*\*Dialog\*\*: `packages\/ui\/src\/Dialog\.tsx`\n/, 'a file outside the app\'s folder is a plain path')
   assert.deepEqual(docComponents(`## Components\n${text}\n`, { base: '/p/apps/web', project: '/p' }), [entry])
+  const atPaths = docComponents('## Components\n- **Modal**: `@src/app/@modal/Dialog.tsx`\n- **Scoped**: `packages/@acme/ui/Select.tsx`\n- **Email**: `support@example.com`\n', { base: '/p', project: '/p' })
+  assert.deepEqual(atPaths.map(e => [e.name, e.file]), [['Modal', 'src/app/@modal/Dialog.tsx'], ['Scoped', 'packages/@acme/ui/Select.tsx'], ['Email', undefined]])
 })
 
 test('writing an entry leaves every other line as it was', () => {
@@ -154,10 +156,10 @@ test('apps: one package is one app; in a monorepo a library belongs to the apps 
 })
 
 test('tokens in the code: var() followed, dark ones apart, a theme written in JS', () => {
-  const dir = project({ 'package.json': '{}', 'app/globals.css': '@import "tailwindcss";\n@import "./tokens.css";\n@theme inline { --color-primary: var(--primary); --radius-lg: var(--radius); }\n.dark { --primary: oklch(1 0 0); }\n', 'app/tokens.css': ':root { --primary: #123456; --radius: 0.5rem; }' })
+  const dir = project({ 'package.json': '{}', 'app/globals.css': '@import "tailwindcss";\n@import "./tokens.css";\n@theme inline { --color-primary: var(--primary); --color-card: var(--surface); --radius-lg: var(--radius); }\n:root { --primary: #234567; --surface: #ffffff; }\n.dark { --primary: oklch(1 0 0); --surface: #111111; }\n', 'app/tokens.css': ':root { --primary: #123456; --radius: 0.5rem; }' })
   assert.deepEqual(tokenFiles(dir, ''), ['app/globals.css'])
   const t = codeTokens(dir, ''), of = (kind, name, dark = false) => t.find(x => x.kind === kind && x.name === name && x.dark === dark)?.value
-  assert.deepEqual([of('color', 'primary'), of('color', 'primary', true), of('radius', 'lg')], ['#123456', 'oklch(1 0 0)', '0.5rem'])
+  assert.deepEqual([of('color', 'primary'), of('color', 'primary', true), of('color', 'card'), of('color', 'card', true), of('radius', 'lg')], ['#234567', 'oklch(1 0 0)', '#ffffff', '#111111', '0.5rem'])
   const native = project({ 'package.json': '{"dependencies":{"react-native":"1"}}', 'src/theme.ts': 'export const theme = {\n  // the brand\n  colors: { brand: \'#0f5e52\', dark: { surface: "#111111" } },\n  spacing: { md: 16 },\n}\n' })
   assert.deepEqual(codeTokens(native, '').map(x => [x.kind, x.name, x.dark, x.value]), [['color', 'brand', false, '#0f5e52'], ['color', 'surface', true, '#111111'], ['spacing', 'md', false, '16px']])
 })
@@ -172,7 +174,7 @@ test('a theme brings the tokens and leaves the page around the designs alone', (
 :root { --radius: 10px; --card: #fff; --proto-focus: red; }
 .dark { --card: #111; }
 @media (prefers-color-scheme: dark) { :root { --glow: 1; } }
-@layer base { * { border-color: red; } body { background: black; color: white; font-family: Inter; min-height: 100vh; } button, .btn { text-transform: uppercase; } }
+@layer base { * { border-color: red; } body { background: black; color: white; font-family: Inter; min-height: 100vh; } button, .btn { text-transform: uppercase; } .dark body { background: #050505; } .dark button { color: yellow; } .dark * { outline: none; } }
 @font-face { font-family: K; src: url("./k.woff2"); }
 ` })
   const { css, notes } = themeCss({ project: dir, files: ['src/app.css'], dir: join(dir, '.prototypes', '_project', 'src'), cls: 'app', defaults: new Set(['--font-sans', '--radius-lg', '--breakpoint-sm']) })
@@ -184,7 +186,7 @@ test('a theme brings the tokens and leaves the page around the designs alone', (
   assert.match(page, /\.dark \{ --glow: 1; \}/, 'the page\'s dark mode is a class')
   assert.match(page, /@layer base \{\n\.btn \{ text-transform: uppercase; \}\n\}/, 'a class stays under the utilities')
   assert.match(page, /url\("\.\.\/\.\.\/\.\.\/src\/k\.woff2"\)/)
-  for (const no of ['--font-sans', '--radius-lg', '--proto-focus', '--breakpoint-sm', 'initial', 'tailwindcss', '@plugin', 'custom-variant', 'body {']) assert.ok(!page.includes(no), `${no} would reach the page`)
+  for (const no of ['--font-sans', '--radius-lg', '--proto-focus', '--breakpoint-sm', 'initial', 'tailwindcss', '@plugin', 'custom-variant', 'body {', '.dark button', '.dark *']) assert.ok(!page.includes(no), `${no} would reach the page`)
   for (const line of base.split('\n').slice(1).filter(l => l.includes('{'))) assert.match(line, /^(?:\.dark )?:where\(\.app[,)]/, line)
   assert.match(base, /--font-sans: Inter;/)
   assert.ok(!base.includes('100vh'))
@@ -192,10 +194,47 @@ test('a theme brings the tokens and leaves the page around the designs alone', (
 })
 
 test('what can\'t run in a prototype is read off a component\'s imports', () => {
-  assert.deepEqual(runsElsewhere("'use client'\nimport Link from 'next/link'\nimport type { X } from 'next/types'\n// import fs from 'fs'"), ['needs the Next.js runtime (next/link)'])
+  assert.deepEqual(runsElsewhere("'use client'\nimport Link from 'next/link'\nimport type { X } from 'next/types'\nimport { type Y, type Z } from 'next/navigation'\n// import fs from 'fs'\nconst x = 1 // copied from 'next/image'\nexport const Help = () => <span>Switch from 'http' to 'https'</span>"), ['needs the Next.js runtime (next/link)'])
   assert.deepEqual(runsElsewhere("import { View } from 'react-native'"), ['needs React Native (react-native)'])
   assert.deepEqual(runsElsewhere("'use server'\nexport async function save() {}"), ['is a server action (use server)'])
   assert.deepEqual(runsElsewhere("import { a } from '@/lib/fs'\nimport path from './path'\nif (process.env.NODE_ENV) {}"), [])
+})
+
+test('projectFile blocks traversal, relative ids, and appDir escapes; theme re-run updates tokens-only CSS', async () => {
+  const dir = single({ 'src/tokens.css': '@import "tailwindcss";\n@theme { --color-brand: #0f5e52; }\n', 'src/ui/OTP.tsx': 'const OTPInput = () => null\nexport { OTPInput }\n' })
+  const appDir = join(dir, '.prototypes', '_project')
+  const isProject = projectFile({ root: dir, appDir })
+  assert.equal(isProject(join(dir, 'src/ui/Select.tsx')), true)
+  assert.equal(isProject(`${dir}/../../outside.mjs`), false)
+  assert.equal(isProject(`${dir}/src/../.prototypes/_project/server.mjs`), false)
+  assert.equal(isProject('relative/path.ts'), false)
+  assert.deepEqual(aboutComponent(join(dir, 'src/ui/OTP.tsx')).exports.map(e => e.name), ['OTPInput'])
+  assert.notEqual(classOf('apps/web'), classOf('packages/marketing/web'))
+
+  // Re-running writeTheme on a tokens-only stylesheet (no base/element rules) overwrites whole rather than scoping.
+  mkdirSync(join(appDir, 'src'), { recursive: true })
+  mkdirSync(join(appDir, 'node_modules', 'tailwindcss'), { recursive: true })
+  writeFileSync(join(appDir, 'node_modules', 'tailwindcss', 'theme.css'), '@theme {\n  --font-sans: sans-serif;\n}\n')
+  writeFileSync(join(appDir, 'src', 'theme.css'), readFileSync(join(skill, 'app', 'src', 'theme.css'), 'utf8'))
+  const first = await writeTheme({ project: dir, app: '', dir: appDir, files: ['src/tokens.css'] })
+  assert.ok(first.ok && !first.hasBase && !first.scope)
+  writeFileSync(join(dir, 'src/tokens.css'), '@import "tailwindcss";\n@theme { --color-brand: #112233; }\n')
+  const second = await writeTheme({ project: dir, app: '', dir: appDir, files: ['src/tokens.css'] })
+  assert.ok(second.ok && !second.scope)
+  const themeText = readFileSync(join(appDir, 'src', 'theme.css'), 'utf8')
+  assert.match(themeText, /--color-brand: #112233;/)
+  assert.ok(!themeText.includes('#0f5e52') && !themeText.includes('[data-proto-theme='))
+
+  // proto system runs without --session too, and share handles CRLF and a missing local marker comment.
+  const noSession = spawnSync(process.execPath, [join(skill, 'scripts', 'proto.mjs'), 'system', '--project', dir], { encoding: 'utf8', env: { ...process.env, HOME: join(dir, '.home'), USERPROFILE: join(dir, '.home'), PROTO_SESSION_ID: '', CODEX_THREAD_ID: '', CLAUDE_CODE_SESSION_ID: '', CLAUDE_SESSION_ID: '', PROTO_NO_GC: '1', PROTO_NO_UPDATE: '1' } })
+  assert.equal(noSession.status, 0, noSession.stderr)
+  proto(dir, ['system', 'add', 'Select', '--file', 'src/ui/Select.tsx', '--use', 'pick one'])
+  const local = join(dir, '.prototypes', '_design', 'DESIGN.md')
+  writeFileSync(local, readFileSync(local, 'utf8').replace(/<!-- local[\s\S]*?-->\n*/, '').replace(/\n/g, '\r\n'))
+  proto(dir, ['system', 'share', '--yes'])
+  const shared = readFileSync(join(dir, 'DESIGN.md'), 'utf8')
+  assert.equal((shared.match(/^---$/gm) || []).length, 2, 'single YAML front matter even from CRLF local doc')
+  assert.ok(!readFileSync(local, 'utf8').includes('**Select**'), 'shared entry removed from local even without marker comment')
 })
 
 test('CLI: found once, then in the catalog; the repository is untouched until the user agrees', () => {
@@ -295,6 +334,9 @@ test('CLI: an old kit\'s text is carried over once, and the old file stays', () 
 })
 
 test('front matter holds only values the format takes', () => {
-  const text = frontMatter('Kestrel', [{ kind: 'color', name: 'brand', value: '#0f5e52' }, { kind: 'text', name: 'hero', value: 'clamp(1rem, 2vw, 3rem)' }, { kind: 'radius', name: 'pill', value: '50%' }, { kind: 'color', name: 'surface', value: '#111', dark: true }])
+  const text = frontMatter('Kestrel', [{ kind: 'color', name: 'brand', value: '#0f5e52' }, { kind: 'color', name: 'dark', value: '#222222' }, { kind: 'spacing', name: 'zero', value: '0' }, { kind: 'text', name: 'hero', value: 'clamp(1rem, 2vw, 3rem)' }, { kind: 'radius', name: 'pill', value: '50%' }, { kind: 'color', name: 'surface', value: '#111', dark: true }])
   assert.deepEqual(docTokens(text), { 'colors.brand': '#0f5e52', 'colors.dark.surface': '#111' })
+  assert.equal(docTokens('---\ntypography:\n  body:\n    fontFamily: "Public Sans", sans-serif\n---\n')['typography.body.fontFamily'], '"Public Sans", sans-serif')
+  assert.deepEqual(docTokens('```yaml\ncolors:\n  a: "#111"\n```\n```yaml\ncolors:\n  b: "#222"\n```\n'), { 'colors.a': '#111', 'colors.b': '#222' })
+  assert.deepEqual(rgba('hsl(-60 100% 50%)')?.map(Math.round), [255, 0, 255, 1])
 })

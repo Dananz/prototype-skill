@@ -85,7 +85,7 @@ try {
   await waitReady(t.ev)
   await t.ev(settle)
   for (const sel of clicks) {
-    if (!await t.ev(`(() => { const el = window.__protoPortals.findIn(document.querySelector('[data-layers]'), ${JSON.stringify(sel)}); el?.click(); return !!el })()`)) console.error(`compare: nothing matches --click ${sel} on ${route}`)
+    if (!await t.ev(`(() => { const root = document.querySelector('[data-layers]'); const el = window.__protoPortals?.findIn ? window.__protoPortals.findIn(root, ${JSON.stringify(sel)}) : root?.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el })()`)) console.error(`compare: nothing matches --click ${sel} on ${route}`)
     await t.ev(settle)
   }
 

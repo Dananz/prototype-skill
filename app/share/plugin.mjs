@@ -57,22 +57,25 @@ export function imageNames(sources) {
   return { names, dynamic: [...new Set(dynamic)] }
 }
 
-const IMPORT_RE = /(?:\bfrom|\bimport)\s*\(?\s*(['"])(\.{1,2}\/[^'"]+)\1/g
+const IMPORT_RE = /(?:\bfrom|\bimport)\s*\(?\s*(['"])((?:\.{1,2}\/|@project\/)[^'"]+)\1/g
 const RESOLVE_EXTS = ['', '.tsx', '.ts', '.jsx', '.js', '.mjs', '.vue', '.svelte', '/index.tsx', '/index.ts', '/index.jsx', '/index.js']
 const isFile = f => { try { return statSync(f).isFile() } catch { return false } }
 
 /**
  * The files under dir that entries reach through relative imports (`from './x'`, `import './x.css'`,
- * `import('./x')`), entries included. Imports leaving dir (the shell, src/images) are not followed.
+ * `import('./x')`) or `@project/` imports landing inside dir (planned components from another
+ * prototype), entries included. Imports leaving dir (the shell, src/images) are not followed.
  */
-export function reachedFiles(entries, dir) {
+export function reachedFiles(entries, dir, project = null) {
   const seen = new Set()
   const visit = file => {
     if (seen.has(file) || !within(dir, file)) return
     seen.add(file)
     if (!CODE_EXTS.test(file)) return
     for (const m of readFileSync(file, 'utf8').matchAll(IMPORT_RE)) {
-      const base = join(dirname(file), m[2].split('?')[0])
+      const spec = m[2].split('?')[0]
+      const base = spec.startsWith('@project/') ? (project ? join(project, spec.slice('@project/'.length)) : null) : join(dirname(file), spec)
+      if (!base) continue
       const hit = RESOLVE_EXTS.map(x => base + x).find(isFile)
       if (hit) visit(hit)
     }
@@ -160,7 +163,7 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
   })
 
   const entries = [...scope.protos.flatMap(p => p.variants.map(v => variantFile(p.id, v))), ...slotFiles].map(f => join(protosDir, f))
-  const reached = reachedFiles(entries, protosDir)
+  const reached = reachedFiles(entries, protosDir, realpathSync(session.project))
 
   const warnings = []
   const scanned = reached.filter(f => CODE_EXTS.test(f)).map(f => [slash(relative(protosDir, f)), readFileSync(f, 'utf8')])
@@ -297,11 +300,21 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
       },
     }),
     // Which files of the owner's project went in (design kit parts, theme): the review names them.
+    // Also record exact mtime/size for every project file and any prototype file outside scope.protos
+    // (such as a planned component imported from another prototype) so the share cache invalidates.
     buildEnd() {
-      const projectImports = [...new Set([...this.getModuleIds()].filter(id => !id.startsWith('\0')).map(bare))]
-        .filter(id => within(realProject, id) && !within(root, id) && !id.includes('/node_modules/'))
+      const ids = [...new Set([...this.getModuleIds()].filter(id => !id.startsWith('\0') && !id.includes('/node_modules/')).map(bare))]
+      const projectImports = ids
+        .filter(id => within(realProject, id) && !within(root, id))
         .map(id => slash(relative(realProject, id)))
-      writeFileSync(report, JSON.stringify({ projectRoot: realProject, projectImports, warnings: [...warnings, ...imagesPlugin.warnings] }))
+      const inScope = new Set(scope.protos.map(p => slash(join(protosDir, p.id))))
+      const extraProto = ids.filter(id => within(protosDir, id) && ![...inScope].some(dir => id === dir || id.startsWith(`${dir}/`)))
+      const statOf = f => { try { const st = statSync(f); return { path: f, mtimeMs: Math.trunc(st.mtimeMs), size: st.size } } catch { return null } }
+      const trackedFiles = [
+        ...projectImports.map(f => statOf(join(realProject, f))),
+        ...extraProto.map(statOf),
+      ].filter(Boolean)
+      writeFileSync(report, JSON.stringify({ projectRoot: realProject, projectImports, trackedFiles, warnings: [...warnings, ...imagesPlugin.warnings] }))
     },
   }
 

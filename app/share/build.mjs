@@ -109,7 +109,7 @@ export async function buildShare({ sessionDir, scope, info, localOnly = false })
       return p.variants.filter(v => isCurrent(names[v])).map(v => `${p.id}/${v}`)
     })
     const either = path => { let real = path; try { real = realpathSync(path) } catch { /* gone */ } return html.includes(path) || !html.includes(real) ? path : real }
-    const checked = review({ html, gzBytes: gz.length, projectPath: either(session.project), home: either(homedir()), projectImports, currents, forkable: info.fork !== false })
+    const checked = review({ html, gzBytes: gz.length, projectPath: either(reportData.projectRoot ?? session.project), home: either(homedir()), projectImports, currents, forkable: info.fork !== false })
     return { gz, html, rawBytes: Buffer.byteLength(html), gzBytes: gz.length, review: checked, warnings, files, started, ended: Date.now() }
   }
 
@@ -121,9 +121,13 @@ export async function buildShare({ sessionDir, scope, info, localOnly = false })
       const templateHtml = readFileSync(join(cacheDir, 'template.html'), 'utf8')
       const reportData = JSON.parse(readFileSync(join(cacheDir, 'report.json'), 'utf8'))
       const files = JSON.parse(readFileSync(join(cacheDir, 'files.json'), 'utf8'))
-      // The key covers this app's files; a project component the build took in may have changed since.
-      const built = statSync(join(cacheDir, 'template.html')).mtimeMs
-      if (reportData.projectImports.every(f => statSync(join(reportData.projectRoot ?? session.project, f)).mtimeMs <= built)) return finalize(templateHtml, reportData, files, started)
+      // The key covers this app's scoped files; a project component or planned component outside
+      // scope.protos may have changed since (including reverting to an older mtime or same-tick edit).
+      const tracked = Array.isArray(reportData.trackedFiles) ? reportData.trackedFiles : null
+      const fresh = tracked
+        ? tracked.every(t => { const st = statSync(t.path); return Math.trunc(st.mtimeMs) === t.mtimeMs && st.size === t.size })
+        : reportData.projectImports.every(f => statSync(join(reportData.projectRoot ?? session.project, f)).mtimeMs <= statSync(join(cacheDir, 'template.html')).mtimeMs)
+      if (fresh) return finalize(templateHtml, reportData, files, started)
     } catch { /* corrupt cache, rebuild */ }
   }
 

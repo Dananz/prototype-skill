@@ -40,12 +40,16 @@ export function designOf(project, app) {
 // The entries teammates don't have yet: not planned (its code is only here), and in no shared document.
 const unshared = design => design.components.filter(e => e.status !== 'planned' && !e.in.includes('shared'))
 
+function localHeader(project, app) {
+  const pkg = json(join(project, app, 'package.json'))
+  return `${frontMatter(pkg?.name || basename(app || project))}\n<!-- local: git-ignored, on this machine only. Paths are from ${app ? `${app}/` : 'the project root'}. proto system share puts it in the repository. -->\n`
+}
+
 function writeLocal(project, app, change) {
   const file = localDoc(project, app), outer = join(project, '.prototypes', '.gitignore')
   mkdirSync(dirname(file), { recursive: true })
   if (!existsSync(outer)) writeFileSync(outer, '# Prototype sessions, never committed.\n*\n')
-  const pkg = json(join(project, app, 'package.json'))
-  const was = read(file) ?? `${frontMatter(pkg?.name || basename(app || project))}\n<!-- local: git-ignored, on this machine only. Paths are from ${app ? `${app}/` : 'the project root'}. proto system share puts it in the repository. -->\n`
+  const was = read(file) ?? localHeader(project, app)
   writeFileSync(file, change(was))
   return file
 }
@@ -89,7 +93,11 @@ export function carryKits(project) {
     if (!kit || kit.carried) continue
     const app = appOfKit(project, kit, apps ??= appsOf(project)), text = read(join(root, name, 'design-system.md')) ?? ''
     const section = kitSection(name, text, PROMPTS), title = section.split('\n')[0]
-    const doc = writeLocal(project, app, was => was.includes(`\n${title}\n`) || section.trim() === title ? was : `${was.trimEnd()}\n\n${section}`)
+    if (section.trim() === title) {
+      writeFileSync(file, JSON.stringify({ ...kit, carried: '' }, null, 2) + '\n')
+      continue
+    }
+    const doc = writeLocal(project, app, was => was.includes(`\n${title}\n`) ? was : `${was.trimEnd()}\n\n${section}`)
     writeFileSync(file, JSON.stringify({ ...kit, carried: slash(relative(project, doc)) }, null, 2) + '\n')
     said.push(`kit ${name}: its design-system.md is now in ${slash(relative(project, doc))} (the old file is kept)`)
   }
@@ -123,7 +131,7 @@ function componentLines(e, where) {
 }
 
 /** Why sharing is worth offering, or null. Offered once per app: a declined offer isn't repeated. */
-function offer(project, design) {
+function offer(project, design, many = false) {
   const mine = unshared(design), stateFile = join(localDir(project, design.app), 'state.json')
   if (!mine.length || json(stateFile)?.offered) return null
   const doc = design.docs.find(d => d.shared)
@@ -132,7 +140,7 @@ function offer(project, design) {
   if (!why.length) return null
   mkdirSync(dirname(stateFile), { recursive: true })
   writeFileSync(stateFile, JSON.stringify({ offered: new Date().toISOString() }, null, 2) + '\n')
-  return `worth offering once to the user, with the reason (${why.join('; ')}): put ${plural(mine.length, 'component')} into the repository's DESIGN.md. On their yes: proto system share --yes`
+  return `worth offering once to the user, with the reason (${why.join('; ')}): put ${plural(mine.length, 'component')} into the repository's DESIGN.md. On their yes: proto system share --yes${many && design.app ? ` --app ${design.app}` : ''}`
 }
 
 /** For proto up and proto add: what is known, in a line per app; nothing for a project with no UI. */
@@ -148,8 +156,8 @@ export function designLines(project) {
 
 // ---------- the theme ----------
 
-const HEADER = /^\/\* Read from [^\n]*\(proto system theme\)/
-export const classOf = app => app ? `app-${basename(app).toLowerCase().replace(/[^a-z\d]+/g, '-')}` : 'app'
+const HEADER = /^\/\* Read from [^\n]*\(proto system theme(?:: ([^)]+))?\)/
+export const classOf = app => app ? `app-${app.toLowerCase().replace(/[^a-z\d]+/g, '-').replace(/^-|-$/g, '')}` : 'app'
 
 /**
  * Puts an app's tokens in the prototype app's theme.css. A theme that is still the template's, or
@@ -165,7 +173,9 @@ export async function writeTheme({ project, app, dir, files, check = async () =>
   const made = themeCss({ project, files: css, dir: join(dir, 'src'), cls, defaults })
   if (!made.names && !made.hasBase) return { ok: false, why: `${css.join(', ')} ${css.length === 1 ? 'sets' : 'set'} no tokens` }
   const file = join(dir, 'src', 'theme.css'), was = read(file) ?? '', scope = `app:${cls}`
-  const whole = was === read(TEMPLATE) || (HEADER.test(was) && was.includes(`.${cls})`) && !was.includes('[data-proto-theme='))
+  const head = was.match(HEADER)
+  const sameOwner = head ? (head[1] ? head[1] === cls : was.includes(`.${cls})`)) : false
+  const whole = was === read(TEMPLATE) || (sameOwner && !was.includes('[data-proto-theme='))
   const next = whole ? made.css : mergeThemes(was, [{ scope, css: made.css }]).css
   if (next !== was) writeFileSync(file, next)
   if (next !== was && !await check()) { writeFileSync(file, was); return { ok: false, why: `${css.join(', ')} did not compile here, so theme.css is as it was: copy the values you need by hand` } }
@@ -212,7 +222,7 @@ export async function main(args, flags, ctx) {
     if (off.length) console.log(`differs from the code, which wins (tell the user; don't edit their document unasked):\n${off.map(l => `  ${l}`).join('\n')}`)
     if (design.components.length) console.log(`components:\n${design.components.flatMap(e => componentLines(e, { project, app })).join('\n')}`)
     console.log('an element that isn\'t listed: proto system find <element>')
-    const say = offer(project, design)
+    const say = offer(project, design, apps.length > 1)
     if (say) console.log(say)
   }
 
@@ -261,7 +271,7 @@ export async function main(args, flags, ctx) {
     if (test.untested) console.log(`  not tested: ${test.untested}`)
     else if (!flags.copied) console.log(`  it loads${test.files.length > 1 ? `, with ${plural(test.files.length - 1, 'file')} of the project it imports` : ''}. Check how it looks and opens with proto shoot; if it needs data or a provider it can't get here, copy it instead (--copied --why "…")`)
     if (!entry.use) console.log('  say when to use it: run this again with --use "…"')
-    const say = offer(project, designOf(project, app))
+    const say = offer(project, designOf(project, app), apps.length > 1)
     if (say) console.log(say)
   }
 
@@ -270,16 +280,23 @@ export async function main(args, flags, ctx) {
   async function loads(file) {
     const s = ctx.session, full = join(project, file)
     const still = () => { const list = runsElsewhere(readFileSync(full, 'utf8')); return { ok: !list.length, problems: list.map(why => ({ file, why })), files: [file], untested: 'the prototype app is not running (proto up, then add it again to test the import)' } }
-    const ask = () => fetch(`http://127.0.0.1:${s.port}/__proto/loads?file=${encodeURIComponent(full)}`, { signal: AbortSignal.timeout(60_000) }).then(r => r.ok ? r.json() : null).catch(() => null)
-    let got = s?.port ? await ask() : null
-    for (let i = 0; got && !got.ok && got.missing.length && i < 3; i++) {
-      const wanted = Object.fromEntries(got.missing.flatMap(p => { const v = declared(dirname(full), p); return v ? [[p, v]] : [] }))
-      if (!Object.keys(wanted).length || !ctx.addPackages(wanted)) break
-      got = await ask()
+    const ask = async () => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${s.port}/__proto/loads?file=${encodeURIComponent(full)}`, { signal: AbortSignal.timeout(60_000) })
+        const body = await r.json().catch(() => null)
+        return r.ok ? { state: 'ok', body } : { state: 'http', status: r.status, error: body?.error || `HTTP ${r.status}` }
+      } catch { return { state: 'down' } }
     }
-    if (!got) return still()
+    let res = s?.port ? await ask() : { state: 'down' }
+    for (let i = 0; res.state === 'ok' && !res.body.ok && res.body.missing.length && i < 3; i++) {
+      const wanted = Object.fromEntries(res.body.missing.flatMap(p => { const v = declared(dirname(full), p); return v ? [[p, v]] : [] }))
+      if (!Object.keys(wanted).length || !ctx.addPackages(wanted)) break
+      res = await ask()
+    }
+    if (res.state === 'down') return still()
+    if (res.state === 'http') return { ok: false, files: [file], problems: [{ file, why: `load check failed (${res.error})` }], missing: [] }
     const home = realpathSync(project)
-    return { ...got, problems: got.problems.map(p => ({ ...p, file: slash(relative(home, p.file)) })) }
+    return { ...res.body, problems: res.body.problems.map(p => ({ ...p, file: slash(relative(home, p.file)) })) }
   }
   // The version the nearest package.json asks for; workspace: and catalog: ones only its own install can give.
   function declared(from, pkg) {
@@ -313,7 +330,7 @@ export async function main(args, flags, ctx) {
     const text = read(file) ?? '', { repo, notes } = splitForShare(text, docComponents(text, opts), opts)
     // A new document gets the code's tokens as they are now; one that is there keeps every line it has.
     const front = frontMatter(json(join(project, app, 'package.json'))?.name || basename(app || project), codeTokens(project, app))
-    const next = target ? withEntries(read(target), mine, { ...opts, shared: true }) : `${front}\n${repo.replace(/^---\n[\s\S]*?\n---\n*/, '')}`
+    const next = target ? withEntries(read(target), mine, { ...opts, shared: true }) : `${front}\n${repo.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n*/, '')}`
     if (!flags.yes) {
       console.log(target ? `${label} would get ${plural(mine.length, 'component')}, and nothing else in it changes:\n${mine.map(e => entryText(e, { ...opts, shared: true })).join('\n')}` : `${label} would be created:\n\n${next}`)
       return console.log(`\nask the user first. On their yes: proto system share --yes${apps.length > 1 ? ` --app ${app}` : ''} (it writes the file and never commits it)`)
@@ -325,17 +342,20 @@ export async function main(args, flags, ctx) {
       cpSync(file, join(localDir(project, app), 'before-share.md'))
       // What wasn't shared stays: a kit's notes, planned components, where copies are, and with a
       // document that was already there, everything written here beside the components.
-      let left = target ? mine.reduce((t, e) => withoutEntry(t, e.name) ?? t, text) : text.replace(/(-->\n)[\s\S]*$/, `$1${notes ? `\n${notes}\n` : ''}`)
+      let left = target ? mine.reduce((t, e) => withoutEntry(t, e.name) ?? t, text) : `${localHeader(project, app)}${notes ? `\n${notes}\n` : ''}`
       if (keep.length) left = withEntries(left, keep, opts)
       writeFileSync(file, left)
     })
     console.log(`${target ? 'added' : 'wrote'} ${plural(mine.length, 'component')} ${target ? 'to' : 'in'} ${label}, not committed. New ones go to the local file again; proto system share adds them when the user agrees`)
-    if (target && text.replace(/^---\n[\s\S]*?\n---\n*/, '').split('\n').some(l => /^##\s/.test(l) && !/^##\s+Components/i.test(l) && !l.startsWith(`## ${KIT_NOTES}`))) console.log(`its other sections stayed in ${slash(relative(project, file))}: ${label} is the team's, so offer them as an edit`)
+    if (target && text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').split(/\r?\n/).some(l => /^##\s/.test(l) && !/^##\s+Components/i.test(l) && !l.startsWith(`## ${KIT_NOTES}`))) console.log(`its other sections stayed in ${slash(relative(project, file))}: ${label} is the team's, so offer them as an edit`)
   }
 }
 
 /** For the end of a build: the components teammates don't have yet, as one line, or null. */
 export function syncLine(project) {
-  const waiting = appsOf(project).map(app => designOf(project, app)).filter(d => unshared(d).length)
-  return waiting.length ? `Offer the user once to put ${waiting.map(d => `${plural(unshared(d).length, 'component')} (${unshared(d).map(e => e.name).join(', ')})${d.app ? ` of ${d.app}` : ''}`).join(' and ')} in the repository's DESIGN.md: \`proto system share\` shows the change, \`--yes\` writes it after they agree` : null
+  const apps = appsOf(project), many = apps.length > 1
+  const waiting = apps.map(app => designOf(project, app)).filter(d => unshared(d).length)
+  if (!waiting.length) return null
+  const cmds = waiting.map(d => `proto system share${many && d.app ? ` --app ${d.app}` : ''}`)
+  return `Offer the user once to put ${waiting.map(d => `${plural(unshared(d).length, 'component')} (${unshared(d).map(e => e.name).join(', ')})${d.app ? ` of ${d.app}` : ''}`).join(' and ')} in the repository's DESIGN.md: \`${cmds.join(' && ')}\` shows the change, \`--yes\` writes it after they agree`
 }

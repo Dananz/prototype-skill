@@ -43,7 +43,8 @@ export function animationsOf(host: HTMLElement): Animation[] {
 /** An element of a design by its selector: in its host, else in what it opened on <body> (a product's own
  *  Select opens its options there), the last opened first. A selector that isn't one finds nothing. */
 export function findIn(host: Element, sel: string): HTMLElement | null {
-  const opened = () => [...host.ownerDocument.body.children].filter(c => portaled(c)).reverse()
+  const active = (c: Element) => !c.hasAttribute('hidden') && !c.hasAttribute('inert') && c.getAttribute('aria-hidden') !== 'true'
+  const opened = () => [...host.ownerDocument.body.children].filter(c => portaled(c) && active(c)).reverse()
   const at = (r: Element) => r.matches(sel) ? r : r.querySelector(sel)
   try { return (host.querySelector(sel) ?? opened().map(at).find(Boolean) ?? null) as HTMLElement | null } catch { return null }
 }

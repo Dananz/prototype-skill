@@ -12,7 +12,7 @@ export const STATUSES = ['existing', 'planned']
 // ---------- tokens ----------
 
 const unquote = v => {
-  const q = v.match(/^(["'])((?:\\.|(?!\1).)*)\1/)
+  const q = v.match(/^(["'])((?:\\.|(?!\1).)*)\1(?:\s+#.*)?$/)
   if (q) return q[2]
   // An unquoted `#1a1c1e` is a comment to YAML and a color to whoever wrote it.
   return v.startsWith('#') ? v.split(/\s/)[0] : v.replace(/\s+#.*$/, '').trim()
@@ -20,7 +20,7 @@ const unquote = v => {
 
 /** The maps and plain values of a YAML block, nested by indentation: all the format's tokens use. */
 export function yamlMap(text) {
-  const root = {}, stack = [{ indent: -1, map: root }]
+  const root = Object.create(null), stack = [{ indent: -1, map: root }]
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim() || /^\s*(?:#|- |-$)/.test(line)) continue
     const m = line.match(/^(\s*)(?:"([^"]+)"|'([^']+)'|([^\s:#][^:]*?))\s*:(?:\s+(.*))?$/)
@@ -28,18 +28,29 @@ export function yamlMap(text) {
     const indent = m[1].replace(/\t/g, '  ').length, key = m[2] ?? m[3] ?? m[4], value = (m[5] ?? '').trim()
     while (stack.at(-1).indent >= indent) stack.pop()
     const map = stack.at(-1).map
-    if (key === '__proto__') continue
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
     if (value && !/^#(?:\s|$)/.test(value)) map[key] = unquote(value)
-    else stack.push({ indent, map: map[key] = {} })
+    else stack.push({ indent, map: map[key] = Object.create(null) })
   }
   return root
 }
 
 const GROUPS = ['colors', 'typography', 'rounded', 'spacing', 'motion', 'components']
+const mergeObj = (dst, src) => {
+  for (const [k, v] of Object.entries(src)) {
+    if (v && typeof v === 'object' && dst[k] && typeof dst[k] === 'object') mergeObj(dst[k], v)
+    else if (dst[k] === undefined) dst[k] = v
+  }
+}
 /** Every token of a document as { path: value }, dotted as the format's references name them. */
 export function docTokens(text) {
-  const tree = {}
-  const take = map => { for (const g of GROUPS) if (map[g] && typeof map[g] === 'object') tree[g] ??= map[g] }
+  const tree = Object.create(null)
+  const take = map => {
+    for (const g of GROUPS) if (map[g] && typeof map[g] === 'object') {
+      if (!tree[g]) tree[g] = Object.create(null)
+      mergeObj(tree[g], map[g])
+    }
+  }
   const front = text.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
   if (front) take(yamlMap(front[1]))
   for (const [, body] of text.matchAll(/^```ya?ml[^\n]*\n([\s\S]*?)^```/gm)) take(yamlMap(body.replace(/^---\s*$/gm, '')))
@@ -81,7 +92,7 @@ export function docComponents(text, { base, project }) {
   for (let i = at[0]; i < at[1]; i++) {
     const head = lines[i].match(/^[-*]\s+\*\*([^*]+?):?\*\*:?\s*(.*)$/)
     if (head) {
-      const ref = [...head[2].matchAll(/`([^`]+)`/g)].map(m => m[1]).find(s => /^@?[^\s@]+\.\w+(?:#\S+)?$/.test(s))
+      const ref = [...head[2].matchAll(/`([^`]+)`/g)].map(m => m[1]).find(s => /^(?:@[^\s]+\.\w+|[^\s@]+\.\w+|[^\s@]*\/[^\s]+\.\w+)(?:#\S+)?$/.test(s))
       entry = { name: head[1].trim() }
       if (ref) {
         const path = ref.replace(/^@/, '').replace(/#\S+$/, '')
@@ -196,7 +207,7 @@ export function rgba(value) {
   if (fn[1].startsWith('rgb')) return [...p.slice(0, 3).map(x => num(x, 255)), a]
   if (fn[1].startsWith('hsl')) {
     const [h, s, l] = [num(p[0]), num(p[1].endsWith('%') ? p[1] : `${p[1]}%`), num(p[2].endsWith('%') ? p[2] : `${p[2]}%`)]
-    const f = n => { const k = (n + h / 30) % 12; return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))) }
+    const f = n => { const k = ((n + h / 30) % 12 + 12) % 12; return 255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))) }
     return [f(0), f(8), f(4), a]
   }
   const L = num(p[0]), [A, B] = fn[1] === 'oklab' ? [num(p[1], 0.4), num(p[2], 0.4)] : [num(p[1], 0.4) * Math.cos(num(p[2]) * Math.PI / 180), num(p[1], 0.4) * Math.sin(num(p[2]) * Math.PI / 180)]
@@ -248,7 +259,7 @@ export function conflicts({ text, label, tokens, components, exists }) {
 
 // ---------- writing a new one ----------
 
-const VALID = { color: v => !!rgba(v), radius: v => /^[\d.]+(?:px|em|rem)$/.test(v), spacing: v => /^[\d.]+(?:px|em|rem)?$/.test(v), text: v => /^[\d.]+(?:px|em|rem)$/.test(v), font: v => !!v && !/var\(/.test(v) }
+const VALID = { color: v => !!rgba(v), radius: v => /^[\d.]+(?:px|em|rem)$/.test(v), spacing: v => /^[\d.]+(?:px|em|rem)$/.test(v), text: v => /^[\d.]+(?:px|em|rem)$/.test(v), font: v => !!v && !/var\(/.test(v) }
 const q = v => JSON.stringify(String(v))
 
 /** Front matter for a new document, its tokens read off the code. A value the format can't hold
@@ -256,8 +267,9 @@ const q = v => JSON.stringify(String(v))
 export function frontMatter(name, tokens = []) {
   const ok = tokens.filter(t => VALID[t.kind]?.(t.value)), of = kind => ok.filter(t => t.kind === kind)
   const lines = ['---', 'version: alpha', `name: ${q(name)}`]
-  const colors = of('color'), light = colors.filter(t => !t.dark), dark = colors.filter(t => t.dark)
-  if (colors.length) lines.push('colors:', ...light.map(t => `  ${t.name}: ${q(t.value)}`), ...(dark.length ? ['  dark:', ...dark.map(t => `    ${t.name}: ${q(t.value)}`)] : []))
+  const colors = of('color'), dark = colors.filter(t => t.dark)
+  const light = colors.filter(t => !t.dark && !(dark.length && t.name === 'dark'))
+  if (light.length || dark.length) lines.push('colors:', ...light.map(t => `  ${t.name}: ${q(t.value)}`), ...(dark.length ? ['  dark:', ...dark.map(t => `    ${t.name}: ${q(t.value)}`)] : []))
   const type = new Map()
   for (const t of [...of('font'), ...of('text')]) if (!t.dark) type.set(t.name, { ...type.get(t.name), [t.kind === 'font' ? 'fontFamily' : 'fontSize']: t.value })
   if (type.size) lines.push('typography:', ...[...type].flatMap(([n, v]) => [`  ${n}:`, ...Object.entries(v).map(([k, x]) => `    ${k}: ${q(x)}`)]))
@@ -281,7 +293,7 @@ export function kitSection(name, text, prompts = []) {
 /** A document split for sharing: what the repository gets, and what stays on this machine (the notes
  *  of a design kit, planned components, and where a copy is). */
 export function splitForShare(text, components, opts) {
-  const lines = text.split('\n'), local = [], repo = []
+  const lines = text.replace(/\r\n/g, '\n').split('\n'), local = [], repo = []
   let mine = false, fence = false
   for (const l of lines) {
     if (/^\s*(?:```|~~~)/.test(l)) fence = !fence
