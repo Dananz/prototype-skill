@@ -250,7 +250,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     focus: false,
     open: null as string | null,
     /** The variant whose options are open (from its row in the sidebar), and where. */
-    vmenu: null as { proto: string; variant: string; x: number; y: number; beside?: { left: number; right: number }; hint?: boolean; el?: HTMLElement; art?: boolean } | null,
+    vmenu: null as { proto: string; variant: string; x: number; y: number; beside?: { left: number; right: number }; el?: HTMLElement; art?: boolean } | null,
     /** The popover a variant's options opened from (the switcher), kept open under them. */
     under: null as string | null,
     /** The right-click menu of what is not a variant: where, and on what. */
@@ -3896,7 +3896,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const r = el?.closest('[data-side], [data-tree-side], [data-drawer]')?.getBoundingClientRect()
     return r && r.width ? { left: r.left, right: r.right } : undefined
   }
-  function openVmenu(proto: string, variant: string, x: number, y: number, more: { hint?: boolean; el?: HTMLElement; art?: boolean; beside?: { left: number; right: number } } = {}) {
+  function openVmenu(proto: string, variant: string, x: number, y: number, more: { el?: HTMLElement; art?: boolean; beside?: { left: number; right: number } } = {}) {
     st.vmenu = { proto, variant, x, y, ...more }
     st.under = st.open === 'switch' ? 'switch' : null
     st.open = 'vmenu'
@@ -3934,7 +3934,6 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     at: st.vmenu ? { x: st.vmenu.x, y: st.vmenu.y } : undefined, beside: st.vmenu?.beside,
     // Closing the options goes back to the switcher they opened from, still open.
     onClose: () => { if (st.open === 'vmenu') { st.open = st.under; st.under = null; render() } },
-    hint: !!st.vmenu?.hint,
     commands: vmenuRows(),
     })
   }
@@ -3992,11 +3991,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   }
   function openCtx(on: CtxOn, x: number, y: number, beside?: { left: number; right: number }) {
     st.ctx = null
-    if (on.kind === 'variant') return openVmenu(on.proto, on.variant, x, y, { hint: true, beside })
+    if (on.kind === 'variant') return openVmenu(on.proto, on.variant, x, y, { beside })
     if (on.kind === 'art') {
       const pl = st.place
       if (pl.view !== 'variant') return
-      return openVmenu(pl.proto, pl.variant, x, y, { hint: true, art: true, el: on.el })
+      return openVmenu(pl.proto, pl.variant, x, y, { art: true, el: on.el })
     }
     st.vmenu = null
     st.ctx = { x, y, beside, on }
@@ -4024,7 +4023,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       rows.push({ id: 'fit', label: frameOn() ? t('Zoom to fit') : t('Fit to the window'), icon: 'grow', run: () => setScale(0) })
       if (st.place.view === 'variant') rows.push({ id: 'focus', label: t('Focus mode'), icon: 'shrink', run: () => act('focus', '', '') })
       rows.push({ id: 'theme', label: st.dark ? t('Light theme') : t('Dark theme'), icon: st.dark ? 'sun' : 'moon', run: () => setTheme(!st.dark) })
-      groups.push({ id: 'view', label: t('View'), icon: 'eye', summary: rows.length === 3 ? t('Zoom, focus and theme') : t('Zoom and theme'), items: rows })
+      groups.push({ id: 'view', label: t('View'), icon: 'eye', items: rows })
     } else {
       const tools: VariantCommand[] = [], tree: VariantCommand[] = [], share: VariantCommand[] = []
       if (!here) lead.push({ id: 'open', label: t('Open {v}', { v: variantRef(q, v.id) }), icon: 'right', run: () => go(keepIn(q, v.id)) })
@@ -4042,9 +4041,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       share.push({ id: 'share-link', label: t('Share link…'), icon: 'link-simple', run: () => act('share-link', q.id, v.id) })
       share.push({ id: 'share', label: t('Share screenshots'), icon: 'share-stage', run: () => act('share', q.id, v.id) })
       groups.push(
-        { id: 'view', label: t('View'), icon: 'eye', summary: tools.length === 3 ? t('Playback, states and history') : undefined, items: tools },
+        { id: 'view', label: t('View'), icon: 'eye', items: tools },
         { id: 'tree', label: t('Organize'), icon: 'stack', items: tree },
-        { id: 'share', label: t('Share'), icon: 'share', summary: t('Link or screenshots'), items: share },
+        { id: 'share', label: t('Share'), icon: 'share', items: share },
       )
       quick.push(comment, { id: 'link', label: t('Copy link'), icon: 'link-simple', run: () => copyText(linkOf(pathOf({ view: 'variant', proto: q.id, variant: v.id }))) })
     }

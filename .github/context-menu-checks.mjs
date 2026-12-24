@@ -173,6 +173,11 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
           return b?.getClientRects().length && b.textContent.trim()
         }
         if (!['ctx-fav', 'vm-comment', 'ctx-link'].every(visible)) return 'missing quick command'
+        const initial = m.getBoundingClientRect()
+        const ask = m.querySelector('[data-group=ask]')
+        if (!ask || m.querySelector('[data-submenu]')) return 'expected closed request menu'
+        ask.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+        if (!await until(() => m.querySelector('[data-submenu=ask]'))) return 'hover did not open requests'
         const closer = m.querySelector('[data-step=closer]'), bolder = m.querySelector('[data-step=bolder]')
         if (!closer || !bolder || closer.getBoundingClientRect().bottom > bolder.getBoundingClientRect().top) return 'expected two stacked level actions'
         const pick = m.querySelector('[data-send]'), more = m.querySelector('[data-request-extra=more]')
@@ -183,6 +188,9 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
           button.click()
           if (!await until(() => actions.every(visible))) return 'missing command in ' + id
           if (m.querySelectorAll('[data-group][aria-expanded=true]').length !== 1) return 'more than one group open'
+          const r = m.querySelector('[data-submenu=' + id + ']').getBoundingClientRect()
+          if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) return 'clipped submenu ' + id
+          if (m.getBoundingClientRect().height !== initial.height || ('${lang}' === 'he' ? r.right > initial.left : r.left < initial.right)) return 'submenu moved or covered the parent'
         }
         m.querySelector('[data-group=view]').focus()
         return 'ok'
@@ -193,7 +201,7 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
         ${helpers}
         return await until(() => ['play', 'all', 'history'].every(id => menu()?.querySelector('[data-shoot=ctx-tool-' + id + ']')?.getClientRects().length))
       })()`)
-      if (!view) fail(`variant menu (${lang}): missing view tools`)
+      if (!view || !await desktop.run(`!!document.activeElement.closest('[data-submenu=view]') && !!document.querySelector('[data-submenu=view] [data-brief-open]')`)) fail(`variant menu (${lang}): missing view tools, focus or brief`)
       await desktop.key('ArrowDown')
       await desktop.key('Escape')
       if (!await desktop.run(`document.activeElement?.dataset.group === 'view' && document.activeElement.ariaExpanded === 'false'`)) {
@@ -249,6 +257,9 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
         if (box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth) return 'sheet needs scrolling'
         if ([...sheet().querySelectorAll('button')].some(b => b.offsetHeight < 44 || b.offsetWidth < 44)) return 'small touch target'
         if (sheet().querySelector('[data-tile=pick]').offsetWidth < 290) return 'pick is not full-width'
+        if (!await tap('[data-group=ask]') || !await until(() => sheet().querySelector('[data-submenu=ask]'))) return 'no request page'
+        if (sheet().querySelector('[data-tile=pick]') || !sheet().querySelector('[data-tile=try-it]')) return 'request page did not replace the actions'
+        if (!await tap('[data-submenu-back]') || !await until(() => document.activeElement?.dataset.group === 'ask')) return 'did not return to the Ask button'
         if (!await tap('[data-tile=comment]')) return 'no comment action'
         if (!await until(() => location.pathname === '/ctxfx/B' && document.activeElement?.dataset.shoot === 'whole-input')) return 'did not focus a comment on B'
         return 'ok'

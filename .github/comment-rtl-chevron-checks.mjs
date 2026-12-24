@@ -65,7 +65,6 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
       const seen = await phone.run(`(async () => {
         ${helpers}
         ;(await until(() => document.querySelector('[data-pill-handle]'), 25000)).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-        ;(await until(() => document.querySelector('[data-ask-toggle]'))).click()
         const he = '${lang}' === 'he'
         const build = await until(() => [...document.querySelectorAll('button')].find(b => b.textContent === (he ? 'בנה את זה' : 'Build it')))
         if (!build) return 'no Build button in the sheet'

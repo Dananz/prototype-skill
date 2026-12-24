@@ -30,7 +30,7 @@ export default function A() {
     if (result !== 'ok') await page.screenshot(join(keepShots, 'first-prototype-failure.png'))
     assert(result === 'ok', `${result}: ${body.slice(0, 500)}`)
   }
-  const menu = `await until(() => document.querySelector('[data-request-extra]') || document.querySelector('[data-bar] [data-decide-btn]')?.getAttribute('aria-expanded') === 'false'); if (!document.querySelector('[data-request-extra]')) document.querySelector('[data-bar] [data-decide-btn]').click(); await until(() => document.querySelector('[data-request-extra]'))`
+  const menu = `await until(() => document.querySelector('[data-request-extra]') || document.querySelector('[data-bar] [data-decide-btn]')?.getAttribute('aria-expanded') === 'false'); if (!document.querySelector('[data-request-extra]')) document.querySelector('[data-bar] [data-decide-btn]').click(); (await until(() => document.querySelector('[data-group=ask]'))).click(); await until(() => document.querySelector('[data-submenu=ask]'))`
   const status = async () => (await (await fetch(`${local}__proto/status`)).json()).inbox
   const matching = async action => (await status()).batches.filter(b => b.comments.some(c => c.route === 'first/A' && c.action === action && !c.withdrawn && !c.done))
   try {
@@ -113,7 +113,7 @@ export default function A() {
   try {
     const result = await phone.run(`(async () => { ${until} try {
       (await until(() => document.querySelector('[data-pill-handle]'))).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      ;(await until(() => document.querySelector('[data-ask-toggle]'))).click()
+      ;(await until(() => document.querySelector('[data-group=ask]'))).click()
       const b = await until(() => document.querySelector('[data-request-extra="copy-options"]'));
       b.click(); await until(() => document.querySelector('[contenteditable=true][aria-label^="Note for "]'));
       return 'ok'

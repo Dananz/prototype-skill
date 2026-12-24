@@ -271,7 +271,8 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
     // Each step is also kept as a picture in the evidence folder (the PR's screenshots and recording).
     const shot = name => page.screenshot(join(evidence, `sketch-${name}.png`))
     await run(`(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
-      await wait(() => document.querySelector('[role=menu] [role=menuitem]'))`)
+      ;(await wait(() => document.querySelector('[data-group=ask]'))).click()
+      await wait(() => document.querySelector('[data-submenu=ask]'))`)
     await shot('1-menu')
     await run(`(await wait(() => document.querySelector('[data-request-extra="sketch"]'))).click()
       await wait(() => document.querySelector('[data-sketch-bar]'))`)
@@ -851,9 +852,11 @@ export async function sketchSmoke({ proto, app, local, openPage, evidence }) {
       await wait(() => !comments.sketch.get().on && comments.sketch.pending())
       if (comments.store.get().place?.variant !== 'A') throw new Error('Expected the source variant')
       ;(await wait(() => document.querySelector('[data-bar] [data-decide-btn]'))).click()
+      ;(await wait(() => document.querySelector('[data-group=ask]'))).click()
       // It shows Requested, and still opens Sketch: another sketch of the variant can be sent.
       await wait(() => document.querySelector('[data-request-extra="sketch"]:not([disabled])')?.textContent.includes('Requested'))`)
     await shot('8-requested')
+    await page.key('Escape')
     await page.key('Escape')
     await run(`document.__prototypeComments.sketch.start('sketchy', 'A'); await wait(() => document.querySelector('[data-sketch-bar]'))`)
     assert.equal(await run(`return document.__prototypeComments.sketch.get().slot`), 2, 'sketch 1 waits: a new one is sketch 2')

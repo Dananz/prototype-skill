@@ -22,6 +22,7 @@ export async function skillPolishSmoke({ proto, app, local, openPage, evidence, 
     assert.equal(await run(page, `
       const trigger = await wait(() => document.querySelector(${JSON.stringify(trigger)}));
       trigger.click();
+      (await wait(() => document.querySelector('[data-group=ask]'))).click();
       return (await wait(() => document.querySelector(${JSON.stringify(target)}))).textContent.trim().slice(0, ${copy.length})
     `), copy)
   }
