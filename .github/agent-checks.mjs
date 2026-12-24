@@ -92,13 +92,20 @@ test('comments taken by a dead generic agent are recovered once', () => fixture(
 test('inbox prints the direct link the final answer needs', () => fixture(({ call, session }) => {
   const dir = session('thread')
   writeFileSync(join(dir, 'session.json'), JSON.stringify({ id: 'p-0000test', localUrl: 'http://example.test/app/' }))
-  const send = (id, routes) => {
+  const send = (id, comments) => {
     mkdirSync(join(dir, '.proto/inbox/new', id), { recursive: true })
-    writeFileSync(join(dir, '.proto/inbox/new', id, 'batch.json'), JSON.stringify({ id, theme: 'light', comments: routes.map((route, i) => ({ n: i + 1, route, text: 'Bigger' })) }))
-    return call(['inbox', '--session', 'thread']).stdout
+    writeFileSync(join(dir, '.proto/inbox/new', id, 'batch.json'), JSON.stringify({ id, theme: 'light', comments: comments.map((c, i) => ({ n: i + 1, text: 'Bigger', ...c })) }))
+    const r = call(['inbox', '--session', 'thread'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, new RegExp(`^batch ${id} `, 'm'))
+    return r.stdout
   }
-  assert.match(send('one', ['home/A', 'home/B']), /^Link for your final answer: http:\/\/example\.test\/app\/home\?c=thread$/m)
-  assert.match(send('two', ['home/A', 'cart/A']), /^Link for your final answer: http:\/\/example\.test\/app\/\?c=thread$/m)
+  const viewer = { route: 'cart/A', from: { share: 's1', version: 1, viewer: 'sam' } }
+  assert.match(send('one', [{ route: 'home/A' }, { route: 'home/B' }, viewer]), /^Link for your final answer: http:\/\/example\.test\/app\/home\?c=thread$/m)
+  assert.match(send('two', [{ route: 'home/A' }, { route: 'cart/A' }]), /^Link for your final answer: http:\/\/example\.test\/app\/\?c=thread$/m)
+  // No owner comment on a prototype, so there is no prototype to link.
+  assert.doesNotMatch(send('intake', [{ route: 'intake', action: 'intake', intake: { id: 'i1', ask: '', questions: [], answers: {}, decided: [], files: [] } }]), /Link for your final answer/)
+  assert.doesNotMatch(send('viewers', [viewer]), /Link for your final answer/)
 }))
 
 test('reply attribution follows the active agent and explicit overrides', () => fixture(({ call, session }) => {
