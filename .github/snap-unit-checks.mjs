@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { ensureWarmChrome, stopWarmChrome } from '../scripts/chrome.mjs'
+import { stopWarmChrome } from '../scripts/chrome.mjs'
+import { startWarmChrome } from './warm-chrome.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
 const chrome = process.env.CHROME || (process.platform === 'darwin'
@@ -143,11 +144,8 @@ test('snap.mjs captures in parallel, settles rAF entrances, isolates browser con
   ]
   try {
     // 1. Start warm Chrome daemon and pollute default context localStorage to verify context isolation.
-    ensureWarmChrome(sessionDir)
     const stateFile = join(sessionDir, '.proto', 'chrome.json')
-    for (let i = 0; i < 200 && !existsSync(stateFile); i++) await new Promise(r => setTimeout(r, 50))
-    assert.ok(existsSync(stateFile), 'warm Chrome daemon should start')
-    const warm = JSON.parse(readFileSync(stateFile, 'utf8'))
+    const warm = await startWarmChrome(sessionDir)
     assert.ok(alive(warm.pid), 'warm Chrome should be running')
     {
       const ws = new WebSocket(warm.wsUrl)

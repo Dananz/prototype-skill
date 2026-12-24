@@ -32,6 +32,10 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
     </main>
   }`)
   proto(['done', 'kestrel'])
+  const openRequests = async page => {
+    await until(page, `document.querySelector('[data-group=ask]')`)
+    await page.run(`document.querySelector('[data-group=ask]').click()`)
+  }
   if (!before) assert(JSON.stringify(meta().levels) === '{"A":1,"B":2,"C":3}', 'layout spread')
   for (const [name, phone, theme, lang] of [['desktop', false, 'light', 'en'], ['phone', true, 'light', 'en'], ['dark', false, 'dark', 'en'], ['hebrew', true, 'dark', 'he']]) {
     const page = await openPage(`${local}kestrel/B?theme=${theme}&lang=${lang}&tree=1`, { classic: false, ...(phone ? { width: 390, height: 844, phone } : {}) })
@@ -39,6 +43,7 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
       const button = phone ? '[data-act=phone-decide]' : '[data-act="vm:kestrel:B"]'
       await until(page, `document.querySelector('${button}')`)
       await page.run(`document.querySelector('${button}').click()`)
+      if (!before) await openRequests(page)
       await until(page, 'document.querySelector(\'[data-request-extra="unslop"]\')')
       await wait(650)
       await page.screenshot(join(keepShots, `${name}-${before ? 'before' : 'after'}.png`))
@@ -60,7 +65,7 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
     const page = await openPage(local + 'kestrel/B?tree=1&theme=light', { classic: false, phone, width: phone ? 390 : 1440, height: phone ? 844 : 900 })
     try {
       const button = phone ? '[data-act=phone-decide]' : '[data-act="vm:kestrel:B"]'
-      for (const selector of [button, `[data-step=${action}]`]) {
+      for (const selector of [button, '[data-group=ask]', `[data-step=${action}]`]) {
         await until(page, `document.querySelector('${selector}')`)
         await page.run(`document.querySelector('${selector}').click()`)
       }
@@ -68,6 +73,7 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
       await until(page, '!document.body.innerText.includes("Requested a new version")')
       await wait(350)
       await page.run(`document.querySelector('${button}').click()`)
+      await openRequests(page)
       await until(page, `document.querySelector('[data-step=${action}]:disabled')?.textContent.includes('Requested')`)
       await wait(500)
       await page.screenshot(join(keepShots, 'pending-' + action + '.png'))
@@ -90,6 +96,7 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
     try {
       await until(page, `document.querySelector('[data-side] [data-act="vm:kestrel:${id}"]')`)
       await page.run(`document.querySelector('[data-side] [data-act="vm:kestrel:${id}"]').click()`)
+      await openRequests(page)
       await until(page, `document.querySelector('[data-step=${action}]:disabled')`)
     } finally { page.close() }
   }

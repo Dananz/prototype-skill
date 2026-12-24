@@ -361,6 +361,8 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   // 7. Remove, from the variant's own menu this time: it asks once, then the link is gone.
   page = await open('share-link/A?theme=light')
   await page.run(`document.querySelector('[data-act="vm:share-link:A"]')?.click()`)
+  await waitFor(page, '!!document.querySelector("[data-group=share]")', 'the variant menu has no Share group')
+  await click(page, '[data-group=share]')
   await waitFor(page, '!!document.querySelector("[data-shoot=ctx-share-link]")', 'the variant menu has no Share link… row')
   await click(page, '[data-shoot=ctx-share-link]')
   await waitFor(page, '!!document.querySelector("[data-link-what=variant]")', 'variant menu: no New link view')

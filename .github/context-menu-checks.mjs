@@ -2,7 +2,7 @@
 // (a count from the prototype's own, a note, one batch for Claude), a comment's row (delete takes it
 // back), the artboard's frame (Comment on this element, on the parent), and what must stay the
 // browser's: Shift + right-click, a field, selected text.
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { commentsKey } from './comments-key.mjs'
 
@@ -124,7 +124,7 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
       if (!await until(menu)) return 'right-click on the design opened no menu'
       const got = labels()
       for (const want of ['Comment on this element', 'Comment on the whole variant']) if (!got.some(l => l.startsWith(want))) return 'the artboard menu has no ' + want + ': ' + got.join(', ')
-      if (!got.some(l => l === 'Pick' || l.startsWith('Picked')) || !menu().querySelector('[contenteditable=true][aria-label="Note for Pick #1"]')) return 'the artboard menu has no Pick for the variant: ' + got.join(', ')
+      if (!got.includes('Pick #1') || !menu().querySelector('[contenteditable=true][aria-label="Note for Pick #1"]')) return 'the artboard menu has no Pick for the variant: ' + got.join(', ')
       menu().querySelector('[data-shoot="ctx-comment-el"]').click()
       if (!await until(() => document.querySelector('[data-composer]'))) return 'Comment on this element opened no composer'
       return 'ok'
@@ -146,6 +146,127 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
     })()`)
     if (note !== 'ok') fail(`context menu: ${note}`)
   } finally { page.close() }
+
+  // A full variant menu on a short laptop and the same tree on a narrow phone.
+  // Include the optional state tools and history so an empty menu cannot pass the fit check.
+  const meta = join(app, 'src/protos/ctxfx/meta.ts')
+  const spec = JSON.parse(readFileSync(meta, 'utf8').split('export default')[1])
+  spec.states = [{ id: 'second', name: 'Second state', click: [] }]
+  spec.levels = { A: 2 }
+  writeFileSync(meta, 'export default ' + JSON.stringify(spec, null, 2) + '\n')
+  proto(['done', 'ctxfx'])
+  proto(['ask', '--to', 'ctxfx/A', 'Review the heading'])
+  for (const lang of ['en', 'he']) {
+    const url = `${local}ctxfx/A?tree=1&lang=${lang}`
+    const desktop = await openPage(url, { width: 1152, height: 620, init: "localStorage.setItem('proto-enter-sends', '1')" })
+    try {
+      const fit = await desktop.run(`(async () => {
+        ${helpers}
+        const row = () => document.querySelector('[data-tree-row="opt:ctxfx/A"]')
+        if (!await until(row)) return 'no tree row'
+        rc(row())
+        if (!await until(() => menu()?.querySelector('[data-group=view]'))) return 'no view group'
+        const m = menu()
+        if (m.scrollHeight > m.clientHeight || m.scrollWidth > m.clientWidth) return 'variant menu needs scrolling'
+        const visible = id => {
+          const b = m.querySelector('[data-shoot="' + id + '"]')
+          return b?.getClientRects().length && b.textContent.trim()
+        }
+        if (!['ctx-fav', 'vm-comment', 'ctx-link'].every(visible)) return 'missing quick command'
+        const initial = m.getBoundingClientRect()
+        const ask = m.querySelector('[data-group=ask]')
+        if (!ask || m.querySelector('[data-submenu]')) return 'expected closed request menu'
+        ask.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+        if (!await until(() => m.querySelector('[data-submenu=ask]'))) return 'hover did not open requests'
+        const closer = m.querySelector('[data-step=closer]'), bolder = m.querySelector('[data-step=bolder]')
+        if (!closer || !bolder || closer.getBoundingClientRect().bottom > bolder.getBoundingClientRect().top) return 'expected two stacked level actions'
+        const pick = m.querySelector('[data-send]'), more = m.querySelector('[data-request-extra=more]')
+        if (!pick || !more || pick.offsetWidth < m.clientWidth - 20 || more.getBoundingClientRect().top < pick.getBoundingClientRect().bottom) return 'expected a full-width pick above requests'
+        for (const [id, actions] of [['tree', ['ctx-select', 'ctx-aside']], ['share', ['ctx-share-link', 'ctx-share']]]) {
+          const button = m.querySelector('[data-group=' + id + ']')
+          if (!button) return 'missing group ' + id
+          button.click()
+          if (!await until(() => actions.every(visible))) return 'missing command in ' + id
+          if (m.querySelectorAll('[data-group][aria-expanded=true]').length !== 1) return 'more than one group open'
+          const r = m.querySelector('[data-submenu=' + id + ']').getBoundingClientRect()
+          if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) return 'clipped submenu ' + id
+          if (m.getBoundingClientRect().height !== initial.height || ('${lang}' === 'he' ? r.right > initial.left : r.left < initial.right)) return 'submenu moved or covered the parent'
+        }
+        m.querySelector('[data-group=view]').focus()
+        return 'ok'
+      })()`)
+      if (fit !== 'ok') fail(`variant menu (${lang}): ${fit}`)
+      await desktop.key(lang === 'he' ? 'ArrowLeft' : 'ArrowRight')
+      const view = await desktop.run(`(async () => {
+        ${helpers}
+        return await until(() => ['play', 'all', 'history'].every(id => menu()?.querySelector('[data-shoot=ctx-tool-' + id + ']')?.getClientRects().length))
+      })()`)
+      if (!view || !await desktop.run(`!!document.activeElement.closest('[data-submenu=view]') && !!document.querySelector('[data-submenu=view] [data-brief-open]')`)) fail(`variant menu (${lang}): missing view tools, focus or brief`)
+      await desktop.key('ArrowDown')
+      await desktop.key('Escape')
+      if (!await desktop.run(`document.activeElement?.dataset.group === 'view' && document.activeElement.ariaExpanded === 'false'`)) {
+        fail(`variant menu (${lang}): Escape should close just the group and return focus`)
+      }
+      const stable = await desktop.run(`(() => {
+        const note = document.querySelector('[data-context-menu] [data-pick-note]')
+        const more = document.querySelector('[data-context-menu] [data-request-extra=more]')
+        note.focus()
+        note.textContent = 'Keep the chart'
+        note.dispatchEvent(new Event('input', { bubbles: true }))
+        const y = more.getBoundingClientRect().top
+        more.focus()
+        return more.getBoundingClientRect().top === y
+      })()`)
+      if (!stable) fail(`variant menu (${lang}): moving focus out of the note shifted the request`)
+      await desktop.enter()
+      if (!await desktop.run(`document.querySelector('[data-context-menu] [contenteditable=true]') === document.activeElement && !document.activeElement.textContent && !document.querySelector('[data-context-menu] [data-send]')`)) {
+        fail(`variant menu (${lang}): Enter should open More like this without sending a pick`)
+      }
+      await desktop.key('Escape')
+      if (!await desktop.run(`document.querySelector('[data-context-menu] [data-pick-note]')?.textContent === 'Keep the chart' && document.activeElement.dataset.requestExtra === 'more'`)) {
+        fail(`variant menu (${lang}): going back lost the draft or keyboard focus`)
+      }
+    } finally { desktop.close() }
+
+    // At the phone breakpoint the docked tree can leave less than a menu's width on the stage.
+    const tablet = await openPage(url, { width: 640, height: 360, phone: true })
+    try {
+      const inside = await tablet.run(`(async () => {
+        ${helpers}
+        const trigger = () => document.querySelector('[data-strip] [data-decide-btn]')
+        if (!await until(trigger)) return false
+        trigger().click()
+        const last = () => document.querySelector('[data-pop-for=decide] [data-brief-open]')
+        if (!await until(last)) return false
+        last().focus()
+        const r = last().getBoundingClientRect()
+        return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.top >= 0
+      })()`)
+      if (!inside) fail(`variant menu (${lang}): Decision brief is unreachable on the short tablet`)
+    } finally { tablet.close() }
+
+    const phone = await openPage(url, { width: 320, height: 568, phone: true })
+    try {
+      const result = await phone.run(`(async () => {
+        ${helpers}
+        const tap = async sel => { if (!await until(() => document.querySelector(sel))) return false; document.querySelector(sel).click(); return true }
+        if (!await tap('[data-shoot=bar-title]') || !await tap('[data-shoot=tree-sheet] [data-act="vm:ctxfx:B"]')) return 'no tree action'
+        const sheet = () => document.querySelector('[data-decide-tiles]')
+        if (!await until(sheet)) return 'no decision sheet'
+        const box = sheet().parentElement
+        if (box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth) return 'sheet needs scrolling'
+        if ([...sheet().querySelectorAll('button')].some(b => b.offsetHeight < 44 || b.offsetWidth < 44)) return 'small touch target'
+        if (sheet().querySelector('[data-tile=pick]').offsetWidth < 290) return 'pick is not full-width'
+        if (!await tap('[data-group=ask]') || !await until(() => sheet().querySelector('[data-submenu=ask]'))) return 'no request page'
+        if (sheet().querySelector('[data-tile=pick]') || !sheet().querySelector('[data-tile=try-it]')) return 'request page did not replace the actions'
+        if (!await tap('[data-submenu-back]') || !await until(() => document.activeElement?.dataset.group === 'ask')) return 'did not return to the Ask button'
+        if (!await tap('[data-tile=comment]')) return 'no comment action'
+        if (!await until(() => location.pathname === '/ctxfx/B' && document.activeElement?.dataset.shoot === 'whole-input')) return 'did not focus a comment on B'
+        return 'ok'
+      })()`)
+      if (result !== 'ok') fail(`phone variant menu (${lang}): ${result}`)
+    } finally { phone.close() }
+  }
   proto(['archive', 'ctxfx'])
   console.log('\nOK: right-click menus open on rows, comments and the artboard, More variants sends its count and note, and the browser keeps Shift, fields and selections')
 }
