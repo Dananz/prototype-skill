@@ -4,11 +4,12 @@ import { rel, scaleOf, seeThrough, zoomOf } from '../comments/dom'
 import { Glide } from '../comments/inspect'
 import { follow } from '../comments/follow'
 import type { Box } from '../comments/types'
-import { portaled, uiBox } from '../portals'
+import { portaled } from '../portals'
 import { listen } from '../quiet'
 import { Ph } from '../tree/row'
 import { rtl, t } from '../i18n'
 import { useCatalog, type Token } from './data'
+import { propertyRow, usePanel } from './panel'
 import { Swatch } from './colors'
 
 const round = (n: number) => Math.round(n * 10) / 10
@@ -89,7 +90,7 @@ function Overlay({ data, highlight }: { data: Reading; highlight: number }) {
 }
 
 function Readout({ data, tokens, highlight }: { data: Reading; tokens: Token[]; highlight(i: number): void }) {
-  const rows = (labels: string[], values: string[]) => labels.map((label, i) => <div key={label} className="flex items-start justify-between gap-4">
+  const rows = (labels: string[], values: string[]) => labels.map((label, i) => <div key={label} dir="ltr" className={propertyRow}>
     <span className="shrink-0 text-zinc-500">{label}</span><span dir="ltr" className="min-w-0 truncate font-medium" title={values[i]}>{values[i]}</span>
   </div>)
   const diagram = (i: number) => <div key={i} dir="ltr" className="relative rounded-md p-[18px] text-center text-[10px] tabular-nums outline-1 outline-black/10 hover:outline-sky-600"
@@ -99,7 +100,7 @@ function Readout({ data, tokens, highlight }: { data: Reading; tokens: Token[]; 
     {data.edges[i]?.map((n, j) => <span key={j} className={'absolute ' + ['top-0.5 left-1/2 -translate-x-1/2', 'right-1 top-1/2 -translate-y-1/2', 'bottom-0.5 left-1/2 -translate-x-1/2', 'left-1 top-1/2 -translate-y-1/2'][j]}>{round(n)}</span>)}
     {i < 3 ? diagram(i + 1) : <b className="text-xs">{data.content.join(' × ')}</b>}
   </div>
-  return <div className="divide-y divide-zinc-500/15 text-xs [&>section]:space-y-1.5 [&>section]:px-4 [&>section]:py-3 [&_h3]:mb-2 [&_h3]:font-semibold">
+  return <div className="divide-y divide-zinc-500/15 text-xs [&>section]:space-y-1.5 [&>section]:px-4 [&>section]:py-3 [&_h3]:mb-2 [&_h3]:text-start [&_h3]:font-semibold">
     <section onPointerLeave={() => highlight(-1)} onBlur={() => highlight(-1)}><h3>{t('Box model')}</h3>{diagram(0)}</section>
     <section><h3>{t('Layout and spacing')}</h3>
       {rows([t('Size'), t('Display'), t('Gap'), t('Padding'), t('Margin'), t('Radius')], [data.width + ' × ' + data.height, ...data.layout])}
@@ -107,17 +108,19 @@ function Readout({ data, tokens, highlight }: { data: Reading; tokens: Token[]; 
     <section><h3>{t('Typography')}</h3>{rows([t('Font'), t('Font size'), t('Font weight'), t('Line height'), t('Letter spacing')], data.type)}</section>
     <section><h3>{t('Colors and tokens')}</h3>{[t('Text'), t('Background'), t('Border')].map((label, i) => {
       const value = data.colors[i]
-      return value && <div key={label} className="flex justify-between gap-3"><span className="text-zinc-500">{label}</span><Swatch value={value} tokens={tokens} /></div>
+      return value && <div key={label} dir="ltr" className={propertyRow}><span className="text-zinc-500">{label}</span><Swatch value={value} tokens={tokens} /></div>
     })}</section>
   </div>
 }
 
-function Inspector({ mount, layer, id, close }: { mount(): HTMLElement | null; layer: HTMLElement; id: string; close(): void }) {
+function Inspector({ open, exited, mount, layer, id, close }: { open: boolean; exited(): void; mount(): HTMLElement | null; layer: HTMLElement; id: string; close(): void }) {
+  const ref = usePanel(open, exited)
   const [data, show] = useState<Reading | null>(null)
   const [highlight, mark] = useState(-1)
   const { apps } = useCatalog(true)
   const tokens = id ? apps?.find(a => a.entries.some(e => e.id === id))?.tokens : apps?.flatMap(a => a.tokens)
   useEffect(() => {
+    if (!open) return
     let fixed: Element | null = null, hover: Element | null = null, last = '', doc: Document | undefined
     let controller = new AbortController()
     const event = (e: MouseEvent) => {
@@ -158,11 +161,13 @@ function Inspector({ mount, layer, id, close }: { mount(): HTMLElement | null; l
       },
     })
     return () => { controller.abort(); follower.stop() }
-  }, [mount, layer])
+  }, [mount, layer, open])
   const avoid = data && (rtl ? data.box.x < 330 : data.box.x + data.box.w > innerWidth - 330)
+  const above = data && data.box.y > innerHeight / 2
   return <>
-    {data && <div dir="ltr"><Overlay data={data} highlight={highlight} /></div>}
-    <aside data-inspect-panel className={'pointer-events-auto absolute z-30 max-h-[calc(100dvh-102px)] w-[292px] overflow-auto overscroll-contain rounded-2xl border border-zinc-500/20 bg-[var(--desk-card)] text-zinc-900 shadow-xl dark:text-white max-sm:inset-x-2 max-sm:w-auto max-sm:max-h-[38dvh] sm:top-[76px] ' + (avoid ? 'sm:start-4 ' : 'sm:end-4 ') + (data && data.box.y > innerHeight / 2 ? 'max-sm:top-2' : 'max-sm:bottom-2')}>
+    {open && data && <div dir="ltr"><Overlay data={data} highlight={highlight} /></div>}
+    <div data-catalog-shade inert={!open} className="absolute inset-0 bg-black/5 sm:hidden dark:bg-black/15" />
+    <aside ref={ref} inert={!open} data-inspect-panel data-above={above || undefined} className={'pointer-events-auto absolute z-30 max-h-[calc(100dvh-102px)] w-[292px] overflow-auto overscroll-contain border-zinc-500/20 bg-[var(--desk-card)] text-zinc-900 shadow-xl dark:text-white max-sm:left-0 max-sm:w-full max-sm:max-h-[32dvh] sm:top-[76px] sm:rounded-2xl sm:border ' + (avoid ? 'sm:start-4 ' : 'sm:end-4 ') + (above ? 'max-sm:top-0 max-sm:rounded-b-2xl max-sm:border-b' : 'max-sm:bottom-0 max-sm:rounded-t-2xl max-sm:border-t')}>
       <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-zinc-500/15 bg-[var(--desk-card)] ps-4 pe-2 py-2">
         <h2 className="text-sm font-semibold">{t('Inspect')}</h2><bdi className="text-xs text-sky-600">{data?.tag}</bdi>
         <button onClick={close} title={t('Exit Inspect')} aria-label={t('Exit Inspect')} className="ms-auto grid size-7 place-items-center rounded-lg hover:bg-zinc-500/10"><Ph name="x" /></button>
@@ -172,12 +177,24 @@ function Inspector({ mount, layer, id, close }: { mount(): HTMLElement | null; l
   </>
 }
 
-export function mountInspector(mount: () => HTMLElement | null, id: string, close: () => void) {
+// Keep the same root during exit so another toggle can reverse the slide.
+// The zone supplies the live phone bar inset, including its folded height.
+export function createInspector(zone: HTMLElement, mount: () => HTMLElement | null, close: () => void) {
   const layer = document.createElement('div')
   layer.dataset.liveInspect = ''
-  layer.className = 'pointer-events-none fixed inset-0 z-[300] overflow-hidden'
-  uiBox().append(layer)
-  const root = createRoot(layer)
-  root.render(<Inspector mount={mount} layer={layer} id={id} close={close} />)
-  return () => { root.unmount(); layer.remove() }
+  layer.className = 'pointer-events-none fixed inset-0 z-[300] overflow-hidden max-sm:bottom-[var(--stage-b,var(--pill-h,0px))]'
+  let root: ReturnType<typeof createRoot> | undefined
+  let open = false
+  const exited = () => {
+    if (open) return
+    root?.unmount()
+    root = undefined
+    layer.remove()
+  }
+  return (id: string | null) => {
+    open = id !== null
+    if (!root && !open) return
+    if (!root) { zone.append(layer); root = createRoot(layer) }
+    root.render(<Inspector open={open} exited={exited} mount={mount} layer={layer} id={id ?? ''} close={close} />)
+  }
 }

@@ -63,10 +63,12 @@ export default function Overview() {
     for (let n = 0; n < 140; n++) { if (await page.run(expr)) return; await wait(80) }
     fail(`catalog: ${expr} at ${await page.run('location.pathname+" "+document.body.innerText.slice(0,700)')} ${page.errors().slice(-3)}`)
   }
-  for (const mode of ['desktop', 'phone', 'dark', 'he']) {
-    const phone = mode === 'phone'
-    const page = await openPage(`${local}releases/A?theme=${mode === 'dark' ? 'dark' : 'light'}&lang=${mode === 'he' ? 'he' : 'en'}`, {
-      classic: false, errors: true, ...(phone ? { width: 390, height: 844, phone } : { width: 1360, height: 860 }),
+  for (const mode of ['desktop', 'phone', 'dark', 'he', 'phone-he', 'phone-dark']) {
+    const phone = mode.startsWith('phone'), he = mode.includes('he'), dark = mode.includes('dark')
+    // Exercise reduced motion on both sizes while checking the dark surfaces.
+    const reduced = dark
+    const page = await openPage(`${local}releases/A?theme=${dark ? 'dark' : 'light'}&lang=${he ? 'he' : 'en'}`, {
+      classic: false, errors: true, args: reduced ? ['--force-prefers-reduced-motion'] : [], ...(phone ? { width: 390, height: 844, phone } : { width: 1360, height: 860 }),
     })
     try {
       const click = async sel => {
@@ -86,10 +88,42 @@ export default function Overview() {
         await until(page, expr)
         return page.run(expr)
       }
+      // Record browser transitions as they start, even if CDP returns after a short exit.
+      if (!before && !await page.run(`(() => {
+        window.panelMotion = []
+        document.addEventListener('transitionrun', e => {
+          const el = e.target
+          if (!el.matches('[data-catalog-details], [data-inspect-panel], [data-catalog-shade]')) return
+          const animation = el.getAnimations().find(a => a.transitionProperty === e.propertyName)
+          const frame = animation?.effect.getKeyframes().at(el.inert ? -1 : 0)
+          panelMotion.push([el.inert, e.propertyName, frame?.translate])
+        })
+        return matchMedia('(prefers-reduced-motion: reduce)').matches === ${reduced}
+      })()`)) fail('catalog motion preference: ' + mode)
+      const motion = async (selector, toggle, opening) => {
+        await page.run('panelMotion.length = 0')
+        await toggle()
+        await until(page, opening
+          ? `document.querySelector('${selector}:not([inert])')?.getAnimations().length === 0`
+          : `!document.querySelector('${selector}')`)
+        const events = await page.run('panelMotion')
+        const details = selector === '[data-catalog-details]'
+        const slide = details && !phone ? (he ? 'margin-left' : 'margin-right') : 'translate'
+        const offset = phone ? (details ? '-100%' : '0px 100%') : (he ? '-32px' : '32px')
+        const moved = events.some(([out, prop, from]) => out !== opening && prop === slide && (slide !== 'translate' || from === offset))
+        const fades = events.filter(([out, prop]) => out !== opening && prop === 'opacity').length
+        if (reduced ? events.length : !moved || fades < (phone ? 2 : 1)) fail(`${mode} ${selector} open=${opening}: ${JSON.stringify(events)}`)
+      }
+      const aligned = async selector => {
+        if (!await page.run(`(() => {
+          const panel = document.querySelector('${selector}')
+          const rows = [...panel.querySelectorAll('section > [dir=ltr]:not(.relative), section:last-child button')]
+          return rows.length >= 4 && rows.every(el => getComputedStyle(el).textAlign === 'left') &&
+            [...panel.querySelectorAll('h3')].every(el => getComputedStyle(el).direction === '${he ? 'rtl' : 'ltr'}' && getComputedStyle(el).textAlign === 'start')
+        })()`)) fail(mode + ' code alignment: ' + selector)
+      }
       const inspect = async kind => {
-        await page.key('i')
-        await until(page, '!!document.querySelector("[data-inspect-panel]")')
-        await wait(250)
+        await motion('[data-inspect-panel]', () => page.key('i'), true)
         await page.press(...await center('[data-publish]'))
         await page.hover(...await center('[data-review]'))
         await until(page, `document.querySelector('[data-inspect-panel]')?.innerText.includes('--color-brand') && [...document.querySelectorAll('[data-guide]')].some(e => e.innerText === '12 px')`)
@@ -105,15 +139,24 @@ export default function Overview() {
           })()`)
           if (blocked) fail('Inspect captured a non-design overlay')
         }
+        await aligned('[data-inspect-panel]')
+        if (phone && !await page.run(`(() => {
+          const rect = document.querySelector('[data-inspect-panel]').getBoundingClientRect()
+          return rect.left === 0 && rect.right === innerWidth && rect.bottom <= document.querySelector('[data-layers]').getBoundingClientRect().bottom
+        })()`)) fail('Inspect overlaps phone controls')
         await shot('inspect-' + kind)
-        await page.key('Escape')
-        await until(page, '!document.querySelector("[data-inspect-panel]")')
+        await motion('[data-inspect-panel]', () => page.key('Escape'), false)
       }
       if (!phone && !before) await inspect('prototype')
       if (phone) await click('[data-act="phone-tree"]')
       await shot(before ? 'before' : 'after')
       if (before) continue
       const side = phone ? '[data-tree-touch] ' : '[data-tree-side] '
+      if (phone && !await page.run(`(() => {
+        const grip = document.querySelector('[data-sheet-grip]'), strip = document.querySelector('[data-tree-touch] [data-catalog-strip]')
+        return getComputedStyle(grip).backgroundColor === getComputedStyle(strip).backgroundColor &&
+          grip.getBoundingClientRect().bottom === strip.getBoundingClientRect().top
+      })()`)) fail(mode + ' sheet surface')
       await click(side + '[data-catalog-tab="catalog"]')
       await until(page, `!!document.querySelector('${side}[data-component="ReleaseCard"]')`)
       await shot('catalog')
@@ -137,9 +180,34 @@ export default function Overview() {
         await shot('menu')
         await click('[data-pill-menu]')
         await wait(350)
-        await click('[data-details-toggle]')
-        await until(page, 'document.querySelector("[data-catalog-details]")?.innerText.includes("--radius-card")')
-        await shot('details')
+      }
+      const toggleDetails = async () => page.press(...await center('[data-details-toggle]'))
+      if (!phone) {
+        await until(page, 'document.querySelector("[data-catalog-details]")?.getAnimations().length === 0')
+        await motion('[data-catalog-details]', toggleDetails, false)
+      }
+      await motion('[data-catalog-details]', toggleDetails, true)
+      await until(page, 'document.querySelector("[data-catalog-details]")?.innerText.includes("--radius-card")')
+      await aligned('[data-catalog-details]')
+      if (!await page.run(`(() => {
+        const panel = document.querySelector('[data-catalog-details]')
+        const rows = [...panel.querySelectorAll('section:nth-last-child(2) > div > *, section:last-child button')]
+        const rect = panel.getBoundingClientRect()
+        return rows.length >= 5 && new Set(rows.map(el => el.getBoundingClientRect().left)).size === 1 &&
+          (!${phone} || (rect.left === 0 && rect.bottom <= document.querySelector('[data-layers]').getBoundingClientRect().bottom))
+      })()`)) fail(mode + ' token and path geometry')
+      await shot('details')
+      if (!reduced) {
+        // Reopen during exit. The very same panel should remain usable.
+        await page.run('window.firstPanel = document.querySelector("[data-catalog-details]")')
+        await toggleDetails()
+        await until(page, 'firstPanel.inert')
+        await toggleDetails()
+        await until(page, 'firstPanel.isConnected && !firstPanel.inert && !firstPanel.getAnimations().length')
+      }
+      if (phone) {
+        await motion('[data-catalog-details]', toggleDetails, false)
+        await inspect('component')
         continue
       }
       await until(page, `document.querySelector('[data-weight]')?.innerText.includes('KB') && document.querySelector('[data-catalog-details]')?.innerText.includes('releases/A.tsx')`)

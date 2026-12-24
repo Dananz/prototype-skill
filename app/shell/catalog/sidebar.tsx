@@ -24,7 +24,7 @@ export function Sidebar({ place, go, hide, children }: { place: string; hide?():
   const n = on && apps ? apps.reduce((s, a) => s + a.entries.length, 0) : count
   const rows = current?.entries.filter(e => (filter === 'all' || e.status === filter) && e.name.toLowerCase().includes(search.trim().toLowerCase()))
   return <>
-    <div data-catalog-strip className="flex h-10 shrink-0 items-stretch gap-px bg-zinc-100 px-1 pt-1 dark:bg-zinc-800">
+    <div data-catalog-strip className="flex h-10 shrink-0 items-stretch gap-px px-1 pt-1">
       {[false, true].map(c => {
         const label = c ? t('Component catalog') : t('Prototypes')
         return <button key={label} title={label} aria-label={label} aria-pressed={on === c} data-catalog-tab={c ? 'catalog' : 'tree'}

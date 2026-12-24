@@ -47,8 +47,8 @@ export function Swatch({ value, tokens }: { value: string; tokens: Token[] }) {
   const hex = colorValue(value)
   const match = tokens.filter(t => t.kind === 'color' && colorValue(t.value) === hex)
   const token = match.find(t => !!t.dark === document.documentElement.classList.contains('dark')) ?? match[0]
-  return <span dir="ltr" className="inline-flex min-w-0 items-center gap-2 text-xs tabular-nums">
+  return <span dir="ltr" className="flex min-w-0 items-center gap-2 text-left text-xs tabular-nums">
     <span className="size-4 shrink-0 rounded-[5px] border border-zinc-500/25" style={{ backgroundColor: value }} />
-    <span className="min-w-0 break-all">{token && <span className="me-1.5 font-medium">{token.name}</span>}<span className="text-zinc-500">{hex}</span></span>
+    <span className="flex min-w-0 flex-wrap gap-x-1.5">{token && <span className="break-all font-medium">{token.name}</span>}<span className="whitespace-nowrap text-zinc-500">{hex}</span></span>
   </span>
 }

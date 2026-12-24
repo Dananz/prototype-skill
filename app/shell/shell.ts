@@ -1,6 +1,6 @@
 import { componentId, componentSubject, prefix } from './catalog/data'
 import { mountComponent } from './catalog/stage'
-import { mountInspector } from './catalog/inspect'
+import { createInspector } from './catalog/inspect'
 // The session shell: a switcher whose dropdown is the session in columns (a prototype built from
 // another one's variant comes after that variant), a sidebar with the same columns stacked, the
 // variant your requests change on top, edge arrows, focus mode with a growing dock, and a
@@ -2843,6 +2843,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (!e.isTrusted && (e.target as Element).closest('[data-mount]')) return
     const el = (e.target as Element).closest<HTMLElement>('[data-act]')
     if (!el) {
+      if (inspecting && layer?.component && !deskMq.matches && (e.target as Element).closest('[data-details-toggle]')) setInspect(false)
       // Picking an element to tag in a menu's note: the click is the pick, and the menu waits for it.
       if (st.open && !(e.target as Element).closest('[data-pop]') && !comments.store.get().wholeTag) { st.open = null; render() }
       return
@@ -3660,19 +3661,19 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     setInspect(!inspecting)
     return true
   }
-  let stopInspector: (() => void) | null = null
+  const showInspector = createInspector(zone, toolHost, () => setInspect(false))
   function setInspect(on: boolean, redraw = true) {
     if (on && !commentHost()) return
-    stopInspector?.()
-    stopInspector = null
     inspecting = false
     if (on) {
       comments.sketch.stop()
       comments.copy.off()
       comments.act.close()
+      // On narrow stages the drawer would cover the elements being measured.
+      if (layer?.component && !deskMq.matches) layer.el.querySelector<HTMLButtonElement>('[data-details-toggle][aria-expanded=true]')?.click()
       inspecting = true
-      stopInspector = mountInspector(toolHost, catalogId(), () => setInspect(false))
     }
+    showInspector(on ? catalogId() : null)
     root.toggleAttribute('data-inspecting', inspecting)
     if (redraw) render()
   }
