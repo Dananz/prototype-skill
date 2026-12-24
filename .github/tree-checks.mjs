@@ -34,6 +34,10 @@ export async function treeChecks({ proto, app, local, openPage, fail }) {
     for (const end = Date.now() + 6000; Date.now() < end; await wait(50)) if (await page.run(expression)) return
     fail(`tree: ${why} (timed out: ${expression})`)
   }
+  const openTreeCommands = async page => {
+    await until(page, `!!document.querySelector('[data-group=tree], [data-shoot=ctx-select]')`, 'missing tree commands')
+    await page.run(`document.querySelector('[data-group=tree]')?.click()`)
+  }
   const metaFile = slug => join(app, 'src', 'protos', slug, 'meta.ts')
   const editMeta = (slug, fn) => { const text = readFileSync(metaFile(slug), 'utf8'), m = JSON.parse(text.replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, '')); writeFileSync(metaFile(slug), `export default ${JSON.stringify(fn(m), null, 2)}\n`) }
   const design = screens => { mkdirSync(join(app, 'src', 'designs', 'acme'), { recursive: true }); writeFileSync(join(app, 'src', 'designs', 'acme', 'design.ts'), `export default ${JSON.stringify({ title: 'Acme', created: '2026-10-30T10:00:00Z', from: 'thome/C', flows: [{ name: 'Main', screens }] })}\n`) }
@@ -193,12 +197,14 @@ export async function treeChecks({ proto, app, local, openPage, fail }) {
     await until(page, `!document.querySelector('[data-tree-row="opt:tlogo/A"]')`, 'the caret should fold them away again, and take them off the page')
     // By hand: the row's menu sets the chain aside, the shelf opens to show it, and the menu brings it back.
     await page.run(`document.querySelector('[data-tree-row="exp:tlogo"] [data-act="vm:tlogo:B"]').click()`)
-    await until(page, `[...document.querySelectorAll('[role=menuitem]')].some(b => /Set aside/.test(b.textContent))`, 'the row menu should offer Set aside')
-    await page.run(`[...document.querySelectorAll('[role=menuitem]')].find(b => /Set aside/.test(b.textContent)).click()`)
+    await openTreeCommands(page)
+    await until(page, `document.querySelector('[data-shoot=ctx-aside]')?.textContent === 'Set aside'`, 'the row menu should offer Set aside')
+    await page.run(`document.querySelector('[data-shoot=ctx-aside]').click()`)
     await until(page, `!!document.querySelector('[data-tree-shelf] [data-tree-row="exp:tlogo"]') && !document.querySelector('[data-tree-decided] [data-tree-row="exp:tlogo"]')`, 'Set aside should move it to the shelf, shown there while it is on screen')
     await page.run(`document.querySelector('[data-tree-shelf] [data-act^="vm:"]').click()`)
-    await until(page, `[...document.querySelectorAll('[role=menuitem]')].some(b => /Bring back/.test(b.textContent))`, 'on the shelf the menu should offer Bring back')
-    await page.run(`[...document.querySelectorAll('[role=menuitem]')].find(b => /Bring back/.test(b.textContent)).click()`)
+    await openTreeCommands(page)
+    await until(page, `document.querySelector('[data-shoot=ctx-aside]')?.textContent === 'Bring back'`, 'the row menu should offer Bring back')
+    await page.run(`document.querySelector('[data-shoot=ctx-aside]').click()`)
     await until(page, `!!document.querySelector('[data-tree-decided] [data-tree-row="exp:tlogo"]')`, 'Bring back should return it to the tree')
     await page.run(`history.pushState(null, '', '/'); dispatchEvent(new PopStateEvent('popstate'))`)
     await page.run(`document.querySelector('[data-bar] [data-act="open:more"]')?.click()`)
@@ -299,6 +305,7 @@ export async function treeChecks({ proto, app, local, openPage, fail }) {
     // The row's own menu starts a selection too.
     await until(page, `!!document.querySelector('[data-tree-row="opt:tcta-copy/A"] [data-act^="vm:"]')`, 'back on this conversation the row should be there')
     await page.run(`document.querySelector('[data-tree-row="opt:tcta-copy/A"] [data-act^="vm:"]').click()`)
+    await openTreeCommands(page)
     await until(page, `!!document.querySelector('[data-shoot="ctx-select"]')`, 'the row menu should offer Select')
     await page.run(`document.querySelector('[data-shoot="ctx-select"]').click()`)
     await until(page, `${chosen} === 'opt:tcta-copy/A,opt:tcta-copy/B'`, 'Select should choose the row, and the row on screen')

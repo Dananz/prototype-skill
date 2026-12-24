@@ -27,6 +27,15 @@ jobs:
         run: node .github/comment-images-unit-checks.mjs
       - name: One app per project
         run: node --test .github/project-checks.mjs
+      # The first Chrome launch on a fresh runner can outlast both the daemon and
+      # stills startup deadlines. Check it once before the parallel browser tests.
+      - name: Verify cold Chrome startup
+        shell: bash
+        run: |
+          profile=$(mktemp -d)
+          trap 'rm -rf -- "$profile"' EXIT
+          timeout -k 5s 35s "${CHROME:-google-chrome}" --headless=new --no-first-run --no-default-browser-check \
+            --user-data-dir="$profile" --dump-dom 'data:text/html,<title>ready</title>' | grep -F '<title>ready</title>'
       - name: Designs
         run: node --test .github/design-checks.mjs .github/tree-unit-checks.mjs .github/icons-unit-checks.mjs .github/designs-unit-checks.mjs .github/stills-unit-checks.mjs .github/snap-unit-checks.mjs .github/where-unit-checks.mjs
       - name: Theme merge

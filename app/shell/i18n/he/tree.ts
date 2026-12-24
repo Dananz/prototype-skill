@@ -8,6 +8,8 @@ export default {
   '1 selected': 'נבחר אחד',
   '{n} selected': '{n} נבחרו',
   'Select': 'בחר',
+  'Select in tree': 'סמן בעץ',
+  '{mod} click': '{mod} ולחיצה',
   'Copy links': 'העתק קישורים',
   'Copy IDs': 'העתק מזהים',
   'Clear selection': 'נקה בחירה',

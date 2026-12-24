@@ -26,7 +26,7 @@ import { describe as describeComment } from './comments/dom'
 import type { Target } from './comments/types'
 import { plain as commentText } from './comments/ui'
 import { levelHtml, levelLabel } from './creativity'
-import { createComments, type MenuRow, type Subject } from './comments/index'
+import { createComments, type MenuRow, type Subject, type VariantCommand, type VariantMenu } from './comments/index'
 import { islandPrefs } from './comments/island-prefs'
 import { createMotion } from './motion/index'
 import { motion } from './motion/registry'
@@ -250,7 +250,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     focus: false,
     open: null as string | null,
     /** The variant whose options are open (from its row in the sidebar), and where. */
-    vmenu: null as { proto: string; variant: string; x: number; y: number; beside?: { left: number; right: number }; hint?: boolean; el?: HTMLElement; art?: boolean } | null,
+    vmenu: null as { proto: string; variant: string; x: number; y: number; beside?: { left: number; right: number }; el?: HTMLElement; art?: boolean } | null,
     /** The popover a variant's options opened from (the switcher), kept open under them. */
     under: null as string | null,
     /** The right-click menu of what is not a variant: where, and on what. */
@@ -3896,7 +3896,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const r = el?.closest('[data-side], [data-tree-side], [data-drawer]')?.getBoundingClientRect()
     return r && r.width ? { left: r.left, right: r.right } : undefined
   }
-  function openVmenu(proto: string, variant: string, x: number, y: number, more: { hint?: boolean; el?: HTMLElement; art?: boolean; beside?: { left: number; right: number } } = {}) {
+  function openVmenu(proto: string, variant: string, x: number, y: number, more: { el?: HTMLElement; art?: boolean; beside?: { left: number; right: number } } = {}) {
     st.vmenu = { proto, variant, x, y, ...more }
     st.under = st.open === 'switch' ? 'switch' : null
     st.open = 'vmenu'
@@ -3934,10 +3934,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     at: st.vmenu ? { x: st.vmenu.x, y: st.vmenu.y } : undefined, beside: st.vmenu?.beside,
     // Closing the options goes back to the switcher they opened from, still open.
     onClose: () => { if (st.open === 'vmenu') { st.open = st.under; st.under = null; render() } },
-    onComment: () => { const m = st.vmenu; st.under = null; if (m) commentWhole(m.proto, m.variant) },
-    hint: !!st.vmenu?.hint,
-    commentLabel: st.vmenu?.art ? t('Comment on the whole variant') : undefined,
-    ...vmenuRows(),
+    commands: vmenuRows(),
     })
   }
   /**
@@ -3994,11 +3991,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   }
   function openCtx(on: CtxOn, x: number, y: number, beside?: { left: number; right: number }) {
     st.ctx = null
-    if (on.kind === 'variant') return openVmenu(on.proto, on.variant, x, y, { hint: true, beside })
+    if (on.kind === 'variant') return openVmenu(on.proto, on.variant, x, y, { beside })
     if (on.kind === 'art') {
       const pl = st.place
       if (pl.view !== 'variant') return
-      return openVmenu(pl.proto, pl.variant, x, y, { hint: true, art: true, el: on.el })
+      return openVmenu(pl.proto, pl.variant, x, y, { art: true, el: on.el })
     }
     st.vmenu = null
     st.ctx = { x, y, beside, on }
@@ -4009,37 +4006,50 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const linkOf = (path: string) => `${(session.url || location.origin).replace(/\/$/, '')}${path}`
   const copyText = (text: string) => { void navigator.clipboard?.writeText(text) }
   /** The rows a variant's menu has beside its decisions, and on the artboard the ones about the element and the view. */
-  function vmenuRows(): { rows?: MenuRow[]; lead?: MenuRow[] } {
+  function vmenuRows(): VariantMenu | undefined {
     const m = st.vmenu, q = m && byId(m.proto), v = q?.variants.find(x => x.id === m?.variant)
-    if (!m || !q || !v) return {}
+    if (!m || !q || !v) return
     const here = st.place.view === 'variant' && st.place.proto === q.id && st.place.variant === v.id
     const fav = favOf(q, v.id)
-    const rows: MenuRow[] = [{ id: 'fav', label: fav ? t('Unfavorite') : t('Favorite'), icon: fav ? 'star-fill' : 'star', kbd: here ? 'S' : undefined, run: () => { void toggleFav(q.id, v.id) } }]
+    const commands: VariantMenu = { quick: [], groups: [], lead: [] }
+    const { quick, groups, lead } = commands
+    const comment = {
+      id: 'comment', label: m.art ? t('Comment on the whole variant') : t('Comment on this'), icon: 'chat-text', kbd: here ? 'Shift+C' : undefined,
+      run: () => { st.under = null; commentWhole(q.id, v.id) },
+    }
+    quick.push({ id: 'fav', label: fav ? t('Unfavorite') : t('Favorite'), icon: fav ? 'star-fill' : 'star', kbd: here ? 'S' : undefined, run: () => { void toggleFav(q.id, v.id) } })
     if (m.art) {
+      const rows: VariantCommand[] = []
       rows.push({ id: 'fit', label: frameOn() ? t('Zoom to fit') : t('Fit to the window'), icon: 'grow', run: () => setScale(0) })
       if (st.place.view === 'variant') rows.push({ id: 'focus', label: t('Focus mode'), icon: 'shrink', run: () => act('focus', '', '') })
       rows.push({ id: 'theme', label: st.dark ? t('Light theme') : t('Dark theme'), icon: st.dark ? 'sun' : 'moon', run: () => setTheme(!st.dark) })
+      groups.push({ id: 'view', label: t('View'), icon: 'eye', items: rows })
     } else {
-      if (!here) rows.push({ id: 'open', label: t('Open {v}', { v: variantRef(q, v.id) }), icon: 'right', run: () => go(keepIn(q, v.id)) })
+      const tools: VariantCommand[] = [], tree: VariantCommand[] = [], share: VariantCommand[] = []
+      if (!here) lead.push({ id: 'open', label: t('Open {v}', { v: variantRef(q, v.id) }), icon: 'right', run: () => go(keepIn(q, v.id)) })
       for (const t of TOOL_LIST.filter(t => toolOk(q, v.id, t))) {
-        rows.push({ id: `tool-${t}`, label: TOOLS[t].name, icon: TOOLS[t].icon, hint: toolDetail(q, v.id, t), on: here && st.place.view === 'variant' && st.place.tool === t, run: () => act('tool', q.id, v.id, t) })
+        tools.push({ id: `tool-${t}`, label: TOOLS[t].name, icon: TOOLS[t].icon, hint: toolDetail(q, v.id, t), on: here && st.place.view === 'variant' && st.place.tool === t, run: () => act('tool', q.id, v.id, t) })
       }
       // A chain moves to the shelf or back as one, by its root.
       let shelfRoot = q
       for (const seen = new Set([q.id]), up = (x: Proto) => x.from && byId(x.from.proto); ;) { const a = up(shelfRoot); if (!a || seen.has(a.id)) break; seen.add(a.id); shelfRoot = a }
       if (treeOn && treeMemory.loose.has(shelfRoot.id)) {
         const aside = treeMemory.settled.has(shelfRoot.id)
-        rows.push({ id: 'aside', label: aside ? t('Bring back') : t('Set aside'), icon: aside ? 'eye' : 'eyeoff', run: () => treeMemory.setAside(shelfRoot.id, aside ? 'active' : 'settled') })
+        tree.push({ id: 'aside', label: aside ? t('Bring back') : t('Set aside'), icon: aside ? 'eye' : 'eyeoff', run: () => treeMemory.setAside(shelfRoot.id, aside ? 'active' : 'settled') })
       }
-      if (treeOn) rows.push({ id: 'select', label: t('Select'), icon: 'check-simple', hint: `${MOD} click`, run: () => { if (!selection.has(`${q.id}/${v.id}`)) selection.toggle(`${q.id}/${v.id}`, st.place.view === 'variant' ? `${st.place.proto}/${st.place.variant}` : '') } })
-      rows.push({ id: 'share-link', label: t('Share link…'), icon: 'link-simple', run: () => act('share-link', q.id, v.id) })
-      rows.push({ id: 'share', label: t('Share screenshots'), icon: 'share', run: () => act('share', q.id, v.id) })
-      rows.push({ id: 'link', label: t('Copy link'), icon: 'link', run: () => copyText(linkOf(pathOf({ view: 'variant', proto: q.id, variant: v.id }))) })
+      if (treeOn) tree.push({ id: 'select', label: t('Select in tree'), icon: 'check-simple', hint: t('{mod} click', { mod: MOD }), run: () => { if (!selection.has(`${q.id}/${v.id}`)) selection.toggle(`${q.id}/${v.id}`, st.place.view === 'variant' ? `${st.place.proto}/${st.place.variant}` : '') } })
+      share.push({ id: 'share-link', label: t('Share link…'), icon: 'link-simple', run: () => act('share-link', q.id, v.id) })
+      share.push({ id: 'share', label: t('Share screenshots'), icon: 'share-stage', run: () => act('share', q.id, v.id) })
+      groups.push(
+        { id: 'view', label: t('View'), icon: 'eye', items: tools },
+        { id: 'tree', label: t('Organize'), icon: 'stack', items: tree },
+        { id: 'share', label: t('Share'), icon: 'share', items: share },
+      )
+      quick.push(comment, { id: 'link', label: t('Copy link'), icon: 'link-simple', run: () => copyText(linkOf(pathOf({ view: 'variant', proto: q.id, variant: v.id }))) })
     }
     const el = m.el
-    if (!m.art || !el) return { rows }
-    const lead: MenuRow[] = []
-    if (comments.inDesign(el)) {
+    if (!m.art) return commands
+    if (el && comments.inDesign(el)) {
       lead.push({ id: 'comment-el', label: t('Comment on this element'), icon: 'comment', run: () => { commentElement(el) } })
       const up = comments.parentOf(el)
       if (up) lead.push({ id: 'comment-up', label: t('Comment on the parent'), icon: 'up', run: () => commentElement(up) })
@@ -4047,7 +4057,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       if (text) lead.push({ id: 'copy-text', label: t('Copy text'), icon: 'copy', run: () => copyText(text) })
       if (optionsHost()?.contains(el)) lead.push({ id: 'options-el', label: t('Options for this element…'), icon: 'sparkle', run: () => { comments.copy.off(); comments.options.openOn(el) } })
     }
-    return { lead, rows }
+    lead.push(comment)
+    return commands
   }
   /** Comment on an element picked by a right-click: the panel (or the phone's list) opens around the new comment. */
   function commentElement(el: HTMLElement) {
