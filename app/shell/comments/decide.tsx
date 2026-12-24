@@ -11,7 +11,7 @@ import { useStore } from './store'
 import type { Action, Note } from './types'
 import { PLACEHOLDER, useTagField } from './tag-field'
 import { ACTION, Icon, PRIMARY, Pulse } from './ui'
-import { BROWSER_HINT, MenuRows, usePointerPlace, type Beside, type MenuRow } from './menu'
+import { BROWSER_HINT, usePointerPlace, type Beside } from './menu'
 import { rtl, t } from '../i18n'
 import { post } from '../transport'
 import { BriefView } from './brief-view'
@@ -30,13 +30,34 @@ const NOTE: Record<Ask, { title: (v: string) => string; hint: string; done: (v: 
   build: { title: v => t('Build {v}', { v }), hint: t('Optional: anything to know before building it'), done: v => t('Asked to build {v}', { v }) },
 }
 
-/** The phone's decide sheet with the project tree on: its tiles (Pick, the star, More like this, Build it,
- *  a comment, share) and the quiet line under them (copy link, Pick with a note), and Open when
- *  it is about a variant other than the one on screen (a tree row's ⋯). */
+/** Commands supplied by the shell. Only variant menus have header shortcuts and state tools. */
+type Command = { id: string; label: string; icon: string; kbd?: string; hint?: string; on?: boolean; run: () => void }
+export type VariantMenu = { quick: Command[]; lead: Command[]; tools: Command[]; rows: Command[] }
+
+const row = 'flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.05] disabled:opacity-50 dark:hover:bg-white/[.07] [@media(pointer:coarse)]:min-h-11'
+
+function Commands({ items, layout, onDone }: { items: Command[]; layout: keyof VariantMenu; onDone?: () => void }) {
+  const quick = layout === 'quick', tool = layout === 'tools'
+  const style = quick ? 'grid size-8 shrink-0 place-items-center rounded-lg hover:bg-zinc-900/[.05] dark:hover:bg-white/[.07] [@media(pointer:coarse)]:size-11'
+    : tool ? 'flex min-h-8 flex-auto items-center justify-center gap-1 rounded-lg px-0.5 text-[11.5px] hover:bg-zinc-900/[.05] dark:hover:bg-white/[.07] [@media(pointer:coarse)]:min-h-11'
+    : row
+  return <>{items.map(c => (
+    <button key={c.id} role={c.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={c.on}
+      data-shoot={c.id === 'comment' ? 'vm-comment' : `ctx-${c.id}`}
+      title={quick ? (c.kbd ? `${c.label} · ${c.kbd}` : c.label) : undefined}
+      onClick={() => { c.run(); onDone?.() }}
+      className={`${style} ${c.on ? 'bg-proto-primary-soft text-proto-primary-soft-fg' : c.icon === 'star-fill' ? 'text-amber-500' : 'text-zinc-700 dark:text-zinc-200'}`}>
+      <Icon name={c.icon} className={tool ? 'size-3.5' : 'size-4'} />
+      <span className={quick ? 'sr-only' : tool ? '' : 'flex-1'}>{c.label}</span>
+      {!quick && (c.kbd || c.hint) && <span dir="auto" className="shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">{c.kbd ?? c.hint}</span>}
+    </button>
+  ))}</>
+}
+
+/** The phone sheet can target the open variant or a different row in the tree. */
 export type Tiles = { fav: boolean; comments: number; onFav: () => void; onComment: () => void; onShare: () => void; onLink: () => void; onOpen?: () => void; onSelect?: () => void }
 
-export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, commentLabel, tiles }: { subject: Subject; sheet?: boolean; onDone?: () => void; onComment?: () => void; rows?: MenuRow[]; lead?: MenuRow[]; commentLabel?: string; tiles?: Tiles }) {
-  const labelComment = commentLabel ?? t('Comment on this')
+export function Decide({ subject, sheet = false, onDone, commands, tiles }: { subject: Subject; sheet?: boolean; onDone?: () => void; commands?: VariantMenu; tiles?: Tiles }) {
   const agent = useAgentName()
   const { store, act, sketch, host } = useCtx()
   const state = useStore(store)
@@ -106,24 +127,38 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
     const tId = window.setTimeout(() => { setSaid(null); onDone?.() }, 1800)
     return () => clearTimeout(tId)
   }, [said]) // eslint-disable-line react-hooks/exhaustive-deps
-  // As a card, the note takes the focus (a pick is chosen already), so P then ⌘↩ picks; the arrows move between the rows.
-  useLayoutEffect(() => { if (!sheet && !ask && !said) menu.current?.querySelector<HTMLElement>('[contenteditable=true], [role=menuitem]')?.focus({ preventScroll: true }) }, [sheet, ask, said])
+  // Context menus start on Comment. From Decide the note takes focus, so P then Mod+Enter picks.
+  useLayoutEffect(() => {
+    if (!sheet && !ask && !said) {
+      menu.current?.querySelector<HTMLElement>('[data-shoot=ctx-comment-el], [data-shoot=vm-comment], [contenteditable=true], [data-undo-pick]')?.focus({ preventScroll: true })
+    }
+  }, [sheet, ask, said])
   // Asked for a note, the cursor goes in its box.
   useLayoutEffect(() => { if (ask && !(sheet && tiles)) field.focus() }, [ask]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Enter on a button activates that button, even with the Enter-to-send preference.
+  const sendKey = (e: KeyboardEvent) => isSendKey(e) && ((e.target as HTMLElement).isContentEditable || e.metaKey || e.ctrlKey)
   const arrows = (e: KeyboardEvent) => {
-    if (isSendKey(e) && choice && !(e.target as HTMLElement).closest('[data-shoot=vm-comment]')) { e.preventDefault(); void send(choice, field.read()); return }
-    if ((e.target as HTMLElement).isContentEditable) return
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    if (choice && sendKey(e)) { e.preventDefault(); void send(choice, field.read()); return }
+    const target = e.target as HTMLElement
+    if (target.isContentEditable) return
+    const across = e.key === 'ArrowLeft' || e.key === 'ArrowRight'
+    if (!across && !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+    // Left and right stay in one strip. Up and down reach every command in reading order.
+    const group = across ? target.closest('[data-command-strip]') : menu.current
+    if (!group) return
+    const items = [...group.querySelectorAll<HTMLElement>('button[role^=menuitem]:not([disabled]), [data-send]:not([disabled])')]
+    if (!items.length) return
     e.preventDefault()
-    const items = [...menu.current!.querySelectorAll<HTMLElement>('[role=menuitem]:not([disabled]), [role=menuitemradio]:not([disabled])')], i = items.indexOf(document.activeElement as HTMLElement)
-    items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+    const forward = across ? (e.key === 'ArrowRight') !== rtl : e.key === 'ArrowDown'
+    const next = (items.indexOf(target) + (forward ? 1 : -1) + items.length) % items.length
+    items[e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : next].focus()
   }
   // In the note, Esc goes back to the choices instead of closing everything, and ⌘↩ sends.
   const keys = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!sending.current) { setAsk(null); field.clear(); setError('') } }
-    else if (isSendKey(e) && ask) { e.preventDefault(); void send(ask, field.read()) }
+    else if (ask && sendKey(e)) { e.preventDefault(); void send(ask, field.read()) }
   }
-  const status = <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-zinc-500"><Pulse on={listening} className="size-1.5" /><span className="truncate">{listening ? t('{agent} is listening', { agent }) : t('{agent} sees this on its next turn', { agent })}</span></span>
+  const status = <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400"><Pulse on={listening} className="size-1.5" /><span className="truncate">{listening ? t('{agent} is listening', { agent }) : t('{agent} sees this on its next turn', { agent })}</span></span>
   const oops = error && <p role="alert" className="mt-2 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300">{error}</p>
 
   if (said) return (
@@ -159,7 +194,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
         <Icon name={ACTION[ask].icon} className="size-3.5 text-zinc-400" />
         <span className="text-[13px] font-semibold">{noteFor(ask).title(v)}</span>
       </div>
-      <div {...field.props} data-placeholder={noteFor(ask).hint} aria-label={t('Note for {action}', { action: noteFor(ask).title(v) })}
+      <div {...field.props} dir={rtl && field.empty ? 'rtl' : 'auto'} data-placeholder={noteFor(ask).hint} aria-label={t('Note for {action}', { action: noteFor(ask).title(v) })}
         className={`block max-h-40 min-h-[76px] w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-zinc-900/[.04] px-3 py-2 text-[13px] leading-5 outline-none ring-1 ring-inset ring-transparent focus:ring-proto-primary-ring dark:bg-white/[.06] [@media(pointer:coarse)]:text-base ${PLACEHOLDER}`} />
       {field.pictures}{field.menu}
       {oops}
@@ -180,16 +215,17 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
     if (here) go(); else { host.go(subject.proto, subject.variant); requestAnimationFrame(() => requestAnimationFrame(go)) }
     onDone?.()
   }
+  const extra = `${row} w-full [overflow-wrap:anywhere] ${sheet ? 'min-h-11!' : ''}`
   const sketchRow = (
     <button role={sheet ? undefined : 'menuitem'} data-request-extra="sketch" disabled={busy} onClick={openSketch}
       title={t('Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant', { agent })}
-      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
+      className={extra}>
       <Icon name="sketch" className="size-4" /><span className="flex-1">{sketchLabel}</span>
       {pending('sketch') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>
   )
 
-  const extras = <div className="mt-2 border-t border-black/[.06] pt-1.5 dark:border-white/10">
+  const extras = <div className="mt-1 border-t border-black/[.06] pt-1 dark:border-white/10">
     {(['try-it', 'copy-options'] as const).map(a => {
       const ready = a === 'try-it' ? subject.hints : subject.copy
       const waiting = pending(a)
@@ -197,14 +233,14 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       const label = ready ? (a === 'try-it' ? t('Try it') : t('Copy options')) : a === 'try-it' ? t('Needs explanation') : t('Generate copy options')
       return <button key={a} role={sheet ? undefined : 'menuitem'} data-request-extra={a} disabled={busy || waiting || ready}
         onClick={() => { field.clear(); setError(''); setAsk(a) }}
-        className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
+        className={extra}>
         <Icon name={ready && a === 'try-it' ? 'key' : ACTION[a].icon} className="size-4" /><span className="flex-1">{label}</span>
         {(ready || waiting) && <span className="text-xs text-zinc-500">{ready ? t('Ready') : t('Requested')}</span>}
       </button>
     })}
     <button role={sheet ? undefined : 'menuitem'} data-request-extra="unslop" disabled={busy || !!pending('unslop')}
       onClick={openPolish}
-      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
+      className={extra}>
       <Icon name="eraser" className="size-4" /><span className="flex-1">{polishLabel}</span>
       {pending('unslop') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>
@@ -212,21 +248,20 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
     {sketchRow}
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
       onClick={() => void openBrief()}
-      className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
+      className={extra}>
       <Icon name="text" className="size-4" /><span className="flex-1">{t('Decision brief')}</span>
     </button>
     {(['try-it', 'copy-options', 'unslop', 'sketch'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
   </div>
 
   // The choices: a menu down the side of a wide page, three quiet buttons across a phone's sheet.
-  const pickLabel = picked ? `Picked ${v}` : `Pick ${v}`
   const pickTitle = picked ? t('Picked. Choose it again to take the pick back') : t('Mark this design as the one, now')
   if (sheet && tiles) {
-    // One decision first: Pick as the one large button, the asks to the agent as cards that say what
-    // each does, and the rest out of the way (the star and share in the header, link and brief as quiet links).
-    const head = 'grid size-10 shrink-0 place-items-center rounded-full active:bg-zinc-900/5 disabled:opacity-50 dark:active:bg-white/10'
-    const card = 'flex min-w-0 rounded-2xl bg-zinc-900/[.04] text-start transition-transform active:scale-[.98] disabled:opacity-50 disabled:active:scale-100 dark:bg-white/[.06]'
-    const quiet = 'flex h-10 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-zinc-600 active:bg-zinc-900/5 disabled:opacity-50 dark:text-zinc-300 dark:active:bg-white/10'
+    const head = 'grid size-11 shrink-0 place-items-center rounded-full active:bg-zinc-900/5 dark:active:bg-white/10'
+    const button = 'flex min-h-11 items-center justify-center rounded-xl px-1 font-medium active:bg-zinc-900/10 disabled:opacity-50 dark:active:bg-white/10'
+    const quiet = `${button} flex-auto gap-1 text-xs`
+    const card = `${button} flex-1 gap-1.5 bg-zinc-900/[.05] text-[13px] dark:bg-white/[.07]`
+    const select = tiles.onSelect && <button data-tile="select" onClick={() => { tiles.onSelect!(); onDone?.() }} className={tiles.onOpen ? card : quiet}><Icon name="check-simple" />{t('Select in tree')}</button>
     const tourReady = !!subject.hints, tourWaiting = !!pending('try-it')
     const asks = [
       { id: 'more' as const, icon: 'more', label: t('More like this'), what: t('{agent} makes new versions in this direction', { agent }) },
@@ -245,40 +280,47 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
         status: null, open: openSketch },
     ]
     return (
-      <div data-decide-tiles className="px-2">
-        <div className="flex items-start gap-1">
-          <div className="min-w-0 flex-1 pt-1">
-            <div className="flex min-w-0 items-center gap-1.5 text-[19px] font-semibold leading-tight"><span className="shrink-0 tabular-nums">{v}</span><span dir="auto" className="min-w-0 truncate">{subject.name}</span></div>
-            <p className="mt-1 truncate text-[13px] text-zinc-500">{picked ? t('Picked') : t('Not picked yet')}{tiles.comments > 0 && <> · {tiles.comments === 1 ? t('1 comment') : t('{n} comments', { n: tiles.comments })}</>}</p>
+      <div data-decide-tiles className="px-3">
+        <div className="flex items-center">
+          <div className="min-w-0 flex-1 ps-1">
+            <div className="flex min-w-0 items-center gap-1.5 text-base font-semibold">
+              <span dir="ltr" className="shrink-0 text-[13px] tabular-nums text-zinc-500 dark:text-zinc-400">{v}</span>
+              <span dir="auto" className="truncate">{subject.name}</span>
+            </div>
+            {tiles.comments > 0 && <p className="text-xs text-zinc-500 dark:text-zinc-400">{tiles.comments === 1 ? t('1 comment') : t('{n} comments', { n: tiles.comments })}</p>}
           </div>
-          <button data-tile="fav" onClick={tiles.onFav} aria-pressed={tiles.fav} aria-label={t('Favorite')} className={`${head} ${tiles.fav ? 'text-amber-500' : 'text-zinc-500'}`}><Icon name={tiles.fav ? 'star-fill' : 'star'} className="size-[22px]" /></button>
-          <button data-tile="share" onClick={() => { tiles.onShare(); onDone?.() }} aria-label={t('Share')} className={`${head} text-zinc-500`}><Icon name="share" className="size-[22px]" /></button>
+          <button data-tile="fav" onClick={tiles.onFav} aria-pressed={tiles.fav} aria-label={t('Favorite')} className={`${head} ${tiles.fav ? 'text-amber-500' : ''}`}><Icon name={tiles.fav ? 'star-fill' : 'star'} className="size-5" /></button>
+          <button data-tile="comment" onClick={() => { tiles.onComment(); onDone?.() }} aria-label={t('Comment on this')} className={head}><Icon name="chat-text" className="size-5" /></button>
+          <button data-tile="share" onClick={() => { tiles.onShare(); onDone?.() }} aria-label={t('Share screenshots')} className={head}><Icon name="share" className="size-5" /></button>
         </div>
-        {tiles.onOpen && <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-zinc-900/[.05] text-[13px] font-semibold dark:bg-white/[.07]"><Icon name="open-out" className="size-4" />{t('Open {v}', { v })}</button>}
-        <button data-tile="pick" onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} aria-label={pickTitle}
-          className={`mt-4 flex h-14 w-full items-center justify-center gap-2 rounded-2xl text-[16px] font-semibold transition-colors disabled:opacity-60 ${picked ? 'bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300' : 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'}`}>
-          <Icon name={picked ? 'picked' : 'pick'} className="size-5" />{picked ? t('Picked. Tap to undo') : t('Pick {v}', { v })}
-        </button>
-        {!picked && <button data-tile="note" data-pick-note onClick={() => { field.clear(); setError(''); setAsk('pick') }} disabled={busy || field.adding} className="mx-auto mt-1 flex h-9 items-center px-3 text-[13px] font-medium text-sky-700 disabled:opacity-50 dark:text-sky-400">{t('Add a reason')}</button>}
-        <p className="mt-4 text-[12px] font-semibold text-zinc-500">{t('Ask {agent}', { agent })}</p>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {asks.map(a => <button key={a.id} data-tile={a.id} onClick={() => { field.clear(); setError(''); setAsk(a.id) }} disabled={busy || field.adding} className={`${card} min-h-[92px] flex-col items-start gap-1 p-3`}>
-            <span className="text-sky-700 dark:text-sky-400"><Icon name={a.icon} className="size-5" /></span>
-            <span className="text-[14px] font-semibold">{a.label}</span>
-            <span className="text-[12px] leading-snug text-zinc-500">{a.what}</span>
-          </button>)}
-          {tools.map(tool => <button key={tool.id} data-tile={tool.id} data-request-extra={tool.id} onClick={tool.open} disabled={busy || !!tool.status}
-            className={`${card} col-span-2 min-h-[60px] items-center gap-3 px-3 py-2.5`}>
-            <span className="text-sky-700 dark:text-sky-400"><Icon name={tool.icon} className="size-5" /></span>
-            <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold">{tool.label}</span><span className="block text-[12px] text-zinc-500">{tool.what}</span></span>
-            {tool.status && <span className="shrink-0 text-xs text-zinc-500">{tool.status}</span>}
+        {tiles.onOpen && <div className="flex gap-1.5">
+          <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }} className={card}><Icon name="open-out" />{t('Open {v}', { v })}</button>
+          {select}
+        </div>}
+        <div className="mt-1.5 flex gap-1.5">
+          <button data-tile="pick" onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} title={pickTitle}
+            className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl px-1 text-[15px] font-semibold transition-colors disabled:opacity-60 ${picked ? 'bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300' : 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'}`}>
+            <Icon name={picked ? 'picked' : 'pick'} className="size-5" />{picked ? t('Picked. Tap to undo') : t('Pick {v}', { v })}
+          </button>
+          {!picked && <button data-tile="note" data-pick-note onClick={() => { field.clear(); setError(''); setAsk('pick') }} disabled={busy || field.adding} className={card}><Icon name="share-pencil" />{t('Add a reason')}</button>}
+        </div>
+        <p className="mb-1.5 mt-3 px-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">{t('Ask {agent}', { agent })}</p>
+        <div className="mb-1 flex gap-1.5">
+          {asks.map(a => <button key={a.id} data-tile={a.id} onClick={() => { field.clear(); setError(''); setAsk(a.id) }} disabled={busy || field.adding} className={card} aria-description={a.what}>
+            <Icon name={a.icon} />{a.label}
           </button>)}
         </div>
-        {polish.warning && <p className="mt-2 text-xs text-zinc-500">{polish.warning}</p>}
-        <div className="mt-3 flex flex-wrap items-center gap-x-1 border-t border-black/[.06] pt-2 dark:border-white/10">
-          <button data-tile="link" onClick={() => { tiles.onLink(); setLinked(true); window.setTimeout(() => setLinked(false), 1600) }} className={quiet}><Icon name={linked ? 'check' : 'link-simple'} className="size-4" /><span className="truncate">{linked ? t('Copied') : t('Copy link')}</span></button>
-          <button data-tile="brief" data-brief-open onClick={() => void openBrief()} disabled={busy} className={quiet}><Icon name="text" className="size-4" /><span className="truncate">{t('Summary of all versions')}</span></button>
-          {tiles.onSelect && <button data-tile="select" onClick={() => { tiles.onSelect!(); onDone?.() }} className={quiet}><Icon name="check-simple" className="size-4" /><span className="truncate">{t('Select')}</span></button>}
+        {tools.map(tool => <button key={tool.id} data-tile={tool.id} data-request-extra={tool.id} onClick={tool.open} disabled={busy || !!tool.status}
+          className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 text-start text-[14px] active:bg-zinc-900/5 disabled:opacity-50 dark:active:bg-white/10" aria-description={tool.what}>
+          <Icon name={tool.icon} className="size-[18px] text-zinc-500 dark:text-zinc-400" />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{tool.label}</span>
+          {tool.status ? <span className="shrink-0 text-xs text-zinc-500">{tool.status}</span> : <Icon name="right" className="size-3.5 text-zinc-400" />}
+        </button>)}
+        {polish.warning && <p className="mb-2 text-xs text-zinc-500">{polish.warning}</p>}
+        <div className="mt-1 flex flex-wrap border-t border-black/[.06] pt-1 dark:border-white/10">
+          <button data-tile="link" onClick={() => { tiles.onLink(); setLinked(true); window.setTimeout(() => setLinked(false), 1600) }} className={quiet}><Icon name={linked ? 'check' : 'link-simple'} />{linked ? t('Copied') : t('Copy link')}</button>
+          <button data-tile="brief" data-brief-open onClick={() => void openBrief()} disabled={busy} className={quiet}><Icon name="text" />{t('Decision brief')}</button>
+          {!tiles.onOpen && select}
         </div>
         {oops}
       </div>
@@ -286,15 +328,15 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
   }
   if (sheet) {
     // Labels stay whole (a word cut short reads as broken) and the buttons stay 44 px tall for a thumb.
-    const btn = 'inline-flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl text-[12px] font-medium ring-1 ring-inset disabled:opacity-50'
+    const btn = 'inline-flex min-h-11 items-center justify-center gap-1 rounded-xl text-[12px] font-medium ring-1 ring-inset disabled:opacity-50'
     const quiet = `${btn} bg-white text-zinc-700 ring-black/[.08] active:bg-zinc-50 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-white/10 dark:active:bg-zinc-700`
     return (
       <div className="px-1">
         <p className="flex min-w-0 items-center gap-1.5 px-1 pb-2 text-xs text-zinc-500"><b className="font-semibold text-zinc-700 dark:text-zinc-200">{v}</b><span dir="auto" className="truncate">{subject.name}</span></p>
         <div className="flex gap-1.5">
-          <button onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} aria-label={pickTitle} className={`shrink-0 px-3 ${picked ? `${btn} bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300` : quiet}`}><Icon name={picked ? 'picked' : 'pick'} className="size-4" />{picked ? t('Picked') : t('Pick')}</button>
+          <button onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} title={pickTitle} className={`shrink-0 px-2 ${picked ? `${btn} bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300` : quiet}`}><Icon name={picked ? 'picked' : 'pick'} className="size-4" />{picked ? t('Picked') : t('Pick')}</button>
           <button onClick={() => setAsk('more')} className={`flex-1 px-2 ${quiet}`}><Icon name="more" className="size-4" />{t('More like this')}</button>
-          <button onClick={() => setAsk('build')} className={`shrink-0 px-3 ${quiet}`}><Icon name="code" className="size-4" />{t('Build it')}</button>
+          <button onClick={() => setAsk('build')} className={`shrink-0 px-2 ${quiet}`}><Icon name="code" className="size-4" />{t('Build it')}</button>
         </div>
         {!picked && <button data-pick-note onClick={() => { field.clear(); setError(''); setAsk('pick') }} disabled={busy || field.adding}
           className="mt-1.5 flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] text-zinc-700 hover:bg-zinc-900/[.04] disabled:opacity-50 dark:text-zinc-200 dark:hover:bg-white/[.06]"><Icon name="check" className="size-4" /><span className="flex-1">{t('Pick with a note…')}</span></button>}
@@ -304,44 +346,59 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       </div>
     )
   }
-  const row = 'flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-start text-[13px] outline-none hover:bg-zinc-900/[.04] focus-visible:bg-zinc-900/[.06] disabled:opacity-50 dark:hover:bg-white/[.06] dark:focus-visible:bg-white/10'
-  const tile = 'flex flex-col items-center gap-1.5 rounded-xl px-1 py-3 text-xs font-medium outline-none ring-1 ring-inset focus-visible:ring-2 disabled:opacity-50'
-  const tileOff = 'text-zinc-600 ring-black/10 hover:bg-zinc-900/[.03] dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-white/5'
-  const tileOn = 'bg-proto-primary-soft text-proto-primary-soft-fg ring-proto-primary-ring'
+  const segment = 'flex min-h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium disabled:opacity-50 [@media(pointer:coarse)]:min-h-11'
+  const inactive = 'text-zinc-600 hover:bg-black/5 dark:text-zinc-300 dark:hover:bg-white/10'
+  const active = 'bg-white text-proto-primary-soft-fg shadow-sm ring-1 ring-black/[.06] dark:bg-zinc-700 dark:ring-white/10'
   const choices = [
+    { id: 'pick' as const, icon: 'pick', label: t('Pick') },
     { id: 'more' as const, icon: 'more', label: t('More like this') },
     { id: 'build' as const, icon: 'code', label: t('Build it') },
   ]
   const sendLabel = busy ? t('Sending…') : choice === 'pick' ? t('Pick {v}', { v }) : choice === 'more' ? t('Ask for more') : t('Build {v}', { v })
   return (
-    <div ref={menu} role="menu" aria-label={`${v} · ${subject.name}`} onKeyDown={arrows} className="p-1.5">
-      <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1 pt-1 text-[11px] text-zinc-500"><b className="font-semibold text-zinc-700 dark:text-zinc-200">{v}</b><span dir="auto" className="truncate">{subject.name}</span></div>
-      {lead && lead.length > 0 && <div className="mb-1 border-b border-black/[.06] pb-1 dark:border-white/10"><MenuRows rows={lead} onAsk={() => {}} onDone={() => onDone?.()} /></div>}
-      {onComment && <button role="menuitem" data-shoot="vm-comment" onClick={() => { onComment(); onDone?.() }} className={`${row} text-zinc-700 dark:text-zinc-200`}>
-        <Icon name="frame" className="size-4" /><span className="flex-1">{labelComment}</span><kbd className="shrink-0 font-sans text-xs text-zinc-400">⇧C</kbd>
-      </button>}
-      <div className="px-0.5 pt-1">
-        <div className="grid grid-cols-3 gap-1.5">
-          {picked
-            ? <button role="menuitem" onClick={() => send('unpick')} disabled={busy || field.adding} aria-pressed title={pickTitle} className={`${tile} bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300`}><Icon name="picked" className="size-5" />{t('Picked')}<span className="-mt-1 text-[10px] font-normal opacity-70">{t('Undo')}</span></button>
-            : <button role="menuitemradio" data-pick-note aria-checked={choice === 'pick'} onClick={() => setChoice('pick')} disabled={busy || field.adding} title={pickTitle} className={`${tile} ${choice === 'pick' ? tileOn : tileOff}`}><Icon name="pick" className="size-5" />{t('Pick')}</button>}
-          {choices.map(c => <button key={c.id} role="menuitemradio" aria-checked={choice === c.id} onClick={() => setChoice(c.id)} disabled={busy || field.adding} className={`${tile} ${choice === c.id ? tileOn : tileOff}`}><Icon name={c.icon} className="size-5" />{c.label}</button>)}
-        </div>
-        <div className="mt-2 rounded-lg ring-1 ring-inset ring-black/10 focus-within:ring-2 focus-within:ring-proto-primary-ring dark:ring-white/15">
-          <div {...field.props} contentEditable={!!choice && !busy} aria-disabled={!choice || busy || undefined}
-            aria-label={choice ? t('Note for {action}', { action: NOTE[choice].title(v) }) : t('Note')} data-placeholder={choice ? NOTE[choice].hint : t('Choose what to do first')}
-            className={`block max-h-32 min-h-[56px] w-full overflow-y-auto whitespace-pre-wrap break-words rounded-t-lg bg-transparent px-2.5 pb-1 pt-2.5 text-[13px] leading-5 outline-none aria-disabled:opacity-50 [@media(pointer:coarse)]:text-base ${PLACEHOLDER}`} />
-          {field.pictures}{field.menu}
-          <div className="flex items-center justify-between gap-2 py-1.5 pe-1.5 ps-2.5">
-            <span className="flex items-center gap-1 text-[11px] text-zinc-500">{sendKeyLabel().split(' ').map(k => <kbd key={k} className="rounded border border-black/15 bg-zinc-900/[.04] px-1.5 py-px font-sans text-[10px] font-medium leading-4 text-zinc-600 dark:border-white/15 dark:bg-white/[.07] dark:text-zinc-300">{k}</kbd>)}{t('sends')}</span>
-            <button data-send onClick={() => choice && send(choice, field.read())} disabled={!choice || busy || field.adding} className={`inline-flex h-8 shrink-0 items-center rounded-md px-3 text-xs font-semibold disabled:opacity-40 ${PRIMARY}`}>{sendLabel}</button>
-          </div>
+    <div ref={menu} role="menu" aria-label={`${v} · ${subject.name}`} onKeyDown={arrows} className="p-2">
+      <div className="mb-1 flex min-h-7 items-center ps-1.5">
+        <b dir="ltr" className="shrink-0 text-xs font-medium tabular-nums text-zinc-500 dark:text-zinc-400">{v}</b>
+        <span dir="auto" title={subject.name} className="mx-1.5 min-w-0 truncate text-[13px] font-semibold">{subject.name}</span>
+        <div data-command-strip className="ms-auto flex shrink-0">
+          {commands && <Commands items={commands.quick} layout="quick" onDone={onDone} />}
         </div>
       </div>
-      {rows && rows.length > 0 && <div className="mt-1 border-t border-black/[.06] pt-1 dark:border-white/10">{<MenuRows rows={rows} onAsk={() => {}} onDone={() => onDone?.()} />}</div>}
+      {!!commands?.lead.length && <div className="mb-1.5 grid border-t border-black/[.06] pt-1 dark:border-white/10">
+        <Commands items={commands.lead} layout="lead" onDone={onDone} />
+      </div>}
+      <div data-command-strip className="grid grid-cols-[1fr_1.4fr_1fr] gap-0.5 rounded-[10px] bg-zinc-900/[.05] p-0.5 dark:bg-white/[.06]">
+        {choices.map(c => c.id === 'pick' && picked
+          ? <button key={c.id} role="menuitem" data-undo-pick onClick={() => send('unpick')} disabled={busy || field.adding} title={pickTitle}
+              className={`${segment} bg-emerald-500/10 text-emerald-700 dark:text-emerald-300`}><Icon name="picked" />{t('Undo pick')}</button>
+          : <button key={c.id} role="menuitemradio" data-pick-note={c.id === 'pick' || undefined} aria-checked={choice === c.id}
+              onClick={() => setChoice(c.id)} disabled={busy || field.adding} className={`${segment} ${choice === c.id ? active : inactive}`}>
+              <Icon name={c.icon} />{c.label}
+            </button>)}
+      </div>
+      {choice && <div className="mt-1.5 rounded-[10px] ring-1 ring-inset ring-black/10 focus-within:ring-proto-primary-ring dark:ring-white/15">
+        <div {...field.props} dir={rtl && field.empty ? 'rtl' : 'auto'} contentEditable={!busy} aria-disabled={busy || undefined}
+          aria-label={t('Note for {action}', { action: NOTE[choice].title(v) })} data-placeholder={NOTE[choice].hint}
+          className={`block max-h-32 min-h-9 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-t-lg bg-transparent px-2.5 py-2 text-[13px] leading-5 outline-none aria-disabled:opacity-50 [@media(pointer:coarse)]:text-base ${PLACEHOLDER}`} />
+        {field.pictures}{field.menu}
+        <div className="flex items-center justify-between gap-2 pb-1.5 pe-1.5 ps-2.5">
+          <span className="flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+            <kbd dir="ltr" className="font-sans font-medium">{sendKeyLabel()}</kbd>{t('sends')}
+          </span>
+          <button data-send onClick={() => send(choice, field.read())} disabled={busy || field.adding} className={`inline-flex h-7 shrink-0 items-center rounded-md px-3 text-xs font-semibold disabled:opacity-40 [@media(pointer:coarse)]:h-11 ${PRIMARY}`}>{sendLabel}</button>
+        </div>
+      </div>}
+      {commands && <div className="mt-1.5">
+        {!!commands.tools.length && <div data-command-strip className="mb-1 flex flex-wrap gap-0.5 rounded-lg bg-zinc-900/[.035] dark:bg-white/[.04]">
+          <Commands items={commands.tools} layout="tools" onDone={onDone} />
+        </div>}
+        <div className="grid grid-cols-[2fr_3fr] gap-x-1 [&>button:first-child:nth-last-child(odd)]:col-span-2">
+          <Commands items={commands.rows} layout="rows" onDone={onDone} />
+        </div>
+      </div>}
       {extras}
       {oops}
-      <div className="mx-2 mt-1.5 border-t border-black/[.06] pb-1 pt-2 dark:border-white/10">{status}</div>
+      <div className="mx-1.5 mt-1 flex border-t border-black/[.06] pt-2 dark:border-white/10">{status}</div>
     </div>
   )
 }
@@ -352,10 +409,10 @@ export type DecidePopProps = {
   popFor: string
   open: boolean; anchor: () => HTMLElement | null; subject: Subject | null; onClose: () => void; at?: { x: number; y: number }
   /** The sidebar a row's menu was opened from: it opens beside it when there is room. */
-  beside?: Beside; onComment?: () => void; rows?: MenuRow[]; lead?: MenuRow[]; commentLabel?: string
+  beside?: Beside; commands?: VariantMenu
   /** Opened by right-click: says how to reach the browser's own menu. */
   hint?: boolean }
-export function DecidePop({ popFor, open, anchor, subject, onClose, at: pointer, beside: sidebar, onComment, rows, lead, commentLabel, hint }: DecidePopProps) {
+export function DecidePop({ popFor, open, anchor, subject, onClose, at: pointer, beside: sidebar, commands, hint }: DecidePopProps) {
   const [, redraw] = useState(0)
   const box = useRef<HTMLDivElement>(null)
   const atPointer = usePointerPlace(box, open && !!subject, pointer, sidebar)
@@ -367,22 +424,27 @@ export function DecidePop({ popFor, open, anchor, subject, onClose, at: pointer,
   }, [open])
   const from = open && !pointer ? anchor() : null, at = from?.getBoundingClientRect() ?? null
   if (!open || !subject || (!at && !pointer)) return null
-  // From the tool strip down the stage's side it opens beside its button.
-  const beside = !!from?.closest('[data-strip]')
-  // From the focus dock along the foot of the screen it opens above it, centred (the dock may still be growing).
-  const above = !!from?.closest('[data-dock]')
-  // A row's menu opens where it was asked for (its ⋯, or the pointer), kept inside the window; the bar's under its button.
-  const place = pointer
-    ? atPointer
-    : above ? { bottom: 76, left: Math.max(8, innerWidth / 2 - 160) }
-    : beside ? (rtl ? { top: Math.min(at!.top, innerHeight - 420), right: innerWidth - at!.left + 12 } : { top: Math.min(at!.top, innerHeight - 420), left: at!.right + 12 })
-    : rtl ? { top: at!.bottom + 6, left: Math.max(8, at!.left) } : { top: at!.bottom + 6, right: Math.max(8, innerWidth - at!.right) }
+  // Leave room to scroll a long note or brief even when opened from the strip or focus dock.
+  // When a narrow stage cannot fit the menu beside the strip, open back over the sidebar.
+  const width = Math.min(320, innerWidth - 16)
+  const anchored = () => {
+    if (!from || !at) return
+    if (from.closest('[data-dock]')) return { bottom: 76, left: (innerWidth - width) / 2, maxHeight: innerHeight - 84 }
+    const beside = !!from.closest('[data-strip]')
+    const top = beside ? Math.max(8, Math.min(at.top, innerHeight - 420)) : at.bottom + 6
+    let left = rtl ? at.left : at.right - width
+    if (beside) {
+      const before = at.left - 12 - width, after = at.right + 12
+      left = rtl ? (before >= 8 ? before : after) : (after + width <= innerWidth - 8 ? after : before)
+    }
+    return { top, left: Math.max(8, Math.min(left, innerWidth - width - 8)), maxHeight: innerHeight - top - 8 }
+  }
   // The shell closes it on Esc and on a click outside. A click inside goes no further: a choice
   // redraws the menu under it, and the shell would take a click on a removed button for one outside.
   return (
-    <div ref={box} data-pop data-pop-for={popFor} data-context-menu={pointer ? '' : undefined} onClick={e => e.stopPropagation()} onContextMenu={e => { if (pointer && !e.shiftKey) e.preventDefault() }} className={`fixed z-40 w-80 ${pointer ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'} rounded-2xl transition-opacity has-[[data-tag-picking]]:pointer-events-none has-[[data-tag-picking]]:opacity-40 border border-black/10 bg-white text-[13px] text-zinc-900 shadow-xl shadow-black/10 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100`} style={place}>
-      <Decide key={`${subject.proto}/${subject.variant}`} subject={subject} onDone={onClose} onComment={onComment} rows={rows} lead={lead} commentLabel={commentLabel} />
-      {hint && <p className="border-t border-black/[.06] px-3.5 py-2 text-xs text-zinc-400 dark:border-white/10">{BROWSER_HINT}</p>}
+    <div ref={box} data-pop data-pop-for={popFor} data-context-menu={pointer ? '' : undefined} onClick={e => e.stopPropagation()} onContextMenu={e => { if (pointer && !e.shiftKey) e.preventDefault() }} className="fixed z-40 overflow-y-auto overscroll-contain rounded-2xl transition-opacity has-[[data-tag-picking]]:pointer-events-none has-[[data-tag-picking]]:opacity-40 border border-black/10 bg-white text-[13px] text-zinc-900 shadow-xl shadow-black/10 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100" style={{ width, ...(pointer ? atPointer : anchored()) }}>
+      <Decide key={`${subject.proto}/${subject.variant}`} subject={subject} onDone={onClose} commands={commands} />
+      {hint && <p className="border-t border-black/[.06] px-3.5 py-1.5 text-[11px] text-zinc-500 dark:text-zinc-400 dark:border-white/10">{BROWSER_HINT}</p>}
     </div>
   )
 }

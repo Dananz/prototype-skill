@@ -2,7 +2,7 @@
 // (a count from the prototype's own, a note, one batch for Claude), a comment's row (delete takes it
 // back), the artboard's frame (Comment on this element, on the parent), and what must stay the
 // browser's: Shift + right-click, a field, selected text.
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { commentsKey } from './comments-key.mjs'
 
@@ -146,6 +146,77 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
     })()`)
     if (note !== 'ok') fail(`context menu: ${note}`)
   } finally { page.close() }
+
+  // A full variant menu on a short laptop and the same tree on a narrow phone.
+  // Include the optional state tools and history so an empty menu cannot pass the fit check.
+  const meta = join(app, 'src/protos/ctxfx/meta.ts')
+  const spec = JSON.parse(readFileSync(meta, 'utf8').split('export default')[1])
+  spec.states = [{ id: 'second', name: 'Second state', click: [] }]
+  writeFileSync(meta, 'export default ' + JSON.stringify(spec, null, 2) + '\n')
+  proto(['done', 'ctxfx'])
+  proto(['ask', '--to', 'ctxfx/A', 'Review the heading'])
+  for (const lang of ['en', 'he']) {
+    const url = `${local}ctxfx/A?tree=1&lang=${lang}`
+    const desktop = await openPage(url, { width: 1152, height: 620, init: "localStorage.setItem('proto-enter-sends', '1')" })
+    try {
+      const fit = await desktop.run(`(async () => {
+        ${helpers}
+        const row = () => document.querySelector('[data-tree-row="opt:ctxfx/A"]')
+        if (!await until(row)) return 'no tree row'
+        rc(row())
+        if (!await until(() => menu()?.querySelector('[data-shoot=ctx-tool-history]'))) return 'no history'
+        const m = menu()
+        if (m.scrollHeight > m.clientHeight || m.scrollWidth > m.clientWidth) return 'variant menu needs scrolling'
+        for (const id of ['ctx-fav', 'vm-comment', 'ctx-link', 'ctx-tool-play', 'ctx-tool-all', 'ctx-select', 'ctx-share-link', 'ctx-share']) {
+          const b = m.querySelector('[data-shoot="' + id + '"]')
+          if (!b?.getClientRects().length || !b.textContent.trim()) return 'missing command or label: ' + id
+        }
+        m.querySelector('[data-pick-note]').focus()
+        return 'ok'
+      })()`)
+      if (fit !== 'ok') fail(`variant menu (${lang}): ${fit}`)
+      await desktop.key(lang === 'he' ? 'ArrowLeft' : 'ArrowRight')
+      await desktop.enter()
+      if (!await desktop.run(`document.querySelectorAll('[data-context-menu] [role=menuitemradio]')[1]?.getAttribute('aria-checked') === 'true'`)) {
+        fail(`variant menu (${lang}): Enter should select More like this without sending a pick`)
+      }
+    } finally { desktop.close() }
+
+    // At the phone breakpoint the docked tree can leave less than a menu's width on the stage.
+    const tablet = await openPage(url, { width: 640, height: 360, phone: true })
+    try {
+      const inside = await tablet.run(`(async () => {
+        ${helpers}
+        const trigger = () => document.querySelector('[data-strip] [data-decide-btn]')
+        if (!await until(trigger)) return false
+        trigger().click()
+        const last = () => document.querySelector('[data-pop-for=decide] [data-brief-open]')
+        if (!await until(last)) return false
+        last().focus()
+        const r = last().getBoundingClientRect()
+        return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.top >= 0
+      })()`)
+      if (!inside) fail(`variant menu (${lang}): Decision brief is unreachable on the short tablet`)
+    } finally { tablet.close() }
+
+    const phone = await openPage(url, { width: 320, height: 568, phone: true })
+    try {
+      const result = await phone.run(`(async () => {
+        ${helpers}
+        const tap = async sel => { if (!await until(() => document.querySelector(sel))) return false; document.querySelector(sel).click(); return true }
+        if (!await tap('[data-shoot=bar-title]') || !await tap('[data-shoot=tree-sheet] [data-act="vm:ctxfx:B"]')) return 'no tree action'
+        const sheet = () => document.querySelector('[data-decide-tiles]')
+        if (!await until(sheet)) return 'no decision sheet'
+        const box = sheet().parentElement
+        if (box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth) return 'sheet needs scrolling'
+        if ([...sheet().querySelectorAll('button')].some(b => b.offsetHeight < 44 || b.offsetWidth < 44)) return 'small touch target'
+        if (!await tap('[data-tile=comment]')) return 'no comment action'
+        if (!await until(() => location.pathname === '/ctxfx/B' && document.activeElement?.dataset.shoot === 'whole-input')) return 'did not focus a comment on B'
+        return 'ok'
+      })()`)
+      if (result !== 'ok') fail(`phone variant menu (${lang}): ${result}`)
+    } finally { phone.close() }
+  }
   proto(['archive', 'ctxfx'])
   console.log('\nOK: right-click menus open on rows, comments and the artboard, More variants sends its count and note, and the browser keeps Shift, fields and selections')
 }
