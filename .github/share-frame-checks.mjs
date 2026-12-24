@@ -1,6 +1,6 @@
 // The actual share build under the host's CSP. Once loaded, device frames must still
 // switch when the host refuses further page downloads.
-import { writeFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { buildShare } from '../app/share/build.mjs'
@@ -14,6 +14,46 @@ async function until(read, ms = 4000) {
     await sleep(40)
   }
   return false
+}
+
+// A phone prototype keeps its own screen in a link opened on a phone, and the Share sheet's pictures of
+// it are drawn there: laid out at 402x874 in the phone, never in the space the viewer has left.
+async function phonePrototype({ proto, app, openPage, assert, shots }) {
+  proto(['add', 'phone-screen', '--title', 'Phone screen', '--kind', 'phone', '--screen', '402x874', '--variants', 'A:Set,B:Rest'])
+  for (const id of ['A', 'B']) writeFileSync(join(app, 'src/protos/phone-screen', `${id}.tsx`), `export default function ${id}() {
+    return <main data-design="${id}" className="flex h-full flex-col justify-end text-white" style={{ background: '#2563eb', minHeight: '100%' }}>
+      <button data-spot className="m-5 h-14 rounded-full bg-white text-black">Done</button>
+    </main>
+  }`)
+  const built = await buildShare({ sessionDir: app, scope: { protos: [{ id: 'phone-screen', variants: ['A', 'B'] }], start: 'phone-screen/A' }, info: { title: 'Phone screen', owner: 'Smoke', version: 1 } })
+  const site = await host(built.html)
+  try {
+    for (const [width, height] of [[390, 760], [320, 568], [600, 380]]) {
+      const phone = await openPage(`${site.url}s/smk123/?theme=dark`, { width, height, phone: true })
+      try {
+        const at = `at ${width}x${height}`
+        assert(await until(() => phone.run(`!!document.querySelector('[data-phone-screen] [data-design="A"]')`), 8000), `phone prototype ${at}: not drawn in its phone`)
+        await sleep(400)
+        const m = await phone.run(`(() => { const d = document.querySelector('[data-design]'), r = document.querySelector('[data-device-frame]').getBoundingClientRect(), s = document.querySelector('[data-switcher]').getBoundingClientRect(); return { w: d.offsetWidth, h: d.offsetHeight, in: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= s.top, page: document.documentElement.scrollWidth <= innerWidth } })()`)
+        assert(Math.abs(m.w - 402) <= 1 && Math.abs(m.h - 874) <= 2, `phone prototype ${at}: laid out at ${m.w}x${m.h}, not 402x874`)
+        assert(m.in && m.page, `phone prototype ${at}: the phone is cut off (${JSON.stringify(m)})`)
+        if (shots) await phone.screenshot(join(shots, `phone-prototype-${width}.png`))
+      } finally { phone.close() }
+    }
+  } finally { site.close() }
+  // The capture the Share sheet's pictures and the exported screenshots use. Its frame is in the window
+  // (Safari never runs a frame outside it), doesn't widen the page, and the design starts at the corner.
+  const port = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8')).port
+  const page = await openPage(`http://127.0.0.1:${port}/phone-screen/A?theme=dark`, { width: 390, height: 760, phone: true })
+  try {
+    assert(await until(() => page.run(`document.documentElement.dataset.ready === '1'`), 20_000), 'the session page did not open')
+    await page.run(`import('/shell/share-capture.ts').then(m => m.captureRoute('/phone-screen/A', { id: 'stage', label: '', w: 1280, h: 800 }, true, new AbortController().signal)).then(c => { const g = c.getContext('2d'); window.__shot = [[1, 1], [c.width - 2, 1], [1, c.height - 2]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].join()) }, e => { window.__shot = String(e) }); 0`)
+    const frame = await until(() => page.run(`(() => { const r = document.querySelector('[data-capture] iframe')?.getBoundingClientRect(); return r ? { seen: r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0, page: document.documentElement.scrollWidth <= innerWidth } : null })()`))
+    assert(frame && frame.seen && frame.page, `capture: its frame is ${JSON.stringify(frame)}`)
+    const shot = await until(() => page.run(`window.__shot ?? null`), 25_000)
+    assert(Array.isArray(shot) && shot.every(c => c === '37,99,235,255'), `capture: the corners are ${JSON.stringify(shot)}, not the design's blue`)
+    assert(await page.run(`!document.querySelector('[data-capture]')`), 'capture: its frame was left behind')
+  } finally { page.close() }
 }
 
 export async function shareFrameChecks({ proto, app, openPage, fail }) {
@@ -84,12 +124,14 @@ export async function shareFrameChecks({ proto, app, openPage, fail }) {
       await click('[data-viewer-language]', phone)
       await click('[data-viewer-lang="en"]', phone)
       assert(await until(() => phone.run(`document.documentElement.lang === 'en' && document.querySelector('[data-viewer]')?.dir === 'ltr'`)), 'an explicit URL language must not lock the language picker')
+      // The address keeps the screen in view, so the new language opens on B.
       await phone.key('ArrowRight')
-      assert(await until(() => phone.run(`!!document.querySelector('[data-design="B"]')`)), 'LTR phone Right did not select B')
+      assert(await until(() => phone.run(`!!document.querySelector('[data-design="C"]')`)), 'LTR phone Right did not go on from B to C')
       await click('[data-viewer-language]', phone)
       await click('[data-viewer-lang="auto"]', phone)
       assert(await until(() => phone.run(`!new URL(location.href).searchParams.has('lang') && !localStorage.getItem('proto-viewer-lang')`)), 'browser language could not be restored')
     } finally { phone.close() }
+    await phonePrototype({ proto, app, openPage, assert, shots })
     await click('[data-board="frame-switch/A"] [data-frame]')
     assert(await until(async () => await current() === 'A'), 'opening the first design failed')
     await sleep(500)

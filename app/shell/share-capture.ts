@@ -18,11 +18,17 @@ async function renderRoute(path: string, size: ShotSize, dark: boolean, signal: 
   const frame = document.createElement('iframe')
   frame.title = t('Screenshot capture')
   frame.setAttribute('aria-hidden', 'true'); frame.tabIndex = -1
-  frame.style.cssText = `position:fixed;left:-20000px;top:0;width:${size.w}px;height:${size.h}px;border:0;pointer-events:none`
+  // In the window, under everything and see-through, clipped to it so a wide frame can't widen a phone's
+  // page. Safari never runs requestAnimationFrame in a frame outside the window, so there the page in it
+  // never said it was ready and its entrances never played.
+  const holder = document.createElement('div')
+  holder.dataset.capture = ''
+  holder.style.cssText = 'position:fixed;inset:0;overflow:hidden;opacity:0;z-index:-1;pointer-events:none'
+  frame.style.cssText = `position:absolute;left:0;top:0;width:${size.w}px;height:${size.h}px;border:0;pointer-events:none`
   const url = new URL(frameUrl(path, dark)); url.searchParams.set('shot', '1')
   frame.src = url.href
-  document.body.append(frame)
-  const remove = () => frame.remove()
+  holder.append(frame); document.body.append(holder)
+  const remove = () => holder.remove()
   signal.addEventListener('abort', remove, { once: true })
   try {
     const end = performance.now() + 20000
@@ -49,7 +55,8 @@ async function renderRoute(path: string, size: ShotSize, dark: boolean, signal: 
     signal.throwIfAborted()
     // The whole viewport is the design in ?dv, so portals (drawers, dialogs) are included too.
     // drawImageInterval: Safari's redraws, one per image, run back to back instead of 100ms apart (see comments/shot.tsx).
-    const canvas = await domToCanvas(d.body, { scale: 2, width: size.w, height: size.h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, fetchFn: remoteImage, filter: node => !(node.nodeType === 1 && (node as Element).matches('[data-proto-ui], vite-error-overlay')) })
+    // margin: the copy of the body is drawn with the browser's own 8px back, which moved the whole shot.
+    const canvas = await domToCanvas(d.body, { style: { margin: '0' }, scale: 2, width: size.w, height: size.h, backgroundColor: dark ? '#09090b' : '#ffffff', drawImageInterval: 0, fetchFn: remoteImage, filter: node => !(node.nodeType === 1 && (node as Element).matches('[data-proto-ui], vite-error-overlay')) })
     signal.throwIfAborted()
     // modern-screenshot creates its canvas in the frame's document. Move the pixels to
     // a live document before removing that frame, so toBlob can finish afterwards.

@@ -83,10 +83,13 @@ function shotOf(path: string, w: number, h: number, dark: boolean, signal: Abort
     const now = keep && shots.get(id)
     if (now) return now
     const raw = await captureRoute(path, { id: 'stage', label: '', w, h }, dark, signal)
-    const scale = Math.min(1, 480 / raw.width, 320 / raw.height)
+    // The top of it, as wide as a Preview needs on a sharp screen: by its height, a phone's came out a blur.
+    const scale = Math.min(1, 480 / raw.width)
     const out = document.createElement('canvas')
-    out.width = Math.round(raw.width * scale); out.height = Math.round(raw.height * scale)
-    out.getContext('2d')!.drawImage(raw, 0, 0, out.width, out.height)
+    out.width = Math.round(raw.width * scale); out.height = Math.round(Math.min(raw.height * scale, out.width * 10 / 16))
+    const g = out.getContext('2d')!
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(raw, 0, 0, out.width, raw.height * scale)
     if (keep) shots.set(id, out)
     return out
   })
@@ -694,8 +697,9 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
   const strip = (
     <section ref={stripRef} data-link-strip aria-label={t('In the link')} className={`sticky top-0 z-10 ${bleed} border-b border-black/[.07] bg-white pb-3 pt-1 dark:border-white/10 dark:bg-zinc-900`}>
       <h3 tabIndex={-1} className={SECTION}>{t('In the link')}</h3>
+      {/* Scrolling sideways clips the top too: the padding there is for the first picture's ring. */}
       {shown.length ? (
-        <ul className={`${bleed} flex snap-x gap-2.5 overflow-x-auto pb-1 [scrollbar-width:none] ${p.phone ? 'scroll-px-4' : 'scroll-px-5'}`}>
+        <ul className={`${bleed} -mt-1 flex snap-x gap-2.5 overflow-x-auto pb-1 pt-1 [scrollbar-width:none] ${p.phone ? 'scroll-px-4' : 'scroll-px-5'}`}>
           {shown.map((k, i) => {
             const [a, b] = k.split('/'), x = p.protos.find(q => q.id === a)
             const name = x?.variants.find(v => v.id === b)?.name ?? b

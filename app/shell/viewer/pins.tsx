@@ -110,7 +110,7 @@ type Box = Pos & { width: number; height: number }
  */
 export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
   variant: string; mount: () => HTMLElement | null; kind: 'desk' | 'full' | 'phone'; ready?: boolean
-  /** The full view's zoom undone for the pins, so they keep their size on screen (the desk sets its own --pin). */
+  /** The device's zoom undone for the pins (the full view, a phone prototype on a phone), so they keep their size on screen (the desk sets its own --pin). */
   scale?: number
   pick?: { on: boolean; at: () => EventTarget | null; view: () => Target['view'] }
 }) {
@@ -295,8 +295,8 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
 
   const pinRef = useRef<HTMLSpanElement>(null)
   const desk = kind === 'desk'
-  // Pins on the desk and in the full view are drawn at a zoom; --pin keeps them their size on screen.
-  const sized = kind !== 'phone'
+  // Pins on the desk and in a device are drawn at a zoom; --pin keeps them their size on screen.
+  const sized = kind !== 'phone' || !!scale
   return (
     <div ref={layer} data-pins={kind} data-pin-mode={pick?.on ? '' : undefined}
       style={scale ? { ['--pin' as string]: String(Math.max(1, scale)) } : undefined}
