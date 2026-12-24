@@ -9,9 +9,10 @@ import { uiBox } from './portals'
 import { VIRTUAL_THRESHOLD } from './virtual'
 import { CachedList } from './virtual-react'
 import { t } from './i18n'
+import { Level } from './creativity'
 import { ic } from './ui'
 
-export type SheetRow = { id: string; label: string; name: string; on: boolean; picked: boolean; fav: boolean; editing: boolean }
+export type SheetRow = { id: string; level?: number; label: string; name: string; on: boolean; picked: boolean; fav: boolean; editing: boolean }
 export type SheetProps = {
   open: boolean
   title: string
@@ -43,6 +44,7 @@ function Sheet(p: SheetProps) {
   },
     h('span', { className: `w-6 shrink-0 text-center text-xs font-semibold tabular-nums ${r.on ? '' : 'text-zinc-400'}` }, r.label),
     h('span', { dir: 'auto', className: 'min-w-0 flex-1 truncate text-start' }, r.name),
+    h(Level, { level: r.level }),
     r.editing ? DOT : null,
     r.fav ? star(true, 'size-4 text-amber-500 dark:text-amber-400') : null,
     r.picked ? h('span', { className: 'shrink-0 text-xs font-medium text-emerald-700 dark:text-emerald-400' }, t('Picked')) : null,

@@ -357,7 +357,7 @@ function polishChoice(root) {
 
 // A request about part of a variant: highlighted words, or a legacy Unslop with a point or region.
 const partOf = c => !!(c.target || (c.action === 'unslop' && (c.point || c.region)))
-const LASTING = new Set(['try-it', 'copy-options', 'unslop', 'sketch', 'option', 'copy', 'more-options', 'to-prototype', 'ask-options'])
+const LASTING = new Set(['try-it', 'copy-options', 'unslop', 'sketch', 'closer', 'bolder', 'option', 'copy', 'more-options', 'to-prototype', 'ask-options'])
 /** Where the inbox stands, for the page: what waits, whether an agent is listening, the batches' states. */
 export function inboxStatus() {
   // A background waiter of any conversation (one file each), or a session app's one from before.
@@ -455,7 +455,7 @@ const fromOf = f => ({ share: f.share, version: f.version, viewer: f.viewer, nam
 // the element of the line it changes. More variants is the one made on a prototype (route <slug>),
 // with how many.
 // Fix before sharing is asked from a share review: the owner's words and what the review found.
-const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'copy', 'try-it', 'copy-options', 'unslop', 'sketch', 'share-fix', 'share-repair', 'build-screen', 'map-note', 'add-link', 'build-design', 'option', 'more-options', 'to-prototype', 'ask-options'])
+const ACTIONS = new Set(['pick', 'unpick', 'more', 'more-variants', 'build', 'copy', 'try-it', 'copy-options', 'unslop', 'sketch', 'closer', 'bolder', 'share-fix', 'share-repair', 'build-screen', 'map-note', 'add-link', 'build-design', 'option', 'more-options', 'to-prototype', 'ask-options'])
 
 // A layout the user sketched in the page's Sketch mode, from the variant's own elements (app/shell/sketch/):
 // the stage it was drawn at, and each item: an element moved or resized (move), another copy of one
@@ -563,13 +563,24 @@ export function receive(data, root = dir, { check = false } = {}) {
       if (c.point !== undefined || c.region !== undefined || c.target !== undefined || time) throw bad(i, ': more-variants has no element, spot, region or moment')
     } else if (c.action !== undefined) {
       const [slug, letter, more] = c.route.split('/')
-      if (!ACTIONS.has(c.action) || !letter || more !== undefined) throw bad(i, ': an action is pick, unpick, more, build, copy, try-it, copy-options, unslop, sketch, share-fix, share-repair, build-screen, map-note, add-link, build-design, option, more-options, to-prototype or ask-options, on a variant (<slug>/<letter>)')
+      if (!ACTIONS.has(c.action) || !letter || more !== undefined) throw bad(i, ': an action is pick, unpick, more, build, copy, try-it, copy-options, unslop, sketch, closer, bolder, share-fix, share-repair, build-screen, map-note, add-link, build-design, option, more-options, to-prototype or ask-options, on a variant (<slug>/<letter>)')
       // A published-link repair must reach the agent even when its source is gone.
       if (c.action === 'pick' || c.action === 'unpick') {
         let meta
         try { meta = metaOf(readFileSync(metaFile(slug), 'utf8')) } catch { throw bad(i, `: src/protos/${slug}/meta.ts is missing or isn't plain JSON, so a pick can't be marked in it`) }
         if (!meta?.variants?.[letter] && !hasVariant(slug, letter)) throw bad(i, `: ${slug} has no variant ${letter}`)
       } else if (c.action !== 'share-repair' && !hasVariant(slug, letter, root)) throw bad(i, `: ${slug} has no variant ${letter}`)
+    }
+    // Freeze the step at send time. A later change to a default cannot redirect this request.
+    let level
+    if (c.action === 'closer' || c.action === 'bolder') {
+      if (c.target !== undefined || c.point !== undefined || c.region !== undefined) throw bad(i, ': change the level of a whole variant')
+      const [slug, id] = c.route.split('/')
+      let current
+      try { current = metaOf(readFileSync(join(root, 'src', 'protos', slug, 'meta.ts'), 'utf8')).levels?.[id] } catch { /* missing level */ }
+      if (!Number.isInteger(current) || current < 1 || current > 5) throw bad(i, ': no creativity level for this variant')
+      level = current + (c.action === 'closer' ? -1 : 1)
+      if (level < 1 || level > 5) throw bad(i, ': already at the end of the creativity scale')
     }
     let polish
     if (c.action === 'unslop') {
@@ -596,6 +607,7 @@ export function receive(data, root = dir, { check = false } = {}) {
       n: i + 1, route: c.route, text: c.text.trim().slice(0, 4000),
       ...(c.action ? { action: c.action } : {}),
       ...(polish ? { polishSkill: polish.key, polishLabel: polish.label } : {}),
+      ...(level ? { level } : {}),
       ...(sketch ? { sketch } : {}),
       ...(slot ? { slot } : {}),
       ...(c.action === 'more-variants' ? { count: c.count } : {}),
@@ -621,7 +633,7 @@ export function receive(data, root = dir, { check = false } = {}) {
   // check: only whether the batch would be taken, with nothing written (Send checks before it marks
   // comments sent on the host).
   if (check) { validatePolish(); return { batch: null, comments: list } }
-  const wanted = list.find(c => ['try-it', 'copy-options', 'unslop', 'sketch'].includes(c.action))
+  const wanted = list.find(c => ['try-it', 'copy-options', 'unslop', 'sketch', 'closer', 'bolder'].includes(c.action))
   if (wanted && list.length !== 1) throw bad(0, ': request one optional capability at a time')
   // A pick is made before the batch is seen, so the agent reads about one already made, and it is
   // done when it has no note; a note stays pending until the agent handles it. A failed pick says why (marked:
@@ -632,7 +644,11 @@ export function receive(data, root = dir, { check = false } = {}) {
     if (c.action === 'build') {
       const [slug, letter] = c.route.split('/')
       try {
-        if (metaOf(readFileSync(metaFile(slug), 'utf8'))?.picked !== letter) { moved = pick(c.route, false) === 'moved' || moved; c.picked = true }
+        // Keep the requested variant's component names with the batch, even if the pick changes.
+        // Only proto built, after the implementation is verified, sets the Built mark.
+        const meta = metaOf(readFileSync(metaFile(slug), 'utf8'))
+        if (Array.isArray(meta.components?.[letter])) c.components = meta.components[letter].map(e => e?.name).filter(Boolean)
+        if (meta.picked !== letter) { moved = pick(c.route, false) === 'moved' || moved; c.picked = true }
       } catch { /* the build is asked for either way */ }
       continue
     }

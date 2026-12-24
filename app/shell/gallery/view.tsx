@@ -1,6 +1,7 @@
 // The gallery: one card per exploration (its pick, else its first option), those waiting for a pick
 // first, each section a panel on the desk. A card opens its options in a drawer under its row; an option
 // opens it.
+import { Level } from '../creativity'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Proto } from '../shell'
 import { t, tn } from '../i18n'
@@ -99,7 +100,7 @@ function Drawer({ p, pic, open, pick, agent }: { p: Proto | null; pic: Pic; open
                   <div key={v.id} data-rec-card={rec || undefined} className={'w-40 shrink-0 sm:w-52 motion-safe:animate-[proto-gallery-rise_.4s_cubic-bezier(.32,.72,0,1)_both] ' + (rec ? 'rounded-[18px] bg-indigo-500/[.07] p-2.5 shadow-[0_8px_30px_-8px_rgb(99_102_241/.35)] ring-1 ring-indigo-500/25 dark:bg-indigo-400/[.09] dark:ring-indigo-400/30 sm:w-56' : '')} style={{ animationDelay: `${60 + i * 35}ms` }}>
                     <button type="button" data-gallery-option={route} onClick={() => open(route)} title={t('Open')} className="group block w-full cursor-pointer text-start">
                       <div className={`rounded-xl transition-[box-shadow,translate] duration-200 ${LIFT} ${shown.picked === v.id ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-[var(--gallery-bg,var(--desk-card))]' : rec ? 'ring-2 ring-indigo-500 dark:ring-indigo-400' : ''}`}><Thumb p={shown} letter={v.id} pic={pic} want /></div>
-                      <div className="mt-2 flex items-center gap-1.5 text-[13px]"><span className="tabular-nums text-zinc-400">{numberOf(v.id)}</span><span dir="auto" className="truncate">{v.name}</span>{shown.picked === v.id && <Ph name="checkFill" className="size-3.5 text-emerald-500" />}
+                      <div className="mt-2 flex items-center gap-1.5 text-[13px]"><span className="tabular-nums text-zinc-400">{numberOf(v.id)}</span><span dir="auto" className="truncate">{v.name}</span><Level level={v.level} />{shown.picked === v.id && <Ph name="checkFill" className="size-3.5 text-emerald-500" />}
                         {rec && <span className={'ms-auto flex shrink-0 items-center gap-1 text-xs font-medium ' + REC}><Ph name="sparkle" className="size-3" />{t('{agent}’s pick', { agent: agent || t('The agent') })}</span>}</div>
                       {take && <p data-rec-take dir="auto" className={'mt-0.5 text-xs leading-snug ' + (rec ? REC : 'text-zinc-500 dark:text-zinc-400')}>{take}</p>}
                     </button>

@@ -1,7 +1,7 @@
 # The product's design system: DESIGN.md and the component catalog
 
 Read this for any prototype in a project that already has UI, whatever the request calls it (a new
-screen, a flow, a redesign). A prototype there uses the product's real tokens and real components.
+screen, a flow, a redesign). Follow the [creativity level](creativity.md) for each variant when reusing tokens and components.
 Rebuilding a dropdown the product already has is the mistake this prevents. A project with no UI yet
 has nothing to reuse: skip this.
 
@@ -51,12 +51,32 @@ For each element a design needs, before writing any markup for it:
 3. Use that import in the variant, with sample data, and check with `proto shoot <route> --click "<css>"`
    that it looks and opens right (`--click` also reaches a popup it opens on `<body>`; for a phone's open
    popup add `--size 390x844`). Style it only through its own props.
-4. Nothing found: build the element in the product's own look.
+4. Nothing found: at levels 1 and 2 compose existing pieces. At level 3 mark any new component with `@new Name`. At levels 4 and 5 follow the chosen visual direction.
 
 Add only what the design uses. Don't fill the catalog by scanning the project.
 
 One agent does this before other variants are written, and passes the import lines to any
 subagent with the brief.
+
+### When a variant introduces a reusable component
+
+Export the component from a file in the prototype folder. Declare it before showing the variant,
+once per component and variant, using the named export or a file with a default export.
+
+```sh
+proto component orders/B OrderStatus --file parts.tsx --use "show an order's progress"
+```
+
+The file is relative to `src/protos/orders/`. Add `--app apps/web` in a monorepo. Repeat with a
+new file to replace the declaration, or use `proto component orders/B OrderStatus --off` to remove it.
+
+The local catalog reads declarations from the currently picked variants. Picks in the page and
+`proto pick` work alike. Other prototypes can immediately import a planned component using
+`proto system find OrderStatus`. An existing component with the same name or a known alias
+(such as Select for Dropdown) takes precedence. When two picks declare the same name, the last
+prototype in slug order supplies the import. Changing or clearing a pick removes its planned
+entries. Archiving hides them until you restore the prototype. A [completed Build](build.md#finish-every-verified-build)
+keeps its real entries even after an unpick or archive. Planned entries and source routes always stay local.
 
 ### When it can't be imported
 

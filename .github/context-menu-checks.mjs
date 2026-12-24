@@ -152,6 +152,7 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
   const meta = join(app, 'src/protos/ctxfx/meta.ts')
   const spec = JSON.parse(readFileSync(meta, 'utf8').split('export default')[1])
   spec.states = [{ id: 'second', name: 'Second state', click: [] }]
+  spec.levels = { A: 2 }
   writeFileSync(meta, 'export default ' + JSON.stringify(spec, null, 2) + '\n')
   proto(['done', 'ctxfx'])
   proto(['ask', '--to', 'ctxfx/A', 'Review the heading'])
@@ -172,6 +173,8 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
           return b?.getClientRects().length && b.textContent.trim()
         }
         if (!['ctx-fav', 'vm-comment', 'ctx-link'].every(visible)) return 'missing quick command'
+        const closer = m.querySelector('[data-step=closer]'), bolder = m.querySelector('[data-step=bolder]')
+        if (!closer || !bolder || closer.getBoundingClientRect().bottom > bolder.getBoundingClientRect().top) return 'expected two stacked level actions'
         const pick = m.querySelector('[data-send]'), more = m.querySelector('[data-request-extra=more]')
         if (!pick || !more || pick.offsetWidth < m.clientWidth - 20 || more.getBoundingClientRect().top < pick.getBoundingClientRect().bottom) return 'expected a full-width pick above requests'
         for (const [id, actions] of [['tree', ['ctx-select', 'ctx-aside']], ['share', ['ctx-share-link', 'ctx-share']]]) {

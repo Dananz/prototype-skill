@@ -20,8 +20,11 @@ it doesn't apply. `useMotion` is the page's own and the build drops it; the moti
 durations, delays and easings, is what ships.
 
 Build it in the real codebase with the project's own components and patterns; the variant file is
-a starting point, not a paste. What it imports from `@project/` is already the real component; a copy
-under `.prototypes/_design/` stands for the file `proto system` names beside it. Then screenshot the built screen the way Current's references were
+a starting point, not a paste. Check the import paths. An import under `@project/.prototypes/_project/`
+is a planned component to implement in the product. A copy under `.prototypes/_design/` stands for the
+real file named by `proto system`. Reuse other `@project/` components directly.
+
+Screenshot the built screen the way Current's references were
 taken (step 2), at the variant's size, into the app's `.proto/ref/<slug>/built-<letter>.png` (each
 state as `built-<letter>-<state>.png`), and run
 
@@ -30,10 +33,29 @@ proto shoot <slug>/<letter> --ref .proto/ref/<slug>/built-<letter>.png --as buil
 ```
 
 It writes `<slug>-<letter>-vs-built.png`: the variant, the build and the two laid over each other.
-Read it and fix the build until the overlay shows no double edges. Reply with that sheet,
-screenshots of the real feature, and any line of the handoff left unticked. When the handoff's last
-line says the catalog has components the repository's DESIGN.md doesn't, offer once to add them
-(`references/design-system.md`, section 5).
+Read it and fix the build until the overlay shows no double edges.
+
+### Finish every verified Build
+
+Run this last, before replying, for the exact route you implemented. A page Build request picks
+the variant. Only this command marks it Built. For a design, finish each implemented route.
+
+```sh
+proto built orders/B OrderStatus=src/ui/OrderStatus.tsx PriceTag=src/ui/PriceTag.tsx
+```
+
+Pass one `Name=path` per new component, including any added during implementation. Paths start at
+the project root. In a monorepo use `--app apps/web`. Reused components need no mapping. If the
+screen only reused existing components, run `proto built orders/B`. For a declared component
+intentionally left out, remove its declaration first with `proto component orders/B PriceTag --off`
+and explain the omission. Correct any rejected paths and rerun the command.
+
+The command registers the real files in the local catalog with the source route. The next
+prototype gets their imports from `proto system find`. If it suggests a DESIGN.md sync, offer it
+once, as described in [Sharing it with the team](design-system.md#5-sharing-it-with-the-team).
+Wait for agreement before writing to the repository. Never commit DESIGN.md.
+
+Reply with the comparison sheet, screenshots of the real feature and any unticked handoff items.
 
 ## Only if asked: share snapshots
 

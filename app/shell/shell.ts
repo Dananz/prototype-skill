@@ -25,6 +25,7 @@ import { createSpotlight, showable, showIcon, whereIs } from './spotlight'
 import { describe as describeComment } from './comments/dom'
 import type { Target } from './comments/types'
 import { plain as commentText } from './comments/ui'
+import { levelHtml, levelLabel } from './creativity'
 import { createComments, type MenuRow, type Subject, type VariantCommand, type VariantMenu } from './comments/index'
 import { islandPrefs } from './comments/island-prefs'
 import { createMotion } from './motion/index'
@@ -58,7 +59,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Placard } from './view/placard'
 import { deviceAt, deviceById, DEVICES, dims, FILL_MIN_W, nativeOf, ORDER, SIZES, sizeIcon, wearDevice, wornDevice, type Size, type ViewSize } from './view/sizes'
 
-export type Variant = { id: string; name: string; file: string; load: () => Promise<unknown>; theme?: string }
+export type Variant = { id: string; built?: boolean; level?: number; name: string; file: string; load: () => Promise<unknown>; theme?: string }
 /** A variant as it was before a change the user asked for (app/history.mjs): n counts from 1, oldest
  *  first; before: the asks it came before; note: why it was kept by hand. */
 export type Version = { n: number; at: string; note: string; before: { text: string; at: string }[]; file: string; load: () => Promise<unknown> }
@@ -504,6 +505,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const REC = 'text-indigo-600 dark:text-indigo-300'
   const lobbyOrder = (p: Proto) => { const k = pickOf(p); return k ? [...p.variants.filter(v => v.id === k), ...p.variants.filter(v => v.id !== k)] : p.variants }
   const PICK = 'text-emerald-700 dark:text-emerald-400'
+  const builtMark = (v?: Variant | null) => v?.built ? `<span data-built class="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-indigo-500/10 px-2 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">${ic('build', 'size-3')}${t('Built')}</span>` : ''
+  // Keep the two labels together, including when a card has to wrap below its title.
+  const variantMarks = (v: Variant) => v.level && v.built
+    ? `<span class="inline-flex shrink-0 items-center gap-1">${levelHtml(v.level)}${builtMark(v)}</span>`
+    : levelHtml(v.level) || builtMark(v)
   const pickChip = (p: Proto, cls = '') => pickOf(p) ? `<span title="${esc(t('Picked {label}', { label: variantRef(p, pickOf(p)) }))} · ${esc(p.variants.find(v => v.id === pickOf(p))!.name)}" class="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/10 px-1.5 text-[11px] font-semibold ${PICK} ${cls}">${ic('check', 'size-3')}${esc(variantRef(p, pickOf(p)))}</span>` : ''
   // Where the sidebar docks: the project tree from a tablet up (below, it is the phone's sheet); the
   // classic columns, the layout Settings keeps when the tree is off, from a desk up (below, a drawer).
@@ -549,8 +555,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function vRow(q: Proto, v: Variant, sel: boolean, big = false) {
     const pl = st.place, here = pl.view === 'variant' && pl.proto === q.id && pl.variant === v.id
     const w = workOf(), kids = kidsOf(q, v.id).length > 0
+    // Classic columns can be too narrow for a name, a level and a pick in one line.
+    const caption = v.level && !big
+      ? `<span class="min-w-0 flex-1"><span dir="auto" class="block truncate leading-[15px]">${esc(v.name)}</span><span data-level="${v.level}" class="block truncate text-[11px] leading-3 text-zinc-500 dark:text-zinc-400">${levelLabel(v.level)}</span></span>`
+      : `<span dir="auto" class="min-w-0 flex-1 truncate">${esc(v.name)}</span>${levelHtml(v.level)}`
     return `<div data-mv="${esc(q.id)}:${v.id}" class="group/vr relative"><button data-act="mv:${esc(q.id)}:${v.id}" aria-current="${sel}"${kids ? ' data-opens' : ''} class="${rowCls(big)} ${here ? 'bg-sky-500/15 font-medium text-sky-950 dark:text-sky-50' : sel ? SELC : ROWC}">
-      <span class="min-w-3.5 shrink-0 text-center text-[11px] font-semibold tabular-nums ${sel ? '' : 'text-zinc-400'}">${variantLabel(q, v.id)}</span><span dir="auto" class="min-w-0 flex-1 truncate">${esc(v.name)}</span><span class="flex shrink-0 items-center justify-end gap-1.5 empty:hidden ${big ? 'group-hover/vr:min-w-8 group-has-[:focus-visible]/vr:min-w-8 group-has-[[aria-expanded=true]]/vr:min-w-8 [@media(pointer:coarse)]:min-w-8' : 'group-hover/vr:min-w-6 group-has-[:focus-visible]/vr:min-w-6 group-has-[[aria-expanded=true]]/vr:min-w-6 [@media(pointer:coarse)]:min-w-6'} group-hover/vr:empty:flex group-hover/vr:invisible group-has-[:focus-visible]/vr:empty:flex group-has-[:focus-visible]/vr:invisible group-has-[[aria-expanded=true]]/vr:empty:flex group-has-[[aria-expanded=true]]/vr:invisible [@media(pointer:coarse)]:empty:flex [@media(pointer:coarse)]:me-6">${starMark(q, v.id)}${v.id === pickOf(q) ? `<span title="${esc(t('Picked'))}" class="shrink-0">${ic('picked', `size-4 ${PICK}`)}</span>` : ''}${w?.p === q && w.v === v ? `<span title="${esc(t('Your requests change this one'))}" class="shrink-0">${ic('pin', 'size-3 text-emerald-600 dark:text-emerald-400')}</span>` : ''}${openComments(q.id, v.id)}${editing(q.id, v.id) ? pulse('size-1.5') : ''}${kids ? ic('right', `size-3 shrink-0 ${sel ? 'text-sky-600 dark:text-sky-400' : 'text-zinc-400'}`) : ''}</span></button><button data-act="vm:${esc(q.id)}:${v.id}" aria-label="${esc(t('Options for {name}', { name: v.name }))}" aria-haspopup="menu" aria-expanded="${st.open === 'vmenu' && st.vmenu?.proto === q.id && st.vmenu.variant === v.id}" title="${esc(t('Options: comment on this, pick, build, Try it, copy options, share screenshots'))}" class="absolute ${big ? 'end-2 size-8' : 'end-1 size-6'} top-1/2 grid -translate-y-1/2 place-items-center rounded-md text-zinc-500 opacity-0 hover:bg-zinc-900/10 hover:text-zinc-900 focus-visible:opacity-100 group-hover/vr:opacity-100 group-has-[:focus-visible]/vr:opacity-100 aria-expanded:bg-zinc-900/10 aria-expanded:opacity-100 dark:text-zinc-400 dark:hover:bg-white/15 dark:hover:text-white dark:aria-expanded:bg-white/15 [@media(pointer:coarse)]:opacity-100">${ic('dots', 'size-5')}</button></div>`
+      <span class="min-w-3.5 shrink-0 text-center text-[11px] font-semibold tabular-nums ${sel ? '' : 'text-zinc-400'}">${variantLabel(q, v.id)}</span>${caption}<span class="flex shrink-0 items-center justify-end gap-1.5 empty:hidden ${big ? 'group-hover/vr:min-w-8 group-has-[:focus-visible]/vr:min-w-8 group-has-[[aria-expanded=true]]/vr:min-w-8 [@media(pointer:coarse)]:min-w-8' : 'group-hover/vr:min-w-6 group-has-[:focus-visible]/vr:min-w-6 group-has-[[aria-expanded=true]]/vr:min-w-6 [@media(pointer:coarse)]:min-w-6'} group-hover/vr:empty:flex group-hover/vr:invisible group-has-[:focus-visible]/vr:empty:flex group-has-[:focus-visible]/vr:invisible group-has-[[aria-expanded=true]]/vr:empty:flex group-has-[[aria-expanded=true]]/vr:invisible [@media(pointer:coarse)]:empty:flex [@media(pointer:coarse)]:me-6">${starMark(q, v.id)}${v.id === pickOf(q) ? `<span title="${esc(t('Picked'))}" class="shrink-0">${ic('picked', `size-4 ${PICK}`)}</span>` : ''}${w?.p === q && w.v === v ? `<span title="${esc(t('Your requests change this one'))}" class="shrink-0">${ic('pin', 'size-3 text-emerald-600 dark:text-emerald-400')}</span>` : ''}${openComments(q.id, v.id)}${editing(q.id, v.id) ? pulse('size-1.5') : ''}${kids ? ic('right', `size-3 shrink-0 ${sel ? 'text-sky-600 dark:text-sky-400' : 'text-zinc-400'}`) : ''}</span></button><button data-act="vm:${esc(q.id)}:${v.id}" aria-label="${esc(t('Options for {name}', { name: v.name }))}" aria-haspopup="menu" aria-expanded="${st.open === 'vmenu' && st.vmenu?.proto === q.id && st.vmenu.variant === v.id}" title="${esc(t('Options: comment on this, pick, build, Try it, copy options, share screenshots'))}" class="absolute ${big ? 'end-2 size-8' : 'end-1 size-6'} top-1/2 grid -translate-y-1/2 place-items-center rounded-md text-zinc-500 opacity-0 hover:bg-zinc-900/10 hover:text-zinc-900 focus-visible:opacity-100 group-hover/vr:opacity-100 group-has-[:focus-visible]/vr:opacity-100 aria-expanded:bg-zinc-900/10 aria-expanded:opacity-100 dark:text-zinc-400 dark:hover:bg-white/15 dark:hover:text-white dark:aria-expanded:bg-white/15 [@media(pointer:coarse)]:opacity-100">${ic('dots', 'size-5')}</button></div>`
   }
   /** One prototype in a column; choosing it opens its variants. */
   const pRow = (k: Proto, sel: boolean, big = false) => `<button data-act="mp:${esc(k.id)}" aria-current="${sel}" data-opens class="${rowCls(big)} ${sel ? SELC : k.archived ? 'text-zinc-400 hover:bg-zinc-900/[.04] dark:hover:bg-white/[.06]' : ROWC}">
@@ -705,7 +715,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function paintTree() {
     if (!treeOn) return
     const next = treeInput(), was = treeSnap
-    const key = (x: TreeInput | null) => x && JSON.stringify({ ...x, protos: x.protos.map(p => [p.id, p.title, p.picked, p.archived, p.from, p.session, p.favorites, p.recommend?.pick, p.variants.map(v => v.id + v.name), p.states.map(s => [s.id, s.only])]), building: [...x.building] })
+    const key = (x: TreeInput | null) => x && JSON.stringify({ ...x, protos: x.protos.map(p => [p.id, p.title, p.picked, p.archived, p.from, p.session, p.favorites, p.recommend?.pick, p.variants.map(v => [v.id, v.name, v.level]), p.states.map(s => [s.id, s.only])]), building: [...x.building] })
     if (key(next) === key(was)) return
     treeSnap = next
     treeWatchers.forEach(f => f())
@@ -1059,7 +1069,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const refsFor = (p: Place): unknown[] => {
     if (p.view === 'session') return [nestKey(), ...lobbyRoots().flatMap(q => [q.id, q.title, ...lobbyOrder(q).slice(0, 1).flatMap(v => [v.file, v.name])])]
     const proto = byId(p.proto)!
-    if (p.view === 'proto') return [st.stack, nestKey(), proto.title, proto.kind, ...lobbyOrder(proto).flatMap(v => [v.id, v.name, v.file])]
+    if (p.view === 'proto') return [st.stack, nestKey(), proto.title, proto.kind, ...lobbyOrder(proto).flatMap(v => [v.id, v.name, v.level, v.file])]
     const v = proto.variants.find(v => v.id === p.variant)!
     return [proto.kind, v.file, p.state, p.tool, p.tool === 'history' ? versionOf(proto, v.id)?.file ?? '' : '', p.tool === 'history' ? versionsOf(proto, v.id).length : 0, JSON.stringify(proto.states), chosenHere()?.map(x => x.file).join() ?? '']
   }
@@ -1706,7 +1716,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     // The recommended card: in its own place, a soft indigo panel, its take in indigo and Pick across its width.
     return `<div ${rec ? 'data-rec-card' : ''} class="min-w-0 ${k && v.id !== k ? 'opacity-60 transition-opacity hover:opacity-100 focus-within:opacity-100' : ''} ${rec ? '-m-2.5 rounded-[18px] bg-indigo-500/[.07] p-2.5 shadow-[0_8px_30px_-8px_rgb(99_102_241/.35)] ring-1 ring-indigo-500/25 dark:bg-indigo-400/[.09] dark:ring-indigo-400/30' : ''}"><button data-act="pv:${esc(p.id)}:${v.id}" class="group block w-full min-w-0 text-start">
         <div class="overflow-hidden rounded-lg transition ${v.id === k ? 'ring-2 ring-emerald-500' : rec ? 'ring-2 ring-indigo-500 dark:ring-indigo-400' : 'ring-1 ring-black/10 group-hover:ring-2 group-hover:ring-zinc-900 dark:ring-white/10 dark:group-hover:ring-white'}">${thumb(p, 'aspect-[16/10]')}</div>
-        <div class="mt-2 flex items-center gap-2"><span class="font-semibold">${variantRef(p, v.id)}</span><span class="truncate text-zinc-500">${esc(v.name)}</span>${starMark(p, v.id)}${v.id === k ? `<span class="inline-flex shrink-0 items-center gap-1 text-xs font-medium ${PICK}">${ic('check', 'size-3.5')}${t('Picked')}</span>` : ''}${editing(p.id, v.id) ? `<span class="ms-auto inline-flex items-center gap-1.5 text-xs text-emerald-600">${pulse('size-1.5')}${building(p.id, v.id) ? t('building') : t('editing')}</span>` : rec ? `<span class="ms-auto inline-flex shrink-0 items-center gap-1 text-xs font-medium ${REC}">${ic('sparkle', 'size-3.5')}${esc(t('{agent}’s pick', { agent: agentName(session.agent) }))}</span>` : ''}</div>${take ? `<p data-rec-take dir="auto" class="mt-0.5 text-[13px] leading-snug ${rec ? REC : 'text-zinc-500 dark:text-zinc-400'}">${esc(take)}</p>` : ''}</button>${rec ? `<button data-act="rec-pick:${esc(p.id)}:${v.id}" data-rec-pick class="mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 text-[13px] font-medium text-white hover:bg-indigo-500">${ic('picked', 'size-4')}${esc(t('Pick {v}', { v: variantRef(p, v.id) }))}</button>` : ''}${kidChips(p, v.id)}</div>`
+        <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1"><span class="flex min-w-0 items-center gap-2"><span class="shrink-0 font-semibold">${variantRef(p, v.id)}</span><span class="truncate text-zinc-500">${esc(v.name)}</span></span>${variantMarks(v)}${starMark(p, v.id)}${v.id === k ? `<span class="inline-flex shrink-0 items-center gap-1 text-xs font-medium ${PICK}">${ic('check', 'size-3.5')}${t('Picked')}</span>` : ''}${editing(p.id, v.id) ? `<span class="ms-auto inline-flex items-center gap-1.5 text-xs text-emerald-600">${pulse('size-1.5')}${building(p.id, v.id) ? t('building') : t('editing')}</span>` : rec ? `<span class="ms-auto inline-flex shrink-0 items-center gap-1 text-xs font-medium ${REC}">${ic('sparkle', 'size-3.5')}${esc(t('{agent}’s pick', { agent: agentName(session.agent) }))}</span>` : ''}</div>${take ? `<p data-rec-take dir="auto" class="mt-0.5 text-[13px] leading-snug ${rec ? REC : 'text-zinc-500 dark:text-zinc-400'}">${esc(take)}</p>` : ''}</button>${rec ? `<button data-act="rec-pick:${esc(p.id)}:${v.id}" data-rec-pick class="mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 text-[13px] font-medium text-white hover:bg-indigo-500">${ic('picked', 'size-4')}${esc(t('Pick {v}', { v: variantRef(p, v.id) }))}</button>` : ''}${kidChips(p, v.id)}</div>`
   }
   function protoGrid(p: Proto) {
     return `<div ${p.variants.length > VIRTUAL_THRESHOLD ? 'data-virtual-preview' : ''} class="${GRID} p-4 sm:p-6">${p.variants.length > VIRTUAL_THRESHOLD ? '' : lobbyOrder(p).map(v => gridCard(p, v)).join('')}</div>`
@@ -1715,7 +1725,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Every variant at full size, one after another, live. Each frame is at least as tall as the
   // stage (a grid, so a root with h-full fills it) and contains its own position:fixed.
   function stackCard(p: Proto, v: Variant) {
-    const head = (v: Variant) => `<div class="mb-3 flex h-8 min-w-0 items-center gap-2 ${p.kind === 'phone' ? 'justify-center' : ''}"><button data-act="pv:${esc(p.id)}:${v.id}" title="${esc(t('Open {v}', { v: variantRef(p, v.id) }))}" class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md hover:underline hover:decoration-zinc-400 hover:underline-offset-4"><span class="font-semibold">${variantRef(p!, v.id)}</span><span dir="auto" class="truncate text-zinc-500">${esc(v.name)}</span></button>${starMark(p, v.id)}${v.id === pickOf(p) ? `<span class="inline-flex shrink-0 items-center gap-1 text-xs font-medium ${PICK}">${ic('check', 'size-3.5')}${t('Picked')}</span>` : ''}${editing(p.id, v.id) ? pulse('size-1.5') : ''}${builtFrom(p, v.id).map(k => `<button data-act="lobby:proto:${esc(k.id)}" class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ${NEST}">${ic('branch', 'size-3.5')}${bd(k.title)}</button>`).join('')}</div>`
+    const head = (v: Variant) => `<div class="mb-3 flex min-h-8 min-w-0 flex-wrap items-center gap-2 ${p.kind === 'phone' ? 'justify-center' : ''}"><button data-act="pv:${esc(p.id)}:${v.id}" title="${esc(t('Open {v}', { v: variantRef(p, v.id) }))}" class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md hover:underline hover:decoration-zinc-400 hover:underline-offset-4"><span class="font-semibold">${variantRef(p!, v.id)}</span><span dir="auto" class="truncate text-zinc-500">${esc(v.name)}</span></button>${variantMarks(v)}${starMark(p, v.id)}${v.id === pickOf(p) ? `<span class="inline-flex shrink-0 items-center gap-1 text-xs font-medium ${PICK}">${ic('check', 'size-3.5')}${t('Picked')}</span>` : ''}${editing(p.id, v.id) ? pulse('size-1.5') : ''}${builtFrom(p, v.id).map(k => `<button data-act="lobby:proto:${esc(k.id)}" class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium ${NEST}">${ic('branch', 'size-3.5')}${bd(k.title)}</button>`).join('')}</div>`
     if (cardView()) return `<section data-stack-item class="min-w-0 px-4">${head(v)}${thumb(p, 'aspect-[16/10]')}</section>`
     return p.kind === 'phone' ? `<section data-stack-item class="min-w-0">${head(v)}<div data-phone class="${PHONE} [contain:layout_paint]" ${phoneSize(p)}><div data-phone-screen class="h-full overflow-hidden"><div data-mount dir="ltr" class="h-full overflow-y-auto"></div></div></div></section>` : `<section data-stack-item><div class="px-4 sm:px-6">${head(v)}</div><div class="grid min-h-[var(--stage-h)] border-y border-black/[.07] bg-white [contain:layout_paint] dark:border-white/10 dark:bg-zinc-950"><div data-mount dir="ltr" class="min-w-0"></div></div></section>`
   }
@@ -1846,23 +1856,29 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     // the title (it opens the tree) with the state line under it, and Pick, which says where the variant
     // stands and opens its decide sheet. The variants are in the pill; the tree replaces the columns.
     const dv = view === 'variant' && p && v ? v : null
+    const paired = dv?.built && dv.level
+    const builtMarks = dv?.built ? variantMarks(dv) : ''
     const dvPicked = !!dv && pickOf(p!) === dv.id
     const dvStates = dv ? statesOf(p!, dv.id) : []
     const dvState = dv && pv ? pv.tool === 'all' ? t('All states') : pv.tool === 'history' ? t('History · v{n}', { n: versionOf(p!, dv.id)?.n ?? '' }) : dvStates.find(x => x.id === pv.state)?.name ?? t('At rest') : ''
     const dvN = dv && pv && !pv.tool && dvStates.length ? `${Math.max(0, dvStates.findIndex(x => x.id === pv.state)) + (pv.state ? 2 : 1)}/${dvStates.length + 1}` : ''
+    // On narrow phones keep the check and number visible and the full Picked label for screen readers.
+    const pickedLabel = paired ? `<span class="max-[410px]:sr-only">${t('Picked')}</span>` : t('Picked')
+    const titlePad = paired ? 'px-1.5 max-[360px]:px-0.5' : 'px-1.5'
     const treeBar = `<div data-phone-bar class="flex min-w-0 flex-1 items-center gap-1 sm:hidden">
         <button data-act="phone-menu" data-shoot="bar-session" aria-label="${t('Menu')}" aria-haspopup="dialog" class="relative grid size-9 shrink-0 place-items-center rounded-lg active:bg-zinc-900/5 dark:active:bg-white/10"><span class="grid size-7 place-items-center rounded-lg bg-zinc-900 text-[13px] font-bold text-white dark:bg-white dark:text-zinc-900">${initial}</span><span class="absolute end-0.5 top-0.5 flex rounded-full ring-2 ring-white dark:ring-zinc-950">${pulse('size-2.5', st.live && !st.stopped)}</span></button>
         <div class="flex min-w-0 flex-1 flex-col items-start">
-          <button data-act="phone-tree" data-shoot="bar-title" aria-haspopup="dialog" aria-label="${t('Project tree')}: ${esc(view === 'session' ? session.name : p!.title)}" class="max-w-full truncate rounded-md px-1.5 text-start font-semibold leading-tight active:bg-zinc-900/5 dark:active:bg-white/10"><span dir="auto">${esc(view === 'session' ? session.name : p!.title)}</span></button>
-          ${dv && (dvStates.length || versionsOf(p!, dv.id).length) ? `<button data-act="states" data-shoot="bar-state" aria-haspopup="dialog" aria-label="${t('States: {state}. Show all states', { state: esc(dvState) })}" class="mt-0.5 flex h-[18px] min-w-0 max-w-full items-center gap-1 rounded-full px-1.5 text-[12px] leading-none text-sky-700 active:bg-zinc-900/5 dark:text-sky-300 dark:active:bg-white/10"><span dir="auto" class="min-w-0 truncate">${esc(dvState)}</span>${dvN ? `<span class="shrink-0 tabular-nums text-zinc-400 dark:text-white/40">${dvN}</span>` : ''}${ic('caret-up', 'size-2.5 shrink-0 text-zinc-400')}</button>`
-            : dv ? `<span dir="auto" class="max-w-full truncate px-1.5 text-[11px] text-zinc-500">${variantRef(p!, dv.id)} · ${esc(dv.name)}</span>` : ''}
+          <button data-act="phone-tree" data-shoot="bar-title" aria-haspopup="dialog" aria-label="${t('Project tree')}: ${esc(view === 'session' ? session.name : p!.title)}" class="max-w-full truncate rounded-md ${titlePad} text-start font-semibold leading-tight active:bg-zinc-900/5 dark:active:bg-white/10"><span dir="auto">${esc(view === 'session' ? session.name : p!.title)}</span></button>
+          ${dv && (dvStates.length || versionsOf(p!, dv.id).length) ? `<button data-act="states" data-shoot="bar-state" aria-haspopup="dialog" aria-label="${t('States: {state}. Show all states', { state: esc(dvState) })}" class="mt-0.5 flex h-[18px] min-w-0 max-w-full items-center gap-1 rounded-full ${titlePad} text-[12px] leading-none text-sky-700 active:bg-zinc-900/5 dark:text-sky-300 dark:active:bg-white/10"><span dir="auto" class="min-w-0 truncate">${esc(dvState)}</span>${dvN ? `<span class="shrink-0 tabular-nums text-zinc-400 dark:text-white/40">${dvN}</span>` : ''}${ic('caret-up', 'size-2.5 shrink-0 text-zinc-400')}</button>`
+            : dv ? `<span dir="auto" class="max-w-full truncate ${titlePad} text-[11px] text-zinc-500">${variantRef(p!, dv.id)} · ${esc(dv.name)}${dv.level && !dv.built ? ' · ' + levelLabel(dv.level) : ''}</span>` : ''}
         </div>
-        ${dv ? `<button data-act="phone-decide" data-shoot="bar-decide" aria-haspopup="dialog" class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold ring-1 ring-inset ${dvPicked ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300' : 'bg-white text-zinc-800 ring-black/[.1] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/15'}">${ic(dvPicked ? 'picked' : 'pick', 'size-4')}${dvPicked ? `${t('Picked')} ${variantRef(p!, dv.id)}` : t('Pick')}</button>` : ''}
+        ${builtMarks}
+        ${dv ? `<button data-act="phone-decide" data-shoot="bar-decide" aria-haspopup="dialog" class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 ${paired ? 'max-[360px]:px-1.5' : ''} text-[12px] font-semibold ring-1 ring-inset ${dvPicked ? 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300' : 'bg-white text-zinc-800 ring-black/[.1] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/15'}">${ic(dvPicked ? 'picked' : 'pick', 'size-4')}${dvPicked ? `${pickedLabel} ${variantRef(p!, dv.id)}` : t('Pick')}</button>` : ''}
       </div>`
-    const phoneBar = treeOn && !framed ? treeBar : `<div class="grid min-w-0 flex-1 grid-cols-[1fr_auto_1fr] items-center gap-1 sm:hidden">
+    const phoneBar = treeOn && !framed ? treeBar : `<div class="grid min-w-0 flex-1 ${paired ? 'grid-cols-[minmax(2rem,1fr)_minmax(0,2fr)_auto]' : 'grid-cols-[1fr_auto_1fr]'} items-center gap-1 sm:hidden">
         <div class="flex min-w-0">${up ? `<button data-act="${up.act}" class="flex h-9 min-w-0 items-center gap-0.5 rounded-lg pe-2 text-zinc-600 active:bg-zinc-900/5 dark:text-zinc-400 dark:active:bg-white/10">${ic('left', 'size-5')}<span dir="auto" class="truncate">${esc(up.label)}</span></button>` : ''}</div>
         <button data-act="menu:protos" aria-haspopup="dialog" class="flex h-10 min-w-0 max-w-[13rem] items-center gap-1 rounded-lg px-2 active:bg-zinc-900/5 dark:active:bg-white/10"><span class="min-w-0 leading-tight"><span dir="auto" class="block truncate font-semibold">${esc(view === 'session' ? session.name : p!.title)}</span>${where ? `<span dir="auto" class="block truncate text-[11px] font-medium text-sky-700 dark:text-sky-300">${whereHtml}</span>` : v ? `<span dir="auto" class="block truncate text-[11px] text-zinc-500">${variantRef(p!, v.id)} · ${esc(v.name)}</span>` : ''}</span>${ic('chev', 'size-3.5 shrink-0 text-zinc-400')}</button>
-        <div class="flex justify-end">${settingsBtn(true)}</div>
+        <div class="flex items-center justify-end gap-1">${builtMarks}${settingsBtn(true)}</div>
       </div>`
     // The switcher: where you are on two lines (the prototype and variant, then the session and
     // what it was built from), opening the whole session as columns.
@@ -1873,7 +1889,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const switcher = `<div class="relative flex min-w-0">
         <button data-act="open:switch" data-shoot="switcher" aria-haspopup="dialog" aria-expanded="${opened('switch')}" title="${t('Every prototype and variant')}" class="flex h-10 min-w-0 items-center gap-2 rounded-lg px-2.5 text-start hover:bg-zinc-900/5 dark:hover:bg-white/10 ${opened('switch') ? ON : ''}">
           <span class="min-w-0 leading-tight">
-            <span class="flex min-w-0 items-center gap-1.5 font-semibold">${view === 'session' ? `<span dir="auto" class="truncate">${esc(session.name)}</span>` : `<span dir="auto" class="truncate">${esc(p!.title)}</span><span class="shrink-0 font-normal text-zinc-400">·</span>${v ? `<b class="shrink-0">${variantRef(p!, v.id)}</b><span dir="auto" class="min-w-0 truncate">${esc(v.name)}</span>` : `<span class="shrink-0 font-normal text-zinc-500">${t('All variants')}</span>`}`}${p && pickOf(p) && v?.id === pickOf(p) ? ic('check', `size-3.5 shrink-0 ${PICK}`) : ''}</span>
+            <span class="flex min-w-0 items-center gap-1.5 font-semibold">${view === 'session' ? `<span dir="auto" class="truncate">${esc(session.name)}</span>` : `<span dir="auto" class="truncate">${esc(p!.title)}</span><span class="shrink-0 font-normal text-zinc-400">·</span>${v ? `<b class="shrink-0">${variantRef(p!, v.id)}</b><span dir="auto" class="min-w-0 truncate">${esc(v.name)}</span>${v.built ? '' : levelHtml(v.level)}` : `<span class="shrink-0 font-normal text-zinc-500">${t('All variants')}</span>`}`}${p && pickOf(p) && v?.id === pickOf(p) ? ic('check', `size-3.5 shrink-0 ${PICK}`) : ''}</span>
             <span class="flex min-w-0 items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">${sub}${where ? `<span class="shrink-0 text-zinc-300 dark:text-zinc-600">·</span><span dir="auto" class="min-w-0 truncate font-medium text-sky-700 dark:text-sky-300">${whereHtml}</span>` : ''}</span>
           </span>${ic('chev', `size-3.5 shrink-0 text-zinc-400 transition-transform ${opened('switch') ? 'rotate-180' : ''}`)}</button>
         ${pop(opened('switch'), miller(), 'start-0 top-11', 'switch')}</div>`
@@ -1897,11 +1913,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         : `${toGallery(t('Explorations on no screen'), 'text-zinc-500')}${sep}${toProto(p)}${option(p)}`
       const jumpBtn = `<button data-act="jump" data-shoot="jump" aria-label="${t('Jump to')} (⌘K)" title="${t('Jump to')} · ⌘K" class="${IB} shrink-0">${ic('search')}<kbd dir="ltr" class="hidden font-sans text-[11px] text-zinc-400 lg:inline">⌘K</kbd></button>`
       keepScroll(bar, `${phoneBar}<div class="hidden min-w-0 flex-1 items-center gap-1 sm:flex"><button data-act="side:1" class="${IB} shrink-0 ${st.side ? (sideAt() === 'sm' ? 'sm:hidden' : 'lg:hidden') : ''}" title="${t('Show sidebar · ⌘\\')}" aria-label="${t('Show sidebar')}">${ic('sidebar')}</button>
-        <nav data-crumb aria-label="${t('Where you are')}" class="flex min-w-0 items-center gap-0.5 text-sm">${crumb}</nav>
+        <nav data-crumb aria-label="${t('Where you are')}" class="flex min-w-0 items-center gap-0.5 text-sm">${crumb}</nav>${builtMarks}
         <div class="ms-auto flex shrink-0 items-center gap-1">${stepper}${stepper ? '<span class="mx-1 h-5 w-px bg-black/10 dark:bg-white/10"></span>' : ''}${jumpBtn}${shareBtn()}${moreBtn()}</div></div>`)
     } else
     keepScroll(bar, `${phoneBar}<div class="hidden min-w-0 flex-1 items-center gap-1 sm:flex"><button data-act="side:1" class="${IB} shrink-0 ${st.side ? (sideAt() === 'sm' ? 'sm:hidden' : 'lg:hidden') : ''}" title="${t('Show sidebar · ⌘\\')}" aria-label="${t('Show sidebar')}">${ic('sidebar')}</button>
-      ${switcher}
+      ${switcher}${builtMarks}
       <div class="ms-auto flex shrink-0 items-center gap-1">
         ${stepper}${stepper && (view === 'variant' || viewOk() || railOn() || copyCounts().lines || hasMotion() || decideOf()) ? '<span class="mx-1 h-5 w-px bg-black/10 dark:bg-white/10"></span>' : ''}
         ${replayBtn()}${deviceBtn()}${commentBtn()}${tweaksBtn()}${copyBtn()}${roundBtn()}${motionBtn()}${decideBtn()}${shareBtn()}${moreBtn()}
@@ -2168,7 +2184,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     paintSheet({
       open: st.sheet && !!key,
       title: p?.title ?? '',
-      rows: vs.map(v => ({ id: v.id, label: variantLabel(p!, v.id), name: v.name, on: v.id === vid, picked: v.id === (p ? pickOf(p) : ''), fav: !!p && favOf(p, v.id), editing: !!p && editing(p.id, v.id) })),
+      rows: vs.map(v => ({ id: v.id, label: variantLabel(p!, v.id), name: v.name, level: v.level, on: v.id === vid, picked: v.id === (p ? pickOf(p) : ''), fav: !!p && favOf(p, v.id), editing: !!p && editing(p.id, v.id) })),
       lobby: st.place.view === 'proto',
       favs: p?.favorites.length ? { on: favOnly, count: p.favorites.length } : undefined,
       onFavs: () => setFavOnly(!favOnly),
@@ -2232,7 +2248,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const [proto, variant] = route.split('/'), q = byId(proto), v = q?.variants.find(x => x.id === variant)
     if (!q || !v) return null
     const cur = decideOf(), here = !!cur && cur.proto === q.id && cur.variant === v.id
-    const subject: Subject = { proto: q.id, variant: v.id, label: variantRef(q, v.id), name: v.name, picked: pickOf(q) === v.id, hints: here ? cur!.hints : false, copy: here ? cur!.copy : false }
+    const subject: Subject = { proto: q.id, variant: v.id, label: variantRef(q, v.id), name: v.name, level: v.level, picked: pickOf(q) === v.id, hints: here ? cur!.hints : false, copy: here ? cur!.copy : false }
     const away = () => { st.decide = ''; st.tree = false }
     return comments.decideIn(subject, {
       onDone: () => { st.decide = ''; render() },
@@ -3772,7 +3788,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function decideOf(): Subject | null {
     const p = cur(), pl = st.place
     const v = p && pl.view === 'variant' ? p.variants.find(x => x.id === pl.variant) : undefined
-    return p && v ? { proto: p.id, variant: v.id, label: variantRef(p, v.id), name: v.name, picked: pickOf(p) === v.id, hints: hints.of(toolHost()).length > 0, copy: copy.of(toolHost()).length > 0 } : null
+    return p && v ? { proto: p.id, variant: v.id, label: variantRef(p, v.id), name: v.name, level: v.level, picked: pickOf(p) === v.id, hints: hints.of(toolHost()).length > 0, copy: copy.of(toolHost()).length > 0 } : null
   }
   function decideBtn() {
     const d = decideOf()
@@ -3891,7 +3907,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const m = st.vmenu, q = m && byId(m.proto), v = q?.variants.find(x => x.id === m?.variant)
     if (!q || !v) return null
     const cur = decideOf(), same = !!cur && cur.proto === q.id && cur.variant === v.id
-    return { proto: q.id, variant: v.id, label: variantRef(q, v.id), name: v.name, picked: pickOf(q) === v.id, hints: same ? cur.hints : false, copy: same ? cur.copy : false }
+    return { proto: q.id, variant: v.id, label: variantRef(q, v.id), name: v.name, level: v.level, picked: pickOf(q) === v.id, hints: same ? cur.hints : false, copy: same ? cur.copy : false }
   }
   const drawVmenu = comments.mountDecide(root.querySelector<HTMLElement>('[data-vmenu]')!)
   // A press anywhere outside the options closes them: in the switcher under them, the switcher
@@ -4622,7 +4638,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       const before = new Map(protos.map(p => [p.id, new Set(p.variants.map(v => v.id))]))
       // Stars or the agent's recommendation changed elsewhere (`proto fav`, `proto recommend`, another tab): an
       // overview's cards are its layer, so it is drawn again below.
-      const starsOf = (list: Proto[]) => list.map(p => `${p.id}:${p.favorites.join()}:${JSON.stringify(p.recommend ?? '')}`).join('|')
+      const starsOf = (list: Proto[]) => list.map(p => `${p.id}:${p.favorites.join()}:${p.variants.filter(v => v.built).map(v => v.id).join()}:${JSON.stringify(p.recommend ?? '')}`).join('|')
       const restar = starsOf(all) !== starsOf(next)
       all = next
       protos = shown(next)

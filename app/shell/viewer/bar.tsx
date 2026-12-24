@@ -4,6 +4,7 @@
 // The second row is for comments (comments.tsx): the field, the commenters' faces and count, and
 // in the full view the Comment toggle for pins; asking for the comments grows the same card upward
 // into them. On a phone the bar is that row alone, and the same list is the switcher (named).
+import { Level } from '../creativity'
 import { useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type RefObject } from 'react'
 import { Popover } from '@base-ui/react/popover'
 import { rtl, t, tn } from '../i18n'
@@ -46,8 +47,10 @@ export function Bar({ screens, i, go, step, store, api, root, full, back, wide, 
         className={`${card} pointer-events-auto mx-auto flex flex-col p-1.5 shadow-[0_18px_40px_-12px_rgba(0,0,0,.5)] transition-[border-radius] duration-[230ms] ease-out motion-reduce:transition-none ${row && talk.open ? 'rounded-[20px]' : 'rounded-[24px]'} ${wide ? 'max-w-[540px]' : 'max-w-[440px]'}`}>
         {row && <Panel here={here} wide={wide} list={list} />}
         {wide && <div className="flex h-9 shrink-0 items-center gap-1 ps-3 pe-1">
-          <p className="min-w-0 flex-1 truncate text-[13px]">
-            <bdi dir="ltr" className="text-zinc-400 tabular-nums">#{cur.n}</bdi> <bdi className="font-semibold">{cur.name}</bdi>
+          <p className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+            <bdi dir="ltr" className="shrink-0 text-zinc-400 tabular-nums">#{cur.n}</bdi>
+            <bdi className="min-w-0 truncate font-semibold">{cur.name}</bdi>
+            <Level level={cur.v.level} />
           </p>
           <div className="grid shrink-0 items-center justify-items-end [&>*]:[grid-area:1/1]">
           {fullOn.mounted && f && (
@@ -113,7 +116,7 @@ export function Jump({ screens, i, go, step, root, named }: {
         <Popover.Trigger data-switcher="" aria-label={t('Design {i} of {n}. Jump to a design', { i: i + 1, n: screens.length })}
           className={`inline-flex h-7 items-center gap-1 rounded-lg px-1.5 ${named ? 'text-[13px]' : 'text-[12px]'} text-zinc-500 tabular-nums hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-zinc-100`}>
           {named
-            ? <><bdi dir="ltr" className="text-zinc-400 tabular-nums">#{screens[i].n}</bdi><bdi className="max-w-[42vw] truncate font-semibold text-zinc-900 dark:text-zinc-100">{screens[i].name}</bdi><span dir="ltr" className="text-zinc-400 tabular-nums">· {i + 1}/{screens.length}</span></>
+            ? <><bdi dir="ltr" className="text-zinc-400 tabular-nums">#{screens[i].n}</bdi><bdi className="max-w-[42vw] truncate font-semibold text-zinc-900 dark:text-zinc-100">{screens[i].name}</bdi><Level level={screens[i].v.level} /><span dir="ltr" className="text-zinc-400 tabular-nums">· {i + 1}/{screens.length}</span></>
             : <>{t('{i} of {n}', { i: i + 1, n: screens.length })}</>}<Icon name="caret-down" className="size-3" />
         </Popover.Trigger>
         <Popover.Portal container={root}>
@@ -125,7 +128,7 @@ export function Jump({ screens, i, go, step, root, named }: {
                   <button key={s.key} aria-current={k === i || undefined} onClick={() => { setOpen(false); go(s.key) }}
                     className={`flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-start text-[13px] ${k === i ? 'bg-sky-500/10' : 'hover:bg-zinc-900/[.04] dark:hover:bg-white/[.06]'}`}>
                     <bdi dir="ltr" className={`w-7 shrink-0 tabular-nums ${k === i ? 'font-semibold text-sky-600 dark:text-sky-400' : 'text-zinc-400'}`}>#{s.n}</bdi>
-                    <bdi className={`min-w-0 flex-1 truncate ${k === i ? 'font-semibold' : ''}`}>{s.name}</bdi>
+                    <bdi className={`min-w-0 flex-1 truncate ${k === i ? 'font-semibold' : ''}`}>{s.name}</bdi><Level level={s.v.level} />
                     <Count n={talk.notes.filter(c => c.variant === s.key).length} />
                   </button>
                 ))}

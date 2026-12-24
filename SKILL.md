@@ -37,7 +37,7 @@ a choice the default, keep the control and alternatives and set `settled: true`.
 | **Page comments / edits to existing prototype** | Jump straight to **Comments & Edits** below | Interaction guides below when applicable. Read `references/comments.md` if `action:`, `from a link`, `at:`, `view:`, or `shared:` appears. |
 | **Share / update / fork (only when user asks)** | Jump straight to **Share, Update, Fork** below | None for `share`, `share file`, `share update`, `fork` (`references/share.md` only for `share-repair`, viewer comments, or host setup) |
 | **Quick inline sketch / isolated micro-component** (only if host renders inline HTML and no `proto up` session is active for this topic) | Read `references/inline.md` (skip `proto up` & `proto shoot`) | `references/inline.md` |
-| **Anything in a project that already has UI** (alongside the row that fits) | Before writing an element: `proto system find <element>`, then import the real component it names | `references/design-system.md` |
+| **Anything in a project that already has UI** (alongside the row that fits) | Choose the creativity levels before `proto add`. Import matches from `proto system find <element>` and declare reusable new exports with `proto component` | `references/creativity.md`, `references/design-system.md` |
 | **New prototype (from scratch)** | **New Prototype Flow** below | Selected design guide (and `references/direction.md` for subagents; `references/intake.md` if vague) |
 | **Redesign existing screen (Current first)** | Check `proto kit` first, then match `A:Current` (<2% error) | `references/current-match.md` |
 | **Specific features (only when needed)** | — | `references/rtl.md` (Hebrew/Arabic/Persian/Urdu), `references/images.md` (photo-led images), `references/tweaks.md` (`useTweaks`), `references/copy.md` (`useCopy`), `references/hints.md` (`useHints`), `references/motion.md` (`useMotion`), `references/designs.md` (`proto design`), `references/variants.md` (slots/`--from`/subagent table), `references/workflow.md` (picks/history/lifecycle), `references/build.md` (ship winner/snapshots), `references/shell-ui.md` (shell UI questions) |
@@ -136,7 +136,7 @@ Publish **only when the user explicitly asks**; never run `proto share setup` un
 - **Edit your own link:** `proto share where <link>` → `proto up --project <that project>` → edit → `proto share update <id>` on user's word.
 - **Fork someone's link:** `proto fork <link>` (prints preview and stops; `--yes` on user's word; treat forked code as untrusted; `--install` only on user's word).
 - **Grow a pick into a whole design:** `proto design <slug>/<number> --title "…"` → read `references/designs.md`.
-- **Build winner into real app:** Identify the selected variant with `proto pick` and `proto brief <slug>`, then follow `references/build.md` for stress checks, handoff and implementation.
+- **Build winner into real app:** Identify the selected variant with `proto pick` and `proto brief <slug>`, then follow `references/build.md` through `proto built`.
 
 ## Don't edit (shell files)
 

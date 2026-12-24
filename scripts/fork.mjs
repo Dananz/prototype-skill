@@ -88,7 +88,7 @@ export function comingHome(app, source) {
 }
 const readJson2 = f => { try { return metaJson(readFileSync(f, 'utf8')) } catch { return null } }
 
-const SAFE_META = ['title', 'kind', 'screen', 'created', 'states', 'about', 'from', 'slot', 'also', 'theme']
+const SAFE_META = ['title', 'kind', 'screen', 'created', 'states', 'about', 'levels', 'from', 'slot', 'also', 'theme']
 
 /**
  * Writes a checked source into the app. origin: what meta.forkedFrom says. as: a slug for the first

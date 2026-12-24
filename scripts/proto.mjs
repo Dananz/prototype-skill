@@ -9,6 +9,7 @@
 //             [--next]   the first parent's next versions: a pick among them is built into it
 //             [--kit[=<name>]] [--current <screen>]   on the project's design kit: its theme, parts and
 //             packages, and with --current that screen's saved Current as A (with its references)
+//             [--level 1..5 | --spread 1,2,3] [--existing | --new-product]   creativity in an existing product
 //             [--app <folder>]   the app of a monorepo it is for: its tokens in theme.css
 //             [--design <id> [--flow "<name>"]]   a new screen of that design (its options; #1 stands in until a pick)
 //   proto design <slug>/<number> [--title "…"] [--id <id>]   that pick becomes screen 1 of a new design (a set of
@@ -34,6 +35,8 @@
 //   proto perf <slug>/<letter>[/<state>] [--drag <css>] [--click <css>] [--size <w>x<h>] [--dpr 2] [--hz <n>] [--seconds 3]
 //             frames per second at rest (or while dragging that element), how busy the main and GPU
 //             threads are, and the design's slowest functions; run it on anything that animates
+//   proto component <slug>/<letter> <Name> --file parts.tsx [--use "…"] [--app <folder>]   reuse this export when picked; --off removes it
+//   proto built <slug>/<letter> [Name=src/ui/Name.tsx …] [--app <folder>]   finish a verified Build and register its real components
 //   proto handoff <slug>/<letter>   a checklist of what that variant has, for building it into the codebase
 //   proto handoff --design <id> [--screens a,b]   building a design's screens (or the ones named), their links as navigation
 //   proto brief <slug>   the decision brief: the ask, the pick and why, the other directions, the changes
@@ -53,6 +56,10 @@
 //             arrive in `proto inbox` as an intake batch. See references/intake.md for the file's shape.
 //   proto intake [status] | clear   what is open and whether it was answered, or take the questions away
 //   proto skill <id> | --for <workflow> [--use <id>] [--print] | --list
+//   proto level <slug> [1..5|off]   show or save the default for future variants. Add /<number> to set just that variant.
+//   proto level --project-default [1..5|off] --yes   only with the user's approval
+//   proto level <slug>/<number> --request <batch>/<n>   make the Closer or Bolder copy
+//   proto level <slug>/<copy> --discard   remove an untouched Closer or Bolder copy
 //   proto polish <slug>/<variant> [--use <id> | --request <batch>/<n>]
 //   proto polish <slug>/<copy> --discard   remove an untouched polish copy (declined, or nothing to change)
 //   proto sketch <slug>/<variant> --request <batch>/<n>   copy a variant for the layout the user sketched in the page;
@@ -148,7 +155,9 @@ import { scheduleSkillUpdate, skillUpdateCached } from './self-update.mjs'
 import { legacySessions, locked as lockApp, longPath, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
 import { importSession, untold } from './import.mjs'
+import * as creativity from './creativity.mjs'
 import { appsOf, tokenFiles } from './code-design.mjs'
+import { builtEntries, componentApp, declarations, declare } from './components.mjs'
 import * as system from './system.mjs'
 
 const SKILL = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -178,7 +187,7 @@ const flags = {}
 const args = []
 // Flags that are only on or off never take the next word, so `add --from-picks mix` or
 // `pick --off hero` still reads the slug as the slug.
-const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet', 'copied'])
+const SWITCHES = new Set(['project-default', 'existing', 'new-product', 'from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet', 'copied'])
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) { args.push(a); continue }
@@ -809,6 +818,9 @@ function addFiles() {
     if (!/^[A-Z]{1,2}$/.test(id)) die(`variant ids are capital letters (A, B … AA): "${id}"`)
     const name = rest.join(':').trim() || id
     added[id] = name
+  }
+  Object.assign(set, creativity.levelsFor(projectRoot(), current(), added, flags, die))
+  for (const [id, name] of Object.entries(added)) {
     const file = join(pdir, `${id}.${kit.ext}`)
     if (!existsSync(file)) { writeFileSync(file, stubOf(stub, id, name)); fresh.push(id) }
   }
@@ -980,6 +992,7 @@ async function done() {
   const dir = sessionDir()
   need(dir)
   if (!args.length) die('which variant? proto done <slug>/<letter> (or <slug> for all of its variants)')
+  creativity.checkLevels(projectRoot(), dir, args, readMeta)
   const ended = endBuilding(dir, args)
   // One line: agents read this command's output through `tail -1`.
   const { closed, pending, shared } = locked(dir, () => closeWaiting(dir))
@@ -1122,6 +1135,35 @@ function pick() {
     const pending = assignmentNeeded(dir, slug, id) || buildUpNeeded(dir, slug, id)
     if (pending) console.log(pending)
   }
+}
+
+// Declarations follow the pick in meta.ts. A Build is recorded only after its real files are known.
+function components() {
+  const dir = sessionDir(), project = projectRoot(), [route, ...argsForRoute] = args
+  need(dir)
+  if (!/^[a-z0-9][a-z0-9-]*\/[A-Z]{1,2}$/.test(route)) die(`usage: proto ${cmd} <slug>/<letter> …`)
+  const { proto, variant } = target(dir, route), folder = join(dir, 'src', 'protos', proto), file = join(folder, 'meta.ts')
+  try {
+    const app = locked(dir, () => {
+      const text = readFileSync(file, 'utf8'), meta = JSON.parse(text.replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, ''))
+      const rows = declarations(meta, variant), app = componentApp(project, flags.app, rows)
+      if (cmd === 'component') {
+        if (argsForRoute.length !== 1) throw Error('give one component name')
+        meta.components ??= {}
+        meta.components[variant] = declare(folder, app, rows, argsForRoute[0], flags)
+      } else {
+        const entries = builtEntries(project, app, route, rows, argsForRoute, system.designOf(project, app).components)
+        if (entries.length) system.record(project, app, ...entries)
+        meta.built = [...new Set([...(meta.built ?? []), variant])]
+      }
+      writeWhole(file, withMeta(text, meta), scratchOf(dir))
+      return app
+    })
+    if (cmd === 'component') return console.log(`${route}: ${argsForRoute[0]} ${flags.off ? 'removed' : 'available when picked, unless the catalog already has one'}`)
+    console.log(`built ${route}${argsForRoute.length ? ': ' + argsForRoute.join(', ') : ''}`)
+    const offer = system.syncLine(project, app)
+    if (offer) console.log(offer)
+  } catch (e) { die(e.message) }
 }
 
 // ---------- favorites ----------
@@ -2143,7 +2185,7 @@ function handoff() {
     `${code(`proto shoot ${route} --ref ${ref()} --as built`)}, read ${t.proto}-${t.variant}-vs-built.png and fix until the overlay shows no double edges`,
     ...states.map(x => `${x.name || x.id}, built: screenshot it to ${ref(x.id)}, then ${code(`proto shoot ${route}/${x.id} --ref ${ref(x.id)} --as built`)}`),
     'Tick each line above once the build has it, or say why it doesn\'t apply',
-    ...[system.syncLine(projectRoot())].filter(Boolean),
+    `After verification, run ${code(`proto built ${route}${declarations(meta, t.variant).map(e => ` ${e.name}=<project-file>`).join('')}`)} with the real paths of all new components. Omit components already in the product. Offer any DESIGN.md sync it prints`,
   ])
   console.log(out.join('\n'))
 }
@@ -2233,7 +2275,6 @@ const ACTIONS = {
   pick: 'done: marked in the page and now the working variant; a reply is only a note',
   unpick: 'done: the pick is off in the page; a reply is only a note',
   'more-variants': 'new variants in this prototype (the route is the prototype; count says how many): continue its letters with proto add <slug> --variants "…", each a new direction, different from the existing variants and from each other',
-  build: 'build this variant into the codebase',
   'try-it': 'add useHints for this variant only: useful demo values, steps and scenarios; preserve the working design; reply --done after checking it',
   unslop: 'run the selected polish skill on a new variant: read references/polish.md for the queued workflow',
   sketch: 'build a new variant from the layout the user sketched: read references/sketch.md, then run proto sketch <slug>/<letter> --request <batch>/<n>',
@@ -2248,7 +2289,7 @@ const ACTIONS = {
   'build-screen': 'a <Go to="<slug>"> link on this variant leads to a screen not built yet (the text names the slug): add it to the same design and flow with proto add <slug> --design <id> --variants "…" (its first option stands in until a pick), written on the design\'s shared parts, then reply --done naming it',
   'map-note': 'a note from the map about a link line or a whole flow of a design (the text says which): change the screens, links or flow the way it asks, then reply --done saying what changed',
   'add-link': 'a link drawn on the map from this screen to another (the text names the target slug): put <Go to="<slug>"> on the element the text names, else on the one it most likely belongs on, in this variant, then reply --done naming the element',
-  'build-design': 'build these screens of the design into the codebase, its links as real navigation: run proto handoff --design <id> --screens <slugs> (the text names them) for the checklist, build each screen from its route, and say which screens are still open explorations',
+  'build-design': 'build these screens of the design into the codebase, its links as real navigation: run proto handoff --design <id> --screens <slugs> (the text names them) for the checklist, build each screen from its route, finish each verified screen with proto built <slug>/<letter> and its real component files, and say which screens are still open explorations',
   intake: 'the answers to your questions: plan the directions from them (a question left to you is yours to decide; say what you picked), then reply --done',
 }
 const FAILED = {
@@ -2359,6 +2400,7 @@ function pendingAssignment(dir, c) {
 }
 
 function actionText(dir, c) {
+  if (c.action === 'closer' || c.action === 'bolder') return `make a new version at level ${c.level} ${creativity.names[c.level]}: read references/creativity.md, run proto level ${c.route} --request <batch>/<n>, edit only the copy`
   if (c.action === 'unslop' && (c.target || c.point || c.region)) return 'a legacy Unslop request on part of a variant; polish now runs on a whole variant, so make no copy: tell the user to use the whole-variant action, with proto reply <batch>/<n> "…" --done'
   if (c.action === 'unslop') return `${ACTIONS.unslop}${c.polishSkill ? `; selected: ${c.polishSkill}` : ''}`
   const suffix = standsIn(dir, c)
@@ -2374,7 +2416,7 @@ function actionText(dir, c) {
     return `marked in the page and now the working variant; ${c.buildUp}${c.note ? '. Handle the note too' : ''}` + suffix
   }
   if (c.action === 'pick' && c.note && !c.done) return 'marked in the page and now the working variant; handle the note, then reply --done' + suffix
-  if (c.action === 'build' && c.picked) return 'picked in the page and now the working variant; build this variant into the codebase' + suffix
+  if (c.action === 'build') return `${c.picked ? 'picked in the page and now the working variant; ' : ''}build this variant into the codebase following references/build.md: proto handoff ${c.route}, then after verification proto built ${c.route} with the real files${c.components?.length ? ' for ' + c.components.join(', ') : ''}` + suffix
   // New variants from one variant nest under it, as their own prototype; never new letters beside it.
   if (c.action === 'more') return `new variants from this one, nested under it: proto add <new slug> --from ${c.route} --next --title "…" --variants "A:…,B:…"` + suffix
   return (ACTIONS[c.action] || '') + suffix
@@ -3272,10 +3314,47 @@ function skillCmd() {
   if (flags.print) console.log(readFileSync(skill.path, 'utf8').trimEnd())
 }
 
-// proto polish and proto sketch both make a new variant from a copy of one: polish runs a polish skill
-// on it, sketch builds the layout the user sketched in the page. They share the copy, its ownership,
-// its reuse on a retry of the same request, and --discard while it is untouched.
+function level() {
+  if (flags.request !== undefined || flags.discard) return derived('level')
+  const dir = sessionDir(), project = projectRoot()
+  need(dir)
+  const projectWide = flags['project-default'] === true
+  const [route, value] = projectWide ? ['', ...args] : args
+  const [slug, id] = (route || '').split('/')
+  if (!projectWide && !/^[a-z0-9][a-z0-9-]*(\/[A-Z]{1,2})?$/.test(route || '')) die('proto level <slug>[/<number>] [1..5|off] or proto level --project-default [1..5|off] --yes')
+  if (value !== undefined && !/^(?:[1-5]|off)$/.test(value)) die('level takes a number from 1 to 5, or off')
+  if (projectWide && value !== undefined && flags.yes !== true) die("only the user sets a project default. After their confirmation, pass --yes")
+  const describe = n => creativity.valid(n) ? `${n} ${creativity.names[n]}` : 'unset'
+  const error = locked(dir, () => {
+    if (projectWide) {
+      if (value !== undefined) {
+        if (value === 'off') rmSync(creativity.projectFile(project), { force: true })
+        else writeJson(creativity.projectFile(project), { level: Number(value) })
+      }
+      return console.log(`project default: ${describe(creativity.projectDefault(project))}`)
+    }
+    const meta = readMeta(dir, slug)
+    if (!meta || (id && !meta.variants?.[id])) return `no such prototype or variant: ${route}`
+    if (id && isCurrent(meta.variants[id]) && value && value !== '1') return 'Current stays at level 1'
+    if (value !== undefined) {
+      if (id) {
+        if (value === 'off') delete meta.levels?.[id]
+        else meta.levels = { ...meta.levels, [id]: Number(value) }
+      } else if (value === 'off') delete meta.defaultLevel
+      else meta.defaultLevel = Number(value)
+      const file = join(dir, 'src', 'protos', slug, 'meta.ts')
+      writeWhole(file, withMeta(readFileSync(file, 'utf8'), meta), scratchOf(dir))
+    }
+    if (id) return console.log(`${route}: ${describe(meta.levels?.[id])}`)
+    console.log(`${slug} default: ${describe(meta.defaultLevel)}, project default: ${describe(creativity.projectDefault(project))}`)
+    for (const [letter, n] of Object.entries(meta.levels ?? {})) console.log(`  ${shown(letter)} ${describe(n)}`)
+  })
+  if (error) die(error)
+}
+
+// Polish, sketch and one-step creativity requests share a copy, its ownership and retry handling.
 const DERIVED = {
+  level: { action: ['closer', 'bolder'], what: 'creativity request', usage: 'proto level <slug>/<number> --request <batch>/<n>' },
   polish: { action: 'unslop', what: 'polish request', usage: 'proto polish needs the source variant: <slug>/<number>' },
   sketch: { action: 'sketch', what: 'sketch request', usage: 'proto sketch needs the sketched variant and its request: <slug>/<number> --request <batch>/<n>' },
 }
@@ -3287,7 +3366,7 @@ async function derived(kind) {
   const { action, what, usage } = DERIVED[kind]
   const route = args[0] || ''
   if (!/^[a-z0-9][a-z0-9-]*\/[A-Z]{1,2}$/.test(route)) die(usage)
-  if (kind === 'sketch' && flags.use !== undefined) die('a sketch is built by Prototype itself; --use is for proto polish')
+  if (kind !== 'polish' && flags.use !== undefined) die('--use is for proto polish')
   if (kind === 'sketch' && !flags.discard && flags.request === undefined) die(usage)
   if (flags.request !== undefined && flags.use !== undefined) die('a queued polish request already has its skill selected')
   const dir = sessionDir(), session = need(dir), [slug, source] = route.split('/')
@@ -3302,7 +3381,7 @@ async function derived(kind) {
     const [batch, n] = ref.split('/')
     const file = join(inboxDir(dir), 'taken', batch, 'batch.json')
     const comment = readJson(file, null)?.comments?.find(c => c.n === Number(n))
-    if (comment?.action !== action || comment.route !== route || comment.done || comment.withdrawn) throw new Error(`${ref} is not an open ${what} for ${route}`)
+    if (!(Array.isArray(action) ? action.includes(comment?.action) : comment?.action === action) || comment.route !== route || comment.done || comment.withdrawn) throw new Error(`${ref} is not an open ${what} for ${route}`)
     if (comment.target || comment.point || comment.region) throw new Error(`${ref} is a legacy targeted polish request. Ask the user to use the whole-variant action.`)
     return comment
   }
@@ -3313,10 +3392,16 @@ async function derived(kind) {
   }
   try {
     const queued = request()
-    // Requests from before skill selection was introduced are explicitly Unslop.
-    skill = kind === 'sketch'
-      ? { key: 'prototype:sketch', label: 'Sketch', path: join(SKILL, 'references', 'sketch.md') }
-      : resolvedSkill({ workflow: 'polish', choice: queued ? queued.polishSkill ?? 'prototype:unslop' : flags.use })
+    if (kind === 'level') {
+      if (!creativity.valid(queued?.level)) die(usage)
+      const labels = session.lang === 'he' ? { closer: 'קרוב יותר למקור', bolder: 'נועז יותר' } : { closer: 'Closer to existing', bolder: 'Bolder' }
+      skill = { key: `level ${queued.level} ${creativity.names[queued.level]}`, label: labels[queued.action], path: join(SKILL, 'references', 'creativity.md') }
+    } else if (kind === 'sketch') {
+      skill = { key: 'prototype:sketch', label: 'Sketch', path: join(SKILL, 'references', 'sketch.md') }
+    } else {
+      // Requests from before skill selection was introduced are explicitly Unslop.
+      skill = resolvedSkill({ workflow: 'polish', choice: queued ? queued.polishSkill ?? 'prototype:unslop' : flags.use })
+    }
     copyPath = locked(dir, () => {
       const active = request()
       const meta = readMeta(dir, slug)
@@ -3344,6 +3429,8 @@ async function derived(kind) {
       try {
         writeJson(sessionFile(dir), { ...state, building: { ...building, [copy]: new Date().toISOString() } }, scratchOf(dir))
         meta.variants = { ...variants, [id]: `${variants[source] ?? source} · ${skill.label}` }
+        const nextLevel = kind === 'level' ? active.level : meta.levels?.[source]
+        if (creativity.valid(nextLevel)) meta.levels = { ...meta.levels, [id]: nextLevel }
         if (active) meta.polishRequests = { ...meta.polishRequests, [id]: ref }
         meta.polishFrom = { ...meta.polishFrom, [id]: source }
         // Match add --join's ownership while keeping the original conversation, pick and settings.
@@ -3359,7 +3446,7 @@ async function derived(kind) {
   } catch (error) { die(error.message) }
   const letter = basename(copyPath).split('.')[0]
   console.log(`copy ${slug}/${letter}: ${copyPath}`)
-  console.log(`${kind === 'sketch' ? 'workflow' : 'skill'} ${skill.key}: ${skill.path}`)
+  console.log(`${kind === 'polish' ? 'skill' : 'workflow'} ${skill.key}: ${skill.path}`)
   if (session.url) console.log(linkFor(session.url, `${slug}/${letter}`))
   if (handoff) {
     console.log(`sketch ${handoff.out}`)
@@ -3423,7 +3510,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
     ref = locked(dir, () => {
       const meta = readMeta(dir, slug)
       const from = meta?.polishFrom?.[copy]
-      if (!from) throw new Error(`${slug}/${copy} is not a polish copy (proto polish) or sketch copy (proto sketch)`)
+      if (!from) throw new Error(`${slug}/${copy} is not a polish copy (proto polish) or sketch copy (proto sketch) or creativity copy (proto level)`)
       if (meta.picked === copy) throw new Error(`${slug}/${copy} is picked; pick another variant first`)
       const ext = extensionOf(copy), sourceExt = extensionOf(from)
       if (!ext) throw new Error(`no variant ${slug}/${copy}`)
@@ -3433,6 +3520,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
       const request = meta.polishRequests?.[copy]
       const without = (record = {}) => Object.fromEntries(Object.entries(record).filter(([id]) => id !== copy))
       meta.variants = without(meta.variants)
+      if (meta.levels) meta.levels = without(meta.levels)
       meta.polishFrom = without(meta.polishFrom)
       if (meta.polishRequests) meta.polishRequests = without(meta.polishRequests)
       const metaFile = join(folder, 'meta.ts')
@@ -3452,7 +3540,8 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
 }
 
 const commands = {
-  up, add, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(!!flags.quiet), ls,
+  component: components, built: components,
+  up, add, level, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(!!flags.quiet), ls,
   stop: async () => { await stop(); console.log('stopped (files kept; proto up restarts it on the same link)') },
   // --project is the project's folder on every command, so the whole app is --all.
   rm: () => flags.all ? removeApp(sessionDir()) : rmMine(),

@@ -5,10 +5,11 @@
 // batch of one comment with an action and no element, so the inbox, `proto reply` and the Comments
 // list treat them like any other. A wide page opens them from the bar's check button as a menu; a
 // phone has them at the top of the variant sheet.
+import { Level, levelLabel } from '../creativity'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useAgentName, useCtx } from './ctx'
 import { useStore } from './store'
-import type { Action, Note } from './types'
+import type { Note } from './types'
 import { PLACEHOLDER, useTagField } from './tag-field'
 import { ACTION, Icon, PRIMARY, Pulse } from './ui'
 import { BROWSER_HINT, usePointerPlace, type Beside } from './menu'
@@ -18,7 +19,8 @@ import { BriefView } from './brief-view'
 import { isSendKey, sendKeyLabel } from './enter-sends'
 
 /** The variant on screen, and whether it is the prototype's pick. */
-export type Subject = { proto: string; variant: string; label: string; name: string; picked: boolean; hints?: boolean; copy?: boolean }
+export type Subject = { proto: string; variant: string; label: string; name: string; level?: number; picked: boolean; hints?: boolean; copy?: boolean }
+type Step = 'closer' | 'bolder'
 type Ask = 'pick' | 'more' | 'build' | 'try-it' | 'copy-options' | 'unslop'
 
 const NOTE: Record<Ask, { title: (v: string) => string; hint: string; done: (v: string) => string }> = {
@@ -35,7 +37,7 @@ export type VariantCommand = { id: string; label: string; icon: string; kbd?: st
 type CommandGroup = { id: string; label: string; icon: string; summary?: string; items: VariantCommand[] }
 export type VariantMenu = { quick: VariantCommand[]; lead: VariantCommand[]; groups: CommandGroup[] }
 
-const row = 'flex min-h-8 min-w-0 w-full items-center gap-2.5 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.05] disabled:opacity-50 dark:hover:bg-white/[.07] [@media(pointer:coarse)]:min-h-11'
+const row = 'flex min-h-8 [@media(max-height:650px)_and_(pointer:fine)]:min-h-[30px] min-w-0 w-full items-center gap-2.5 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.05] disabled:opacity-50 dark:hover:bg-white/[.07] [@media(pointer:coarse)]:min-h-11'
 
 function Commands({ items, quick, onDone }: { items: VariantCommand[]; quick?: boolean; onDone?: () => void }) {
   return <>{items.map(c => (
@@ -99,7 +101,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   const isUnslop = polish.key === 'prototype:unslop'
   const polishLabel = isUnslop ? t('Unslop into a new variant') : t('Polish with {skill} into a new variant', { skill: polish.label })
   const listening = !!state.inbox?.listening
-  const pending = (a: Ask | 'sketch') => state.inbox?.batches.some(b => b.comments.some(c => c.route === `${subject.proto}/${subject.variant}` && c.action === a && !c.scoped && !c.done && !c.withdrawn))
+  const pending = (a: Ask | Step | 'sketch') => state.inbox?.batches.some(b => b.comments.some(c => c.route === `${subject.proto}/${subject.variant}` && c.action === a && !c.scoped && !c.done && !c.withdrawn))
   const sending = useRef(false)
   const [ask, setAsk] = useState<Ask | null>(null)
   // Opening an agent request must not reuse or erase an unfinished reason for picking.
@@ -108,7 +110,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   const field = useTagField({ noElements: sheet, about: subject })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [said, setSaid] = useState<Ask | null>(null)
+  const [said, setSaid] = useState<Ask | Step | null>(null)
   // A settings change can refresh the menu without silently changing an open note's skill.
   const [polishDraft, setPolishDraft] = useState(polish)
   const startAsk = (action: Ask) => {
@@ -143,7 +145,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       setPaper({ markdown: body.markdown, file: body.file })
     } catch (e) { setPaper(null); setError(e instanceof Error ? e.message : t('Could not make the brief')) }
   }
-  const send = async (a: Action, words: Note = { body: [], tags: [] }) => {
+  const send = async (a: Ask | Step | 'unpick', words: Note = { body: [], tags: [] }) => {
     if (sending.current || field.adding || reason.adding) return
     sending.current = true
     const flip = a === 'pick' || a === 'unpick'
@@ -154,7 +156,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       await act.decide(subject, a, words, a === 'unslop' ? polishDraft : undefined)
       // The tiles stay open on a plain pick (it shows there, in green); a pick with a note closes them.
       if (flip) { const noted = ask === 'pick'; setAsk(null); field.clear(); if (!tiles || noted) onDone?.() }
-      else { setAsk(null); field.clear(); setSaid(a as Ask) }
+      else { setAsk(null); field.clear(); setSaid(a) }
     } catch (e) {
       if (flip) setWant(null)
       setError(e instanceof Error ? e.message : t('Could not send'))
@@ -204,7 +206,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
 
   if (said) return (
     <div role="status" className={sheet ? 'px-1 py-1.5' : 'p-3'}>
-      <p className="flex items-center gap-2 text-[13px] font-medium"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-proto-primary-soft text-proto-primary-soft-fg"><Icon name="check" className="size-3" /></span>{noteFor(said).done(v)}</p>
+      <p className="flex items-center gap-2 text-[13px] font-medium"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-proto-primary-soft text-proto-primary-soft-fg"><Icon name="check" className="size-3" /></span>{said === 'closer' || said === 'bolder' ? t('Requested a new version of {v}', { v }) : noteFor(said).done(v)}</p>
       <p className="mt-1.5 ps-7 text-xs text-zinc-500">{listening ? t('Sent to {agent}.', { agent }) : t('It waits until {agent} listens, on its next turn.', { agent })}</p>
     </div>
   )
@@ -270,6 +272,24 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
     </button>
   )
 
+  const level = subject.level
+  const stepPending = pending('closer') || pending('bolder')
+  const cancelHint = <p className="px-2 py-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>
+  const steps = level && <div className="mb-1.5 rounded-xl bg-zinc-900/[.04] dark:bg-white/[.06]">
+    {(['closer', 'bolder'] as const).map(action => {
+      const next = level + (action === 'closer' ? -1 : 1)
+      const waiting = pending(action)
+      return <button key={action} role={sheet ? undefined : 'menuitem'} data-step={action}
+        disabled={busy || reason.adding || !!waiting || next < 1 || next > 5} onClick={() => void send(action)}
+        className={extra}>
+        <Icon name={action} className="size-4 text-sky-700 dark:text-sky-400" />
+        <span className="flex-1 font-medium">{action === 'closer' ? t('Closer to existing') : t('Bolder')}</span>
+        <span className="text-xs text-zinc-600 dark:text-zinc-400">{waiting ? t('Requested') : levelLabel(next)}</span>
+      </button>
+    })}
+    {stepPending && cancelHint}
+  </div>
+
   const requestRows = <div className="rounded-xl bg-zinc-900/[.035] dark:bg-white/[.05] [&_svg]:text-sky-700 dark:[&_svg]:text-sky-400">
     {requests.map(a => <button key={a.id} role={sheet ? undefined : 'menuitem'} data-request-extra={a.id}
       onClick={() => startAsk(a.id)}
@@ -308,7 +328,10 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       </summary>
       {requestRows}
     </details> : <>
-      <p className="px-2 pb-1 pt-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t('Ask {agent}', { agent })}</p>
+      <div className="flex items-center justify-between px-2 pb-1 pt-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+        {t('Ask {agent}', { agent })}<Level level={level} />
+      </div>
+      {steps}
       {requestRows}
     </>}
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
@@ -316,7 +339,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       className={extra}>
       <Icon name="list-checks" /><span className="flex-1">{t('Decision brief')}</span>
     </button>
-    {(['try-it', 'copy-options', 'unslop', 'sketch'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
+    {!stepPending && (['try-it', 'copy-options', 'unslop', 'sketch'] as const).some(pending) && cancelHint}
   </div>
 
   const pickTitle = picked ? t('Picked. Choose it again to take the pick back') : t('Mark this design as the one, now')
@@ -367,7 +390,10 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
           <button data-tile="share" onClick={() => { tiles.onShare(); onDone?.() }} aria-label={t('Share screenshots')} className={head}><Icon name="share" className="size-5" /></button>
         </div>
         <div className="mt-2.5">{pick}{addReason}</div>
-        <p className="mb-1.5 mt-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t('Ask {agent}', { agent })}</p>
+        <div className="mb-1.5 mt-2 flex items-center justify-between text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+          {t('Ask {agent}', { agent })}<Level level={level} />
+        </div>
+        {steps}
         <div className="overflow-hidden rounded-2xl bg-zinc-900/[.045] dark:bg-white/[.06]">
           {tools.map(tool => <button key={tool.id} data-tile={tool.id} data-request-extra={tool.id} onClick={tool.open} disabled={busy || field.adding || !!tool.status}
             className="group flex min-h-11 w-full items-center gap-3 ps-3 text-start active:bg-zinc-900/5 disabled:opacity-50 dark:active:bg-white/10">
@@ -393,8 +419,9 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   }
   if (sheet) return (
     <div className="px-1">
-      <p className="flex min-w-0 items-center gap-1.5 px-1 pb-2 text-xs text-zinc-500"><b className="font-semibold text-zinc-700 dark:text-zinc-200">{v}</b><span dir="auto" className="truncate">{subject.name}</span></p>
+      <p className="flex min-w-0 items-center gap-1.5 px-1 pb-2 text-xs text-zinc-500"><b className="font-semibold text-zinc-700 dark:text-zinc-200">{v}</b><span dir="auto" className="truncate">{subject.name}</span><Level level={level} /></p>
       {pick}{addReason}
+      {steps}
       {extras}
       {oops}
       <p className="mt-2 flex items-center px-1">{status}</p>
