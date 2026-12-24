@@ -21,11 +21,12 @@ export function declarations(meta, id) {
 export function planned(project, app, catalog) {
   const root = join(projectApp(project), 'src', 'protos'), entries = []
   if (!existsSync(root)) return entries
-  for (const slug of readdirSync(root)) {
+  // mergeCatalog keeps the last plan per name. Use slug order on every filesystem.
+  for (const slug of readdirSync(root).sort()) {
     let meta
     try { meta = JSON.parse(readFileSync(join(root, slug, 'meta.ts'), 'utf8').replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, '')) } catch { continue }
     const id = meta?.picked
-    if (!id || !meta.variants?.[id] || (Array.isArray(meta.built) && meta.built.includes(id))) continue
+    if (!id || meta.archived || !meta.variants?.[id] || (Array.isArray(meta.built) && meta.built.includes(id))) continue
     for (const e of declarations(meta, id)) {
       if (e.app !== app || catalog.some(c => c.status === 'existing' && same(c.name, e.name))) continue
       const folder = join(root, slug), full = resolve(folder, e.file)

@@ -73,9 +73,10 @@ new file to replace the declaration, or use `proto component orders/B OrderStatu
 The local catalog reads declarations from the currently picked variants. Picks in the page and
 `proto pick` work alike. Other prototypes can immediately import a planned component using
 `proto system find OrderStatus`. An existing component with the same name or a known alias
-(such as Select for Dropdown) takes precedence. Changing or clearing a pick removes its planned
-entries. A [completed Build](build.md#finish-every-verified-build) keeps its real entries even
-after an unpick. Planned entries and source routes always stay local.
+(such as Select for Dropdown) takes precedence. When two picks declare the same name, the last
+prototype in slug order supplies the import. Changing or clearing a pick removes its planned
+entries. Archiving hides them until you restore the prototype. A [completed Build](build.md#finish-every-verified-build)
+keeps its real entries even after an unpick or archive. Planned entries and source routes always stay local.
 
 ### When it can't be imported
 

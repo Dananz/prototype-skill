@@ -55,6 +55,29 @@ test('picks expose only declared exports, follow a replacement and yield to exis
   assert.equal(list().find(e => e.name === 'Chart').file, 'src/Select.tsx')
 })
 
+test('archiving a pick restores the other plan for the same name and keeps real files', t => {
+  const { run, list, put, dir } = fixture(t)
+  const reports = join(dirname(dir), 'reports')
+  put(join(reports, 'meta.ts'), 'export default {"variants":{"A":"Daily"}}')
+  put(join(reports, 'A.tsx'), 'export default function Reports() { return null }')
+  put(join(reports, 'parts.tsx'), 'export function Chart() {}')
+  for (const slug of ['reports', 'orders']) {
+    run(`component ${slug}/A Chart --file parts.tsx`)
+    run(`pick ${slug} A`)
+  }
+  assert.deepEqual(list().map(e => e.from), ['reports/A'])
+  run('archive reports')
+  assert.deepEqual(list().map(e => e.from), ['orders/A'])
+  run('archive orders')
+  assert.deepEqual(list(), [])
+  run('archive reports --off')
+  assert.deepEqual(list().map(e => e.from), ['reports/A'])
+  put('src/Chart.tsx', 'export function Chart() {}')
+  run('built reports/A Chart=src/Chart.tsx')
+  run('archive reports')
+  assert.deepEqual(list().map(e => e.file), ['src/Chart.tsx'])
+})
+
 test('a verified Build records real imports and provenance, preserved after unpick and sharing', t => {
   const { run, list, meta, project, put } = fixture(t)
   const doc = put('DESIGN.md', '# Kestrel\n')

@@ -254,6 +254,7 @@ if (process.argv.includes('--built-only')) {
 if (process.argv.includes('--design-system-only')) {
   await designKit({ proto, app, project, local, fail })
   await projectCodeChecks({ proto, app, project, local, fail, openPage })
+  await builtChecks({ proto, app, project, local, openPage, postJson })
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   process.exit(0)
@@ -2152,6 +2153,7 @@ await optionalExtras({ proto, app, local, openPage, postJson, fail, keepShots })
 await designKit({ proto, app, project, local, fail })
 await projectCodeChecks({ proto, app, project, local, fail, openPage })
 await speedChecks({ proto, app, openPage, fail })
+await builtChecks({ proto, app, project, local, openPage, postJson })
 
 proto(['stop'])
 for (let i = 0; i < 40 && await answers(`${local}__proto/status`); i++) await new Promise(r => setTimeout(r, 250))
