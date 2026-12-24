@@ -20,7 +20,12 @@ export default function Shot(){ const words=useCopy([{id:'title',label:'Title',o
   const openShare = (target, slug, id, right = false) => target.run(`(async()=>{
     const button=document.querySelector('[data-act="vm:${slug}:${id}"]');if(!button)return false;
     if(${right}){const row=button.parentElement;const r=row.getBoundingClientRect();row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:r.left+10,clientY:r.top+10}))}else button.click();
-    for(const end=Date.now()+5000;Date.now()<end;await new Promise(r=>setTimeout(r,50))){const share=document.querySelector('[data-shoot=ctx-share]');if(share){share.click();return true}}return false
+    for (const end = Date.now() + 5000; Date.now() < end; await new Promise(r => setTimeout(r, 50))) {
+      document.querySelector('[data-group=share][aria-expanded=false]')?.click()
+      const share = document.querySelector('[data-shoot=ctx-share]')
+      if (share) { share.click(); return true }
+    }
+    return false
   })()`)
   try {
     assert(await page.run('!document.querySelector("[data-bar] [data-act=share]")'), 'Share remains in the navbar')

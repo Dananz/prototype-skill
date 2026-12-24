@@ -9,7 +9,7 @@ import { CommentsCtx, type Ctx, type Host } from './ctx'
 import { CopyBar, CopyMarks, CopySheet, createCopyActions, createCopyStore } from './copy'
 import { OptionsLayer, OptionsSheet, createOptionsActions, createOptionsStore } from './options'
 import { RoundLayer, createRoundActions } from './round'
-import { Decide, DecidePop, type DecidePopProps, type Subject, type Tiles, type VariantMenu } from './decide'
+import { Decide, DecidePop, type DecidePopProps, type Subject, type Tiles, type VariantCommand, type VariantMenu } from './decide'
 import { Layer } from './layer'
 import { createSketch, SketchLayer } from '../sketch'
 import { ContextPop, type ContextPopProps } from './menu'
@@ -23,7 +23,7 @@ import { createStore, isRoot, progress, threadOf } from './store'
 import { plain } from './ui'
 import { inScope, type LinkTray, type Place, type State, type Target, type Item } from './types'
 
-export type { ContextPopProps, DecidePopProps, Place, State, Subject, VariantMenu }
+export type { ContextPopProps, DecidePopProps, Place, State, Subject, VariantCommand, VariantMenu }
 export type { MenuRow } from './menu'
 
 export function createComments(host: Host, sessionId: string) {

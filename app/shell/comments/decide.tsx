@@ -30,28 +30,62 @@ const NOTE: Record<Ask, { title: (v: string) => string; hint: string; done: (v: 
   build: { title: v => t('Build {v}', { v }), hint: t('Optional: anything to know before building it'), done: v => t('Asked to build {v}', { v }) },
 }
 
-/** Commands supplied by the shell. Only variant menus have header shortcuts and state tools. */
-type Command = { id: string; label: string; icon: string; kbd?: string; hint?: string; on?: boolean; run: () => void }
-export type VariantMenu = { quick: Command[]; lead: Command[]; tools: Command[]; rows: Command[] }
+/** Only commands with the same purpose share a disclosure. A lone command runs directly. */
+export type VariantCommand = { id: string; label: string; icon: string; kbd?: string; hint?: string; on?: boolean; run: () => void }
+type CommandGroup = { id: string; label: string; icon: string; summary?: string; items: VariantCommand[] }
+export type VariantMenu = { quick: VariantCommand[]; lead: VariantCommand[]; groups: CommandGroup[] }
 
-const row = 'flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.05] disabled:opacity-50 dark:hover:bg-white/[.07] [@media(pointer:coarse)]:min-h-11'
+const row = 'flex min-h-8 min-w-0 w-full items-center gap-2.5 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.05] disabled:opacity-50 dark:hover:bg-white/[.07] [@media(pointer:coarse)]:min-h-11'
 
-function Commands({ items, layout, onDone }: { items: Command[]; layout: keyof VariantMenu; onDone?: () => void }) {
-  const quick = layout === 'quick', tool = layout === 'tools'
-  const style = quick ? 'grid size-8 shrink-0 place-items-center rounded-lg hover:bg-zinc-900/[.05] dark:hover:bg-white/[.07] [@media(pointer:coarse)]:size-11'
-    : tool ? 'flex min-h-8 flex-auto items-center justify-center gap-1 rounded-lg px-0.5 text-[11.5px] hover:bg-zinc-900/[.05] dark:hover:bg-white/[.07] [@media(pointer:coarse)]:min-h-11'
-    : row
+function Commands({ items, quick, onDone }: { items: VariantCommand[]; quick?: boolean; onDone?: () => void }) {
   return <>{items.map(c => (
     <button key={c.id} role={c.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={c.on}
       data-shoot={c.id === 'comment' ? 'vm-comment' : `ctx-${c.id}`}
       title={quick ? (c.kbd ? `${c.label} · ${c.kbd}` : c.label) : undefined}
       onClick={() => { c.run(); onDone?.() }}
-      className={`${style} ${c.on ? 'bg-proto-primary-soft text-proto-primary-soft-fg' : c.icon === 'star-fill' ? 'text-amber-500' : 'text-zinc-700 dark:text-zinc-200'}`}>
-      <Icon name={c.icon} className={tool ? 'size-3.5' : 'size-4'} />
-      <span className={quick ? 'sr-only' : tool ? '' : 'flex-1'}>{c.label}</span>
-      {!quick && (c.kbd || c.hint) && <span dir="auto" className="shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">{c.kbd ?? c.hint}</span>}
+      className={`${quick ? 'grid size-8 shrink-0 place-items-center rounded-lg hover:bg-zinc-900/[.05] dark:hover:bg-white/[.07] [@media(pointer:coarse)]:size-11' : row} ${c.on ? 'bg-proto-primary-soft text-proto-primary-soft-fg' : c.icon === 'star-fill' ? 'text-amber-500' : 'text-zinc-700 dark:text-zinc-200'}`}>
+      <Icon name={c.icon} />
+      <span className={quick ? 'sr-only' : 'flex-1'}>{c.label}</span>
+      {!quick && (c.kbd || c.hint) && <span dir="auto" className="shrink-0 text-xs text-zinc-500 dark:text-zinc-400">{c.kbd ?? c.hint}</span>}
+      {c.on && <Icon name="check-simple" />}
     </button>
   ))}</>
+}
+
+function CommandGroups({ groups, onDone }: { groups: CommandGroup[]; onDone?: () => void }) {
+  const [open, setOpen] = useState('')
+  const active = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // Keep the last option reachable even when the menu has reached the edge of the viewport.
+    active.current?.scrollIntoView({ block: 'nearest' })
+  }, [open])
+  return <div className="mt-1 border-t border-black/[.07] pt-1 dark:border-white/10">
+    {groups.map(({ id, label, icon, items, summary }) => {
+      if (!items.length) return null
+      if (items.length === 1) return <Commands key={id} items={items} onDone={onDone} />
+      const expanded = open === id
+      return <div key={id} ref={expanded ? active : null} className={expanded ? 'rounded-xl bg-zinc-900/[.04] dark:bg-white/[.05]' : undefined}
+        onKeyDown={e => {
+          const close = e.key === 'Escape' || e.key === (rtl ? 'ArrowRight' : 'ArrowLeft')
+          const enter = e.key === (rtl ? 'ArrowLeft' : 'ArrowRight')
+          if (!(expanded && close) && !(!expanded && enter)) return
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen(close ? '' : id)
+          if (close) e.currentTarget.querySelector('button')?.focus()
+        }}>
+        <button role="menuitem" data-group={id} aria-expanded={expanded} onClick={() => setOpen(expanded ? '' : id)} className={row}>
+          <Icon name={icon} />
+          <span className="shrink-0 font-medium">{label}</span>
+          <span aria-hidden className="ms-auto text-end text-xs text-zinc-500 dark:text-zinc-400">{!expanded && (summary ?? items.map(c => c.label).join(' · '))}</span>
+          <Icon name={expanded ? 'caret-up' : 'caret-down'} className="size-3 text-zinc-500 dark:text-zinc-400" />
+        </button>
+        {expanded && <div role="group" aria-label={label} className="ms-4 me-1 pb-1">
+          <Commands items={items} onDone={onDone} />
+        </div>}
+      </div>
+    })}
+  </div>
 }
 
 /** The phone sheet can target the open variant or a different row in the tree. */
@@ -68,17 +102,22 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   const pending = (a: Ask | 'sketch') => state.inbox?.batches.some(b => b.comments.some(c => c.route === `${subject.proto}/${subject.variant}` && c.action === a && !c.scoped && !c.done && !c.withdrawn))
   const sending = useRef(false)
   const [ask, setAsk] = useState<Ask | null>(null)
-  // The card's choice (the menu on a wide page): picked, it starts with nothing chosen.
-  const [choice, setChoice] = useState<'pick' | 'more' | 'build' | null>(subject.picked ? null : 'pick')
-  // The note (its words, and chips where variants and elements were tagged); one box at a time is shown,
-  // the asked one's or the card's.
+  // Opening an agent request must not reuse or erase an unfinished reason for picking.
+  const reason = useTagField({ noElements: sheet, about: subject })
+  const returnTo = useRef<Ask | null>(null)
   const field = useTagField({ noElements: sheet, about: subject })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [said, setSaid] = useState<Ask | null>(null)
   // A settings change can refresh the menu without silently changing an open note's skill.
   const [polishDraft, setPolishDraft] = useState(polish)
-  const openPolish = () => { field.clear(); setError(''); setPolishDraft(polish); setAsk('unslop') }
+  const startAsk = (action: Ask) => {
+    field.clear()
+    setError('')
+    if (action === 'unslop') setPolishDraft(polish)
+    if (!sheet) returnTo.current = action
+    setAsk(action)
+  }
   const noteFor = (a: Ask) => a !== 'unslop' || polishDraft.key === 'prototype:unslop' ? NOTE[a] : {
     title: (v: string) => t('Polish {v} with {skill}', { v, skill: polishDraft.label }),
     hint: NOTE.unslop.hint,
@@ -105,7 +144,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
     } catch (e) { setPaper(null); setError(e instanceof Error ? e.message : t('Could not make the brief')) }
   }
   const send = async (a: Action, words: Note = { body: [], tags: [] }) => {
-    if (sending.current || field.adding) return
+    if (sending.current || field.adding || reason.adding) return
     sending.current = true
     const flip = a === 'pick' || a === 'unpick'
     setBusy(true); setError('')
@@ -130,7 +169,9 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   // Context menus start on Comment. From Decide the note takes focus, so P then Mod+Enter picks.
   useLayoutEffect(() => {
     if (!sheet && !ask && !said) {
-      menu.current?.querySelector<HTMLElement>('[data-shoot=ctx-comment-el], [data-shoot=vm-comment], [contenteditable=true], [data-undo-pick]')?.focus({ preventScroll: true })
+      const from = returnTo.current
+      returnTo.current = null
+      menu.current?.querySelector<HTMLElement>(from ? `[data-request-extra="${from}"]` : '[data-shoot=ctx-comment-el], [data-shoot=vm-comment], [contenteditable=true], [data-undo-pick]')?.focus({ preventScroll: !from })
     }
   }, [sheet, ask, said])
   // Asked for a note, the cursor goes in its box.
@@ -138,7 +179,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   // Enter on a button activates that button, even with the Enter-to-send preference.
   const sendKey = (e: KeyboardEvent) => isSendKey(e) && ((e.target as HTMLElement).isContentEditable || e.metaKey || e.ctrlKey)
   const arrows = (e: KeyboardEvent) => {
-    if (choice && sendKey(e)) { e.preventDefault(); void send(choice, field.read()); return }
+    if (!picked && sendKey(e)) { e.preventDefault(); void send('pick', reason.read()); return }
     const target = e.target as HTMLElement
     if (target.isContentEditable) return
     const across = e.key === 'ArrowLeft' || e.key === 'ArrowRight'
@@ -171,7 +212,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   if (paper) return (
     <div data-brief className={sheet ? 'px-1' : 'p-2'} onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPaper(null) } }}>
       <div className="flex items-center gap-1 pb-1.5">
-        <button onClick={() => setPaper(null)} aria-label={t('Back')} className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white"><Icon name="left" /></button>
+        <button onClick={() => setPaper(null)} aria-label={t('Back')} className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 [@media(pointer:coarse)]:size-11 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white"><Icon name="left" /></button>
         <Icon name="text" className="size-3.5 text-zinc-400" />
         <span className="flex-1 text-[13px] font-semibold">{t('Decision brief')}</span>
         {paper !== 'loading' && <button data-brief-copy onClick={() => { void navigator.clipboard?.writeText(paper.markdown).then(() => setCopied(true), () => setError(t('Could not copy'))) }} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10"><Icon name={copied ? 'check' : 'more'} className="size-3.5" />{copied ? t('Copied') : t('Copy')}</button>}
@@ -190,7 +231,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   if (ask) return (
     <div className={sheet ? 'px-1' : 'p-2'} onKeyDown={keys}>
       <div className="flex items-center gap-1 pb-1.5">
-        <button onClick={() => { if (!sending.current) { setAsk(null); field.clear(); setError('') } }} aria-label={t('Back')} className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white"><Icon name="left" /></button>
+        <button onClick={() => { if (!sending.current) { setAsk(null); field.clear(); setError('') } }} aria-label={t('Back')} className="grid size-8 shrink-0 place-items-center rounded-lg text-zinc-500 [@media(pointer:coarse)]:size-11 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white"><Icon name="left" /></button>
         <Icon name={ACTION[ask].icon} className="size-3.5 text-zinc-400" />
         <span className="text-[13px] font-semibold">{noteFor(ask).title(v)}</span>
       </div>
@@ -199,8 +240,8 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       {field.pictures}{field.menu}
       {oops}
       <div className="mt-2 flex items-center justify-end gap-1.5">
-        <button onClick={() => { if (!sending.current) { setAsk(null); field.clear(); setError('') } }} className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
-        <button onClick={() => send(ask, field.read())} disabled={busy || field.adding} title={sendKeyLabel()} className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg ps-2 pe-3 text-xs font-semibold disabled:opacity-50 ${PRIMARY}`}><Icon name={ask === 'pick' ? 'check' : 'send'} className="size-3.5" />{busy ? t('Sending…') : ask === 'pick' ? t('Pick {v}', { v }) : t('Send')}</button>
+        <button onClick={() => { if (!sending.current) { setAsk(null); field.clear(); setError('') } }} className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-500 [@media(pointer:coarse)]:h-11 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
+        <button onClick={() => send(ask, field.read())} disabled={busy || field.adding} title={sendKeyLabel()} className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg ps-2 pe-3 text-xs font-semibold disabled:opacity-50 [@media(pointer:coarse)]:h-11 ${PRIMARY}`}><Icon name={ask === 'pick' ? 'check' : 'send'} className="size-3.5" />{busy ? t('Sending…') : ask === 'pick' || ask === 'build' ? NOTE[ask].title(v) : ask === 'more' ? t('Ask for more') : t('Send')}</button>
       </div>
       <div className={sheet ? 'mt-1 px-1' : 'mx-1 mt-2 border-t border-black/[.06] pt-2 dark:border-white/10'}>{status}</div>
     </div>
@@ -215,7 +256,11 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
     if (here) go(); else { host.go(subject.proto, subject.variant); requestAnimationFrame(() => requestAnimationFrame(go)) }
     onDone?.()
   }
-  const extra = `${row} w-full [overflow-wrap:anywhere] ${sheet ? 'min-h-11!' : ''}`
+  const extra = `${row} [overflow-wrap:anywhere] ${sheet ? 'min-h-11!' : ''}`
+  const requests = [
+    { id: 'more' as const, icon: 'more', label: t('More like this'), what: t('{agent} makes new versions in this direction', { agent }) },
+    { id: 'build' as const, icon: 'code', label: tiles ? t('Build in the app') : t('Build it'), what: t('{agent} puts this design into the real code', { agent }) },
+  ]
   const sketchRow = (
     <button role={sheet ? undefined : 'menuitem'} data-request-extra="sketch" disabled={busy} onClick={openSketch}
       title={t('Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant', { agent })}
@@ -225,56 +270,80 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
     </button>
   )
 
-  const extras = <div className="mt-1 border-t border-black/[.06] pt-1 dark:border-white/10">
+  const requestRows = <div className="rounded-xl bg-zinc-900/[.035] dark:bg-white/[.05] [&_svg]:text-sky-700 dark:[&_svg]:text-sky-400">
+    {requests.map(a => <button key={a.id} role={sheet ? undefined : 'menuitem'} data-request-extra={a.id}
+      onClick={() => startAsk(a.id)}
+      disabled={busy || reason.adding} className={extra}>
+      <Icon name={a.icon} /><span className="flex-1">{a.label}</span>
+    </button>)}
     {(['try-it', 'copy-options'] as const).map(a => {
       const ready = a === 'try-it' ? subject.hints : subject.copy
       const waiting = pending(a)
       // Ready, a row is the thing itself; before, it asks for it.
       const label = ready ? (a === 'try-it' ? t('Try it') : t('Copy options')) : a === 'try-it' ? t('Needs explanation') : t('Generate copy options')
       return <button key={a} role={sheet ? undefined : 'menuitem'} data-request-extra={a} disabled={busy || waiting || ready}
-        onClick={() => { field.clear(); setError(''); setAsk(a) }}
+        onClick={() => startAsk(a)}
         className={extra}>
         <Icon name={ready && a === 'try-it' ? 'key' : ACTION[a].icon} className="size-4" /><span className="flex-1">{label}</span>
         {(ready || waiting) && <span className="text-xs text-zinc-500">{ready ? t('Ready') : t('Requested')}</span>}
       </button>
     })}
     <button role={sheet ? undefined : 'menuitem'} data-request-extra="unslop" disabled={busy || !!pending('unslop')}
-      onClick={openPolish}
+      onClick={() => startAsk('unslop')}
       className={extra}>
-      <Icon name="eraser" className="size-4" /><span className="flex-1">{polishLabel}</span>
+      <Icon name="eraser" /><span className="flex-1">{polishLabel}</span>
       {pending('unslop') && <span className="text-xs text-zinc-500">{t('Requested')}</span>}
     </button>
     {polish.warning && <p className="px-2 pb-1 text-xs text-zinc-500">{polish.warning}</p>}
     {sketchRow}
+  </div>
+  // The classic phone switcher also lists every variant below these actions.
+  const extras = <div className="mt-1">
+    {sheet ? <details className="group/requests">
+      <summary data-ask-toggle className="flex min-h-11 cursor-pointer list-none items-center gap-2.5 rounded-lg px-2 text-[13px] font-medium [&::-webkit-details-marker]:hidden">
+        <Icon name="sparkle" className="size-4 text-sky-700 dark:text-sky-400" />
+        {t('Ask {agent}', { agent })}
+        <span className="ms-auto truncate text-xs text-zinc-500 group-open/requests:hidden dark:text-zinc-400">{requests.map(a => a.label).join(' · ')}</span>
+        <Icon name="caret-down" className="size-3 text-zinc-500 group-open/requests:ms-auto group-open/requests:rotate-180" />
+      </summary>
+      {requestRows}
+    </details> : <>
+      <p className="px-2 pb-1 pt-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t('Ask {agent}', { agent })}</p>
+      {requestRows}
+    </>}
     <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
       onClick={() => void openBrief()}
       className={extra}>
-      <Icon name="text" className="size-4" /><span className="flex-1">{t('Decision brief')}</span>
+      <Icon name="list-checks" /><span className="flex-1">{t('Decision brief')}</span>
     </button>
     {(['try-it', 'copy-options', 'unslop', 'sketch'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
   </div>
 
-  // The choices: a menu down the side of a wide page, three quiet buttons across a phone's sheet.
   const pickTitle = picked ? t('Picked. Choose it again to take the pick back') : t('Mark this design as the one, now')
+  const pick = (
+    <button role={sheet ? undefined : 'menuitem'} data-send={!sheet || undefined} data-tile={tiles ? 'pick' : undefined} data-undo-pick={picked || undefined}
+      onClick={() => send(picked ? 'unpick' : 'pick', picked || sheet ? undefined : reason.read())}
+      disabled={busy || reason.adding || field.adding} title={pickTitle} aria-pressed={sheet ? picked : undefined}
+      className={`flex w-full items-center justify-center gap-2 font-semibold transition-colors disabled:opacity-60 ${sheet ? 'min-h-[52px] rounded-2xl text-base' : 'min-h-9 rounded-[10px] text-[13px] [@media(pointer:coarse)]:min-h-11'} ${picked ? 'bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300' : 'bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200'}`}>
+      <Icon name={picked ? 'picked' : 'pick'} className={sheet ? 'size-5' : 'size-4'} />
+      {busy ? t('Sending…') : picked ? (sheet ? t('Picked. Tap to undo') : t('Undo pick')) : t('Pick {v}', { v })}
+    </button>
+  )
+  const addReason = !picked && <button data-tile="note" data-pick-note onClick={() => startAsk('pick')} disabled={busy || field.adding}
+    className="mx-auto flex min-h-11 items-center px-3 text-[13px] font-medium text-sky-700 disabled:opacity-50 dark:text-sky-400">{t('Add a reason')}</button>
   if (sheet && tiles) {
-    const head = 'grid size-11 shrink-0 place-items-center rounded-full active:bg-zinc-900/5 dark:active:bg-white/10'
-    const button = 'flex min-h-11 items-center justify-center rounded-xl px-1 font-medium active:bg-zinc-900/10 disabled:opacity-50 dark:active:bg-white/10'
-    const quiet = `${button} flex-auto gap-1 text-xs`
-    const card = `${button} flex-1 gap-1.5 bg-zinc-900/[.05] text-[13px] dark:bg-white/[.07]`
-    const select = tiles.onSelect && <button data-tile="select" onClick={() => { tiles.onSelect!(); onDone?.() }} className={tiles.onOpen ? card : quiet}><Icon name="check-simple" />{t('Select in tree')}</button>
+    const head = 'grid size-11 shrink-0 place-items-center rounded-full text-zinc-500 active:bg-zinc-900/5 dark:text-zinc-400 dark:active:bg-white/10'
+    const quiet = 'flex min-h-11 items-center gap-1 rounded-lg px-1 text-xs font-medium text-zinc-700 active:bg-zinc-900/5 dark:text-zinc-300 dark:active:bg-white/10'
     const tourReady = !!subject.hints, tourWaiting = !!pending('try-it')
-    const asks = [
-      { id: 'more' as const, icon: 'more', label: t('More like this'), what: t('{agent} makes new versions in this direction', { agent }) },
-      { id: 'build' as const, icon: 'code', label: t('Build in the app'), what: t('{agent} puts this design into the real code', { agent }) },
-    ]
     const tools = [
+      ...requests.map(a => ({ ...a, status: null, open: () => startAsk(a.id) })),
       { id: 'try-it', icon: tourReady ? 'key' : 'help', label: t('Guided tour of the screen'),
         what: t('{agent} adds a step-by-step explanation to this version', { agent }),
         status: tourReady ? t('Ready') : tourWaiting ? t('Requested') : null,
-        open: () => { field.clear(); setError(''); setAsk('try-it') } },
+        open: () => startAsk('try-it') },
       { id: 'unslop', icon: 'eraser', label: polishLabel,
         what: isUnslop ? t('{agent} runs unslop on a copy; this version stays as it is', { agent }) : t('{agent} uses {skill} on a copy', { agent, skill: polish.label }),
-        status: pending('unslop') ? t('Requested') : null, open: openPolish },
+        status: pending('unslop') ? t('Requested') : null, open: () => startAsk('unslop') },
       { id: 'sketch', icon: 'sketch', label: sketchLabel,
         what: hasDraft ? t('Pick up where you left off in your draft') : t('Move, resize and recolor parts of this version'),
         status: null, open: openSketch },
@@ -282,122 +351,82 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
     return (
       <div data-decide-tiles className="px-3">
         <div className="flex items-center">
-          <div className="min-w-0 flex-1 ps-1">
-            <div className="flex min-w-0 items-center gap-1.5 text-base font-semibold">
-              <span dir="ltr" className="shrink-0 text-[13px] tabular-nums text-zinc-500 dark:text-zinc-400">{v}</span>
-              <span dir="auto" className="truncate">{subject.name}</span>
+          <div className="relative min-h-11 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[18px] font-semibold leading-tight">
+              <span dir="ltr" className="shrink-0 tabular-nums">{v}</span><span dir="auto" className="truncate">{subject.name}</span>
             </div>
-            {tiles.comments > 0 && <p className="text-xs text-zinc-500 dark:text-zinc-400">{tiles.comments === 1 ? t('1 comment') : t('{n} comments', { n: tiles.comments })}</p>}
+            {tiles.onOpen
+              ? <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }}
+                  className="absolute inset-0 flex items-end gap-1 text-[13px] font-medium text-sky-700 dark:text-sky-400">
+                  {t('Open {v}', { v })}<Icon name="open-out" className="mb-0.5 size-3.5" />
+                </button>
+              : <p className="mt-0.5 truncate text-[13px] text-zinc-500 dark:text-zinc-400">{picked ? t('Picked') : t('Not picked yet')}{tiles.comments > 0 && <> · {tiles.comments === 1 ? t('1 comment') : t('{n} comments', { n: tiles.comments })}</>}</p>}
           </div>
-          <button data-tile="fav" onClick={tiles.onFav} aria-pressed={tiles.fav} aria-label={t('Favorite')} className={`${head} ${tiles.fav ? 'text-amber-500' : ''}`}><Icon name={tiles.fav ? 'star-fill' : 'star'} className="size-5" /></button>
+          <button data-tile="fav" onClick={tiles.onFav} aria-pressed={tiles.fav} aria-label={t('Favorite')} className={`${head} aria-pressed:text-amber-500`}><Icon name={tiles.fav ? 'star-fill' : 'star'} className="size-5" /></button>
           <button data-tile="comment" onClick={() => { tiles.onComment(); onDone?.() }} aria-label={t('Comment on this')} className={head}><Icon name="chat-text" className="size-5" /></button>
           <button data-tile="share" onClick={() => { tiles.onShare(); onDone?.() }} aria-label={t('Share screenshots')} className={head}><Icon name="share" className="size-5" /></button>
         </div>
-        {tiles.onOpen && <div className="flex gap-1.5">
-          <button data-tile="open" onClick={() => { tiles.onOpen!(); onDone?.() }} className={card}><Icon name="open-out" />{t('Open {v}', { v })}</button>
-          {select}
-        </div>}
-        <div className="mt-1.5 flex gap-1.5">
-          <button data-tile="pick" onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} title={pickTitle}
-            className={`flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl px-1 text-[15px] font-semibold transition-colors disabled:opacity-60 ${picked ? 'bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300' : 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'}`}>
-            <Icon name={picked ? 'picked' : 'pick'} className="size-5" />{picked ? t('Picked. Tap to undo') : t('Pick {v}', { v })}
-          </button>
-          {!picked && <button data-tile="note" data-pick-note onClick={() => { field.clear(); setError(''); setAsk('pick') }} disabled={busy || field.adding} className={card}><Icon name="share-pencil" />{t('Add a reason')}</button>}
-        </div>
-        <p className="mb-1.5 mt-3 px-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">{t('Ask {agent}', { agent })}</p>
-        <div className="mb-1 flex gap-1.5">
-          {asks.map(a => <button key={a.id} data-tile={a.id} onClick={() => { field.clear(); setError(''); setAsk(a.id) }} disabled={busy || field.adding} className={card} aria-description={a.what}>
-            <Icon name={a.icon} />{a.label}
+        <div className="mt-2.5">{pick}{addReason}</div>
+        <p className="mb-1.5 mt-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t('Ask {agent}', { agent })}</p>
+        <div className="overflow-hidden rounded-2xl bg-zinc-900/[.045] dark:bg-white/[.06]">
+          {tools.map(tool => <button key={tool.id} data-tile={tool.id} data-request-extra={tool.id} onClick={tool.open} disabled={busy || field.adding || !!tool.status}
+            className="group flex min-h-11 w-full items-center gap-3 ps-3 text-start active:bg-zinc-900/5 disabled:opacity-50 dark:active:bg-white/10">
+            <span className="text-sky-700 dark:text-sky-400"><Icon name={tool.icon} className="size-5" /></span>
+            <span className="flex min-h-11 min-w-0 flex-1 items-center gap-1.5 border-t border-black/[.06] py-2 pe-3 group-first:border-none dark:border-white/[.08]">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <span className="block text-sm font-semibold">{tool.label}</span>
+                <span className="block text-xs leading-4 text-zinc-600 dark:text-zinc-400 [@media(max-height:659px)]:sr-only">{tool.what}</span>
+              </span>
+              {tool.status && <span className="text-xs text-zinc-500">{tool.status}</span>}
+            </span>
           </button>)}
         </div>
-        {tools.map(tool => <button key={tool.id} data-tile={tool.id} data-request-extra={tool.id} onClick={tool.open} disabled={busy || !!tool.status}
-          className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 text-start text-[14px] active:bg-zinc-900/5 disabled:opacity-50 dark:active:bg-white/10" aria-description={tool.what}>
-          <Icon name={tool.icon} className="size-[18px] text-zinc-500 dark:text-zinc-400" />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{tool.label}</span>
-          {tool.status ? <span className="shrink-0 text-xs text-zinc-500">{tool.status}</span> : <Icon name="right" className="size-3.5 text-zinc-400" />}
-        </button>)}
-        {polish.warning && <p className="mb-2 text-xs text-zinc-500">{polish.warning}</p>}
-        <div className="mt-1 flex flex-wrap border-t border-black/[.06] pt-1 dark:border-white/10">
+        {polish.warning && <p className="mt-2 text-xs text-zinc-500">{polish.warning}</p>}
+        <div className="mt-1 flex flex-wrap justify-between">
           <button data-tile="link" onClick={() => { tiles.onLink(); setLinked(true); window.setTimeout(() => setLinked(false), 1600) }} className={quiet}><Icon name={linked ? 'check' : 'link-simple'} />{linked ? t('Copied') : t('Copy link')}</button>
-          <button data-tile="brief" data-brief-open onClick={() => void openBrief()} disabled={busy} className={quiet}><Icon name="text" />{t('Decision brief')}</button>
-          {!tiles.onOpen && select}
+          <button data-tile="brief" data-brief-open onClick={() => void openBrief()} disabled={busy} className={quiet}><Icon name="list-checks" />{t('Decision brief')}</button>
+          {tiles.onSelect && <button data-tile="select" onClick={() => { tiles.onSelect!(); onDone?.() }} className={quiet}><Icon name="check-simple" />{t('Select in tree')}</button>}
         </div>
         {oops}
       </div>
     )
   }
-  if (sheet) {
-    // Labels stay whole (a word cut short reads as broken) and the buttons stay 44 px tall for a thumb.
-    const btn = 'inline-flex min-h-11 items-center justify-center gap-1 rounded-xl text-[12px] font-medium ring-1 ring-inset disabled:opacity-50'
-    const quiet = `${btn} bg-white text-zinc-700 ring-black/[.08] active:bg-zinc-50 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-white/10 dark:active:bg-zinc-700`
-    return (
-      <div className="px-1">
-        <p className="flex min-w-0 items-center gap-1.5 px-1 pb-2 text-xs text-zinc-500"><b className="font-semibold text-zinc-700 dark:text-zinc-200">{v}</b><span dir="auto" className="truncate">{subject.name}</span></p>
-        <div className="flex gap-1.5">
-          <button onClick={() => send(picked ? 'unpick' : 'pick')} disabled={busy || field.adding} aria-pressed={picked} title={pickTitle} className={`shrink-0 px-2 ${picked ? `${btn} bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300` : quiet}`}><Icon name={picked ? 'picked' : 'pick'} className="size-4" />{picked ? t('Picked') : t('Pick')}</button>
-          <button onClick={() => setAsk('more')} className={`flex-1 px-2 ${quiet}`}><Icon name="more" className="size-4" />{t('More like this')}</button>
-          <button onClick={() => setAsk('build')} className={`shrink-0 px-2 ${quiet}`}><Icon name="code" className="size-4" />{t('Build it')}</button>
-        </div>
-        {!picked && <button data-pick-note onClick={() => { field.clear(); setError(''); setAsk('pick') }} disabled={busy || field.adding}
-          className="mt-1.5 flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] text-zinc-700 hover:bg-zinc-900/[.04] disabled:opacity-50 dark:text-zinc-200 dark:hover:bg-white/[.06]"><Icon name="check" className="size-4" /><span className="flex-1">{t('Pick with a note…')}</span></button>}
-        {extras}
-        {oops}
-        <p className="mt-2 flex items-center px-1">{status}</p>
-      </div>
-    )
-  }
-  const segment = 'flex min-h-8 min-w-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium disabled:opacity-50 [@media(pointer:coarse)]:min-h-11'
-  const inactive = 'text-zinc-600 hover:bg-black/5 dark:text-zinc-300 dark:hover:bg-white/10'
-  const active = 'bg-white text-proto-primary-soft-fg shadow-sm ring-1 ring-black/[.06] dark:bg-zinc-700 dark:ring-white/10'
-  const choices = [
-    { id: 'pick' as const, icon: 'pick', label: t('Pick') },
-    { id: 'more' as const, icon: 'more', label: t('More like this') },
-    { id: 'build' as const, icon: 'code', label: t('Build it') },
-  ]
-  const sendLabel = busy ? t('Sending…') : choice === 'pick' ? t('Pick {v}', { v }) : choice === 'more' ? t('Ask for more') : t('Build {v}', { v })
-  return (
-    <div ref={menu} role="menu" aria-label={`${v} · ${subject.name}`} onKeyDown={arrows} className="p-2">
-      <div className="mb-1 flex min-h-7 items-center ps-1.5">
-        <b dir="ltr" className="shrink-0 text-xs font-medium tabular-nums text-zinc-500 dark:text-zinc-400">{v}</b>
-        <span dir="auto" title={subject.name} className="mx-1.5 min-w-0 truncate text-[13px] font-semibold">{subject.name}</span>
-        <div data-command-strip className="ms-auto flex shrink-0">
-          {commands && <Commands items={commands.quick} layout="quick" onDone={onDone} />}
-        </div>
-      </div>
-      {!!commands?.lead.length && <div className="mb-1.5 grid border-t border-black/[.06] pt-1 dark:border-white/10">
-        <Commands items={commands.lead} layout="lead" onDone={onDone} />
-      </div>}
-      <div data-command-strip className="grid grid-cols-[1fr_1.4fr_1fr] gap-0.5 rounded-[10px] bg-zinc-900/[.05] p-0.5 dark:bg-white/[.06]">
-        {choices.map(c => c.id === 'pick' && picked
-          ? <button key={c.id} role="menuitem" data-undo-pick onClick={() => send('unpick')} disabled={busy || field.adding} title={pickTitle}
-              className={`${segment} bg-emerald-500/10 text-emerald-700 dark:text-emerald-300`}><Icon name="picked" />{t('Undo pick')}</button>
-          : <button key={c.id} role="menuitemradio" data-pick-note={c.id === 'pick' || undefined} aria-checked={choice === c.id}
-              onClick={() => setChoice(c.id)} disabled={busy || field.adding} className={`${segment} ${choice === c.id ? active : inactive}`}>
-              <Icon name={c.icon} />{c.label}
-            </button>)}
-      </div>
-      {choice && <div className="mt-1.5 rounded-[10px] ring-1 ring-inset ring-black/10 focus-within:ring-proto-primary-ring dark:ring-white/15">
-        <div {...field.props} dir={rtl && field.empty ? 'rtl' : 'auto'} contentEditable={!busy} aria-disabled={busy || undefined}
-          aria-label={t('Note for {action}', { action: NOTE[choice].title(v) })} data-placeholder={NOTE[choice].hint}
-          className={`block max-h-32 min-h-9 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-t-lg bg-transparent px-2.5 py-2 text-[13px] leading-5 outline-none aria-disabled:opacity-50 [@media(pointer:coarse)]:text-base ${PLACEHOLDER}`} />
-        {field.pictures}{field.menu}
-        <div className="flex items-center justify-between gap-2 pb-1.5 pe-1.5 ps-2.5">
-          <span className="flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-            <kbd dir="ltr" className="font-sans font-medium">{sendKeyLabel()}</kbd>{t('sends')}
-          </span>
-          <button data-send onClick={() => send(choice, field.read())} disabled={busy || field.adding} className={`inline-flex h-7 shrink-0 items-center rounded-md px-3 text-xs font-semibold disabled:opacity-40 [@media(pointer:coarse)]:h-11 ${PRIMARY}`}>{sendLabel}</button>
-        </div>
-      </div>}
-      {commands && <div className="mt-1.5">
-        {!!commands.tools.length && <div data-command-strip className="mb-1 flex flex-wrap gap-0.5 rounded-lg bg-zinc-900/[.035] dark:bg-white/[.04]">
-          <Commands items={commands.tools} layout="tools" onDone={onDone} />
-        </div>}
-        <div className="grid grid-cols-[2fr_3fr] gap-x-1 [&>button:first-child:nth-last-child(odd)]:col-span-2">
-          <Commands items={commands.rows} layout="rows" onDone={onDone} />
-        </div>
-      </div>}
+  if (sheet) return (
+    <div className="px-1">
+      <p className="flex min-w-0 items-center gap-1.5 px-1 pb-2 text-xs text-zinc-500"><b className="font-semibold text-zinc-700 dark:text-zinc-200">{v}</b><span dir="auto" className="truncate">{subject.name}</span></p>
+      {pick}{addReason}
       {extras}
       {oops}
+      <p className="mt-2 flex items-center px-1">{status}</p>
+    </div>
+  )
+  return (
+    <div ref={menu} role="menu" aria-label={`${v} · ${subject.name}`} onKeyDown={arrows} className="p-2">
+      <div className="mb-1.5 flex min-h-7 items-center ps-1.5">
+        <b dir="ltr" className="shrink-0 text-[13px] font-semibold tabular-nums">{v}</b>
+        <span dir="auto" title={subject.name} className="mx-1.5 min-w-0 truncate text-sm font-semibold">{subject.name}</span>
+        {commands && <div data-command-strip className="ms-auto flex shrink-0">
+          <Commands items={commands.quick} quick onDone={onDone} />
+        </div>}
+      </div>
+      {!!commands?.lead.length && <div className="mb-1.5 border-t border-black/[.06] pt-1 dark:border-white/10">
+        <Commands items={commands.lead} onDone={onDone} />
+      </div>}
+      <div className="group/reason">
+        <div className="relative">
+          {pick}
+          {!picked && <kbd dir="ltr" aria-hidden className="pointer-events-none absolute end-2 top-1/2 hidden -translate-y-1/2 font-sans text-[11px] font-medium text-white/70 group-focus-within/reason:block dark:text-zinc-900/70 [@media(pointer:coarse)]:hidden!">{sendKeyLabel()}</kbd>}
+        </div>
+        {!picked && <div className="mt-1 rounded-lg bg-zinc-900/[.035] focus-within:ring-1 focus-within:ring-proto-primary-ring dark:bg-white/[.05]">
+          <div {...reason.props} data-pick-note dir={rtl && reason.empty ? 'rtl' : 'auto'} contentEditable={!busy} aria-disabled={busy || undefined}
+            aria-label={t('Note for {action}', { action: NOTE.pick.title(v) })} data-placeholder={NOTE.pick.hint}
+            className={`block max-h-32 min-h-9 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-lg px-2 py-2 text-[13px] leading-5 outline-none [@media(pointer:coarse)]:text-base ${PLACEHOLDER}`} />
+          {reason.pictures}{reason.menu}
+        </div>}
+      </div>
+      {oops}
+      {extras}
+      {commands && <CommandGroups groups={commands.groups} onDone={onDone} />}
       <div className="mx-1.5 mt-1 flex border-t border-black/[.06] pt-2 dark:border-white/10">{status}</div>
     </div>
   )

@@ -113,6 +113,7 @@ export default function A() {
   try {
     const result = await phone.run(`(async () => { ${until} try {
       (await until(() => document.querySelector('[data-pill-handle]'))).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      ;(await until(() => document.querySelector('[data-ask-toggle]'))).click()
       const b = await until(() => document.querySelector('[data-request-extra="copy-options"]'));
       b.click(); await until(() => document.querySelector('[contenteditable=true][aria-label^="Note for "]'));
       return 'ok'

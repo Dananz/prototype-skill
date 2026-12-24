@@ -25,7 +25,7 @@ import { createSpotlight, showable, showIcon, whereIs } from './spotlight'
 import { describe as describeComment } from './comments/dom'
 import type { Target } from './comments/types'
 import { plain as commentText } from './comments/ui'
-import { createComments, type MenuRow, type Subject, type VariantMenu } from './comments/index'
+import { createComments, type MenuRow, type Subject, type VariantCommand, type VariantMenu } from './comments/index'
 import { islandPrefs } from './comments/island-prefs'
 import { createMotion } from './motion/index'
 import { motion } from './motion/registry'
@@ -3996,18 +3996,21 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (!m || !q || !v) return
     const here = st.place.view === 'variant' && st.place.proto === q.id && st.place.variant === v.id
     const fav = favOf(q, v.id)
-    const commands: VariantMenu = { quick: [], tools: [], rows: [], lead: [] }
-    const { quick, tools, rows, lead } = commands
+    const commands: VariantMenu = { quick: [], groups: [], lead: [] }
+    const { quick, groups, lead } = commands
     const comment = {
       id: 'comment', label: m.art ? t('Comment on the whole variant') : t('Comment on this'), icon: 'chat-text', kbd: here ? 'Shift+C' : undefined,
       run: () => { st.under = null; commentWhole(q.id, v.id) },
     }
     quick.push({ id: 'fav', label: fav ? t('Unfavorite') : t('Favorite'), icon: fav ? 'star-fill' : 'star', kbd: here ? 'S' : undefined, run: () => { void toggleFav(q.id, v.id) } })
     if (m.art) {
+      const rows: VariantCommand[] = []
       rows.push({ id: 'fit', label: frameOn() ? t('Zoom to fit') : t('Fit to the window'), icon: 'grow', run: () => setScale(0) })
       if (st.place.view === 'variant') rows.push({ id: 'focus', label: t('Focus mode'), icon: 'shrink', run: () => act('focus', '', '') })
       rows.push({ id: 'theme', label: st.dark ? t('Light theme') : t('Dark theme'), icon: st.dark ? 'sun' : 'moon', run: () => setTheme(!st.dark) })
+      groups.push({ id: 'view', label: t('View'), icon: 'eye', summary: rows.length === 3 ? t('Zoom, focus and theme') : t('Zoom and theme'), items: rows })
     } else {
+      const tools: VariantCommand[] = [], tree: VariantCommand[] = [], share: VariantCommand[] = []
       if (!here) lead.push({ id: 'open', label: t('Open {v}', { v: variantRef(q, v.id) }), icon: 'right', run: () => go(keepIn(q, v.id)) })
       for (const t of TOOL_LIST.filter(t => toolOk(q, v.id, t))) {
         tools.push({ id: `tool-${t}`, label: TOOLS[t].name, icon: TOOLS[t].icon, hint: toolDetail(q, v.id, t), on: here && st.place.view === 'variant' && st.place.tool === t, run: () => act('tool', q.id, v.id, t) })
@@ -4017,11 +4020,16 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       for (const seen = new Set([q.id]), up = (x: Proto) => x.from && byId(x.from.proto); ;) { const a = up(shelfRoot); if (!a || seen.has(a.id)) break; seen.add(a.id); shelfRoot = a }
       if (treeOn && treeMemory.loose.has(shelfRoot.id)) {
         const aside = treeMemory.settled.has(shelfRoot.id)
-        rows.push({ id: 'aside', label: aside ? t('Bring back') : t('Set aside'), icon: aside ? 'eye' : 'eyeoff', run: () => treeMemory.setAside(shelfRoot.id, aside ? 'active' : 'settled') })
+        tree.push({ id: 'aside', label: aside ? t('Bring back') : t('Set aside'), icon: aside ? 'eye' : 'eyeoff', run: () => treeMemory.setAside(shelfRoot.id, aside ? 'active' : 'settled') })
       }
-      if (treeOn) rows.push({ id: 'select', label: t('Select in tree'), icon: 'check-simple', hint: t('{mod} click', { mod: MOD }), run: () => { if (!selection.has(`${q.id}/${v.id}`)) selection.toggle(`${q.id}/${v.id}`, st.place.view === 'variant' ? `${st.place.proto}/${st.place.variant}` : '') } })
-      rows.push({ id: 'share-link', label: t('Share link…'), icon: 'share', run: () => act('share-link', q.id, v.id) })
-      rows.push({ id: 'share', label: t('Share screenshots'), icon: 'share-stage', run: () => act('share', q.id, v.id) })
+      if (treeOn) tree.push({ id: 'select', label: t('Select in tree'), icon: 'check-simple', hint: t('{mod} click', { mod: MOD }), run: () => { if (!selection.has(`${q.id}/${v.id}`)) selection.toggle(`${q.id}/${v.id}`, st.place.view === 'variant' ? `${st.place.proto}/${st.place.variant}` : '') } })
+      share.push({ id: 'share-link', label: t('Share link…'), icon: 'link-simple', run: () => act('share-link', q.id, v.id) })
+      share.push({ id: 'share', label: t('Share screenshots'), icon: 'share-stage', run: () => act('share', q.id, v.id) })
+      groups.push(
+        { id: 'view', label: t('View'), icon: 'eye', summary: tools.length === 3 ? t('Playback, states and history') : undefined, items: tools },
+        { id: 'tree', label: t('Organize'), icon: 'stack', items: tree },
+        { id: 'share', label: t('Share'), icon: 'share', summary: t('Link or screenshots'), items: share },
+      )
       quick.push(comment, { id: 'link', label: t('Copy link'), icon: 'link-simple', run: () => copyText(linkOf(pathOf({ view: 'variant', proto: q.id, variant: v.id }))) })
     }
     const el = m.el

@@ -124,7 +124,7 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
       if (!await until(menu)) return 'right-click on the design opened no menu'
       const got = labels()
       for (const want of ['Comment on this element', 'Comment on the whole variant']) if (!got.some(l => l.startsWith(want))) return 'the artboard menu has no ' + want + ': ' + got.join(', ')
-      if (!got.some(l => l === 'Pick' || l.startsWith('Picked')) || !menu().querySelector('[contenteditable=true][aria-label="Note for Pick #1"]')) return 'the artboard menu has no Pick for the variant: ' + got.join(', ')
+      if (!got.includes('Pick #1') || !menu().querySelector('[contenteditable=true][aria-label="Note for Pick #1"]')) return 'the artboard menu has no Pick for the variant: ' + got.join(', ')
       menu().querySelector('[data-shoot="ctx-comment-el"]').click()
       if (!await until(() => document.querySelector('[data-composer]'))) return 'Comment on this element opened no composer'
       return 'ok'
@@ -164,21 +164,56 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
         const row = () => document.querySelector('[data-tree-row="opt:ctxfx/A"]')
         if (!await until(row)) return 'no tree row'
         rc(row())
-        if (!await until(() => menu()?.querySelector('[data-shoot=ctx-tool-history]'))) return 'no history'
+        if (!await until(() => menu()?.querySelector('[data-group=view]'))) return 'no view group'
         const m = menu()
         if (m.scrollHeight > m.clientHeight || m.scrollWidth > m.clientWidth) return 'variant menu needs scrolling'
-        for (const id of ['ctx-fav', 'vm-comment', 'ctx-link', 'ctx-tool-play', 'ctx-tool-all', 'ctx-select', 'ctx-share-link', 'ctx-share']) {
+        const visible = id => {
           const b = m.querySelector('[data-shoot="' + id + '"]')
-          if (!b?.getClientRects().length || !b.textContent.trim()) return 'missing command or label: ' + id
+          return b?.getClientRects().length && b.textContent.trim()
         }
-        m.querySelector('[data-pick-note]').focus()
+        if (!['ctx-fav', 'vm-comment', 'ctx-link'].every(visible)) return 'missing quick command'
+        const pick = m.querySelector('[data-send]'), more = m.querySelector('[data-request-extra=more]')
+        if (!pick || !more || pick.offsetWidth < m.clientWidth - 20 || more.getBoundingClientRect().top < pick.getBoundingClientRect().bottom) return 'expected a full-width pick above requests'
+        for (const [id, actions] of [['tree', ['ctx-select', 'ctx-aside']], ['share', ['ctx-share-link', 'ctx-share']]]) {
+          const button = m.querySelector('[data-group=' + id + ']')
+          if (!button) return 'missing group ' + id
+          button.click()
+          if (!await until(() => actions.every(visible))) return 'missing command in ' + id
+          if (m.querySelectorAll('[data-group][aria-expanded=true]').length !== 1) return 'more than one group open'
+        }
+        m.querySelector('[data-group=view]').focus()
         return 'ok'
       })()`)
       if (fit !== 'ok') fail(`variant menu (${lang}): ${fit}`)
       await desktop.key(lang === 'he' ? 'ArrowLeft' : 'ArrowRight')
+      const view = await desktop.run(`(async () => {
+        ${helpers}
+        return await until(() => ['play', 'all', 'history'].every(id => menu()?.querySelector('[data-shoot=ctx-tool-' + id + ']')?.getClientRects().length))
+      })()`)
+      if (!view) fail(`variant menu (${lang}): missing view tools`)
+      await desktop.key('ArrowDown')
+      await desktop.key('Escape')
+      if (!await desktop.run(`document.activeElement?.dataset.group === 'view' && document.activeElement.ariaExpanded === 'false'`)) {
+        fail(`variant menu (${lang}): Escape should close just the group and return focus`)
+      }
+      const stable = await desktop.run(`(() => {
+        const note = document.querySelector('[data-context-menu] [data-pick-note]')
+        const more = document.querySelector('[data-context-menu] [data-request-extra=more]')
+        note.focus()
+        note.textContent = 'Keep the chart'
+        note.dispatchEvent(new Event('input', { bubbles: true }))
+        const y = more.getBoundingClientRect().top
+        more.focus()
+        return more.getBoundingClientRect().top === y
+      })()`)
+      if (!stable) fail(`variant menu (${lang}): moving focus out of the note shifted the request`)
       await desktop.enter()
-      if (!await desktop.run(`document.querySelectorAll('[data-context-menu] [role=menuitemradio]')[1]?.getAttribute('aria-checked') === 'true'`)) {
-        fail(`variant menu (${lang}): Enter should select More like this without sending a pick`)
+      if (!await desktop.run(`document.querySelector('[data-context-menu] [contenteditable=true]') === document.activeElement && !document.activeElement.textContent && !document.querySelector('[data-context-menu] [data-send]')`)) {
+        fail(`variant menu (${lang}): Enter should open More like this without sending a pick`)
+      }
+      await desktop.key('Escape')
+      if (!await desktop.run(`document.querySelector('[data-context-menu] [data-pick-note]')?.textContent === 'Keep the chart' && document.activeElement.dataset.requestExtra === 'more'`)) {
+        fail(`variant menu (${lang}): going back lost the draft or keyboard focus`)
       }
     } finally { desktop.close() }
 
@@ -210,6 +245,7 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
         const box = sheet().parentElement
         if (box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth) return 'sheet needs scrolling'
         if ([...sheet().querySelectorAll('button')].some(b => b.offsetHeight < 44 || b.offsetWidth < 44)) return 'small touch target'
+        if (sheet().querySelector('[data-tile=pick]').offsetWidth < 290) return 'pick is not full-width'
         if (!await tap('[data-tile=comment]')) return 'no comment action'
         if (!await until(() => location.pathname === '/ctxfx/B' && document.activeElement?.dataset.shoot === 'whole-input')) return 'did not focus a comment on B'
         return 'ok'
