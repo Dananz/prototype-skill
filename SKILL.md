@@ -15,9 +15,11 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
 2. **CLI order:** Always put the subcommand first: `proto <cmd> [args] --project "<project-root>" --session "<id>"` (identity order: `--session`, `PROTO_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`; if none exist, generate one UUID once).
 3. **Talk to the user in `#numbers`**, never letters (`A` is `#1`, `B` is `#2`, `AA` is `#27`). CLI commands accept numbers or letters; files/routes/`meta.ts` keep letters.
 4. **Comment listener (`references/listener.md`):**
-   - **If `proto up` or `proto inbox` prints `not listening`, `hostAction`, or `retrying`, OR you are closing/finishing/reopening feedback → read `references/listener.md` immediately** before building or ending the turn.
+   - **If `proto up` or `proto inbox` prints `not listening`, `hostAction`, or `retrying`, OR you are closing/finishing/reopening feedback → read `references/listener.md` immediately** before building or ending the turn (for a new prototype, send its link first: step 5).
    - **If it already prints `persistent listener (...); listening` (or an active background wait) → keep it active; do NOT read `references/listener.md`, do NOT run `proto inbox --reconcile`, and never add polling, a second listener, or a helper thread.**
-5. **Start the final chat answer for every new or updated live prototype with one clickable Markdown link to that prototype.** Copy the direct URL from `proto add` unchanged, including `?c=`. For follow-up edits, reuse the existing direct URL; `proto inbox` prints it as `Link for your final answer:`. Progress updates can collapse on mobile, so always include the link in the final answer even if you sent it earlier. Omit dashboard and unrelated URLs.
+5. **Send the link twice, as one clickable Markdown link.** Copy the direct URL from the last line of `proto add` unchanged, including `?c=`. Omit dashboard and unrelated URLs.
+   - **Now:** the moment `proto add` returns for a new prototype, in every flow, your next action is sending the link, before the listener, brief, screenshots or code. The user watches the variants fill in live. Use the host's tool for showing a message mid-turn if it has one (T3 Code: `send_to_user`; load it if deferred), since text between tool calls can collapse. Otherwise write a message that holds only the link and one short line.
+   - **Again:** start the final answer for every new or updated prototype with it, even if you sent it earlier. For follow-up edits, reuse the existing direct URL; `proto inbox` prints it as `Link for your final answer:`.
 6. **Visual/interaction QA uses `proto shoot` only:** Use `proto shoot <route> [--click "<css>"] [--state <id>] [--size WxH] [--theme dark]` to test clicks, toggles, forms, and layouts (<1 s). **Never** launch Playwright/Puppeteer MCP, probe local ports, `rg scripts/`, or read unrelated memory/team files during a prototype run.
 
 ## Live options on the canvas
@@ -87,7 +89,7 @@ Check `proto kit` and follow `references/current-match.md` through matching Curr
    ```
    (Preserve exploration count: user's count if given; else **5 for a screen or a flow**, 3 for a component/section, 2 for a binary choice.)
    (`--kind phone`: `--screen` is the size it opens at, portrait unless the app is landscape-first. The reviewer can turn the phone either way, so every phone variant lays out from its screen's own size (measure its own root with a `ResizeObserver`, wider than tall = landscape), never one fixed orientation.)
-   - Send the direct link immediately for live review. Keep the same URL for the first line of the final answer.
+   - **Send the direct link now** (Setup step 5), before anything else in this list.
    - Do **not** `cat meta.ts` or `cat A.tsx`—paths and `brief <path>` are already printed.
 
 ### Turn 2: Brief + shared `data.ts` + `proto plan` + Variant #1 live (HMR)

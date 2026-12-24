@@ -2,11 +2,14 @@
 // is listed in its registry, .proto/sessions.json, kept out of session.json because the page
 // hot-reloads that file and the registry changes on every command. Legacy apps (one per session,
 // .prototypes/<session>/) are found here for the import (scripts/import.mjs).
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const PROJECT_DIR = '_project'
 export const projectApp = project => join(project, '.prototypes', PROJECT_DIR)
+// A Windows short name (C:\Users\THEARC~1) as its long one, which is what Vite checks files by. Only
+// the native realpath expands it. Other paths stay as given: it also follows links and mapped drives.
+export const longPath = p => { if (process.platform !== 'win32' || !/~\d/.test(p)) return p; try { return realpathSync.native(p) } catch { return p } }
 
 const read = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return fallback } }
 // Whole or not at all: a reader never sees half a file.

@@ -53,7 +53,7 @@ function fixture(t, { legacy = false } = {}) {
 
 test('reconcile hands the agent the exact one-line webhook prompt', t => {
   const f = fixture(t)
-  assert.equal(f.status().hostPrompt, `Prototype comments arrived. Handle them with the prototype skill: \`proto inbox --project ${f.project} --session lifecycle\``)
+  assert.equal(f.status().hostPrompt, `Prototype comments arrived. Handle them with the prototype skill: \`proto inbox --project ${longPath(f.project)} --session lifecycle\``)
   assert.ok(!f.status().hostPrompt.includes('{{'), 'no webhook body placeholders')
 })
 
@@ -245,6 +245,7 @@ test('closed delivery resumes only after host enable and preserves receipts acro
 
 // ---------- one app, several conversations: comments wake the one working on the prototype ----------
 import { batchOwner } from '../app/listener.mjs'
+import { longPath } from '../scripts/project.mjs'
 
 function hooks(t) {
   const hits = { one: 0, two: 0 }
