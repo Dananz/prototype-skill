@@ -92,9 +92,9 @@ function Drawer({ p, pic, open, pick, agent }: { p: Proto | null; pic: Pic; open
             <div className="mb-3 flex items-center gap-3 text-sm"><b dir="auto" className="font-semibold">{shown.title}</b><Status p={shown} agent={agent} /></div>
             {recOf(shown) && shown.recommend!.why && <p data-rec-why dir="auto" title={shown.recommend!.why} className="-mt-1 mb-3 line-clamp-2 max-w-[72ch] text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-300"><span className={'font-semibold ' + REC}>{t('Why {v}:', { v: `#${numberOf(recOf(shown))}` })}</span> {shown.recommend!.why}</p>}
             <div className="-mx-3 -mt-3 -mb-1.5 flex gap-4 overflow-x-auto p-3 [scrollbar-width:thin]">
-              {(rec => rec ? [...shown.variants.filter(v => v.id === rec), ...shown.variants.filter(v => v.id !== rec)] : shown.variants)(recOf(shown)).map((v, i) => {
+              {shown.variants.map((v, i) => {
                 const route = `${shown.id}/${v.id}`, rec = recOf(shown) === v.id, take = shown.recommend?.takes[v.id]
-                // The recommended option: first, in a soft indigo panel, its take in indigo and Pick across its width.
+                // The recommended option: in its own place, a soft indigo panel, its take in indigo and Pick across its width.
                 return (
                   <div key={v.id} data-rec-card={rec || undefined} className={'w-40 shrink-0 sm:w-52 motion-safe:animate-[proto-gallery-rise_.4s_cubic-bezier(.32,.72,0,1)_both] ' + (rec ? 'rounded-[18px] bg-indigo-500/[.07] p-2.5 shadow-[0_8px_30px_-8px_rgb(99_102_241/.35)] ring-1 ring-indigo-500/25 dark:bg-indigo-400/[.09] dark:ring-indigo-400/30 sm:w-56' : '')} style={{ animationDelay: `${60 + i * 35}ms` }}>
                     <button type="button" data-gallery-option={route} onClick={() => open(route)} title={t('Open')} className="group block w-full cursor-pointer text-start">
