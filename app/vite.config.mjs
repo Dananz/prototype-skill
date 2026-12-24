@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import tailwind from '@tailwindcss/vite'
@@ -13,8 +13,10 @@ import { projectCode } from './project-code.mjs'
 const session = JSON.parse(readFileSync(new URL('./session.json', import.meta.url), 'utf8'))
 const appDir = fileURLToPath(new URL('.', import.meta.url))
 // Where the project's code can be: its monorepo's root when the project is one package of it, since a
-// component there imports from its neighbours (packages/ui).
-const projectRoot = searchForWorkspaceRoot(session.project)
+// component there imports from its neighbours (packages/ui). Never the home folder or one above it:
+// this server would then hand out every file in it.
+const workspace = searchForWorkspaceRoot(session.project, session.project)
+const projectRoot = `${homedir()}${sep}`.startsWith(workspace.endsWith(sep) ? workspace : `${workspace}${sep}`) ? session.project : workspace
 // Only the session's own framework plugin is installed; a non-literal import keeps the
 // bundler from looking for the other one. Vue stamps where each element is written through its
 // template compiler; React through its JSX runtime (reactSource).

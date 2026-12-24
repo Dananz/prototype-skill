@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { runsElsewhere } from '../app/project-code.mjs'
 import { appOfFile, appsOf, codeTokens, findComponents, themeCss, tokenFiles } from '../scripts/code-design.mjs'
 import { conflicts, docComponents, docTokens, entryText, frontMatter, mergeCatalog, sameValue, withEntries, withoutEntry } from '../scripts/design-md.mjs'
-import { designOf } from '../scripts/system.mjs'
+import { designOf, forget, importLine, record } from '../scripts/system.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
 const made = []
@@ -250,6 +250,24 @@ test('CLI: a component that can\'t be imported asks for one copy, linked to its 
   proto(dir, ['system', 'share', '--yes'])
   assert.ok(!readFileSync(join(dir, 'DESIGN.md'), 'utf8').includes('copies/'), 'a teammate has no copy')
   assert.equal(designOf(dir, '').components[0].copy, 'copies/NavMenu.tsx', 'this machine still does')
+})
+
+test('a prototype\'s own component can wait in the catalog as planned: usable here, never shared', () => {
+  const dir = single({}), file = '.prototypes/_project/src/protos/home/Chart.tsx'
+  proto(dir, ['up', '--no-serve'])
+  mkdirSync(join(dir, dirname(file)), { recursive: true })
+  writeFileSync(join(dir, file), 'export function Chart() { return null }\n')
+  record(dir, '', { name: 'Chart', file, export: 'Chart', status: 'planned', from: 'home/B' })
+  const [e] = designOf(dir, '').components
+  assert.deepEqual([e.status, e.from], ['planned', 'home/B'])
+  assert.equal(importLine(e, { project: dir, app: '' }), "import { Chart } from '@project/.prototypes/_project/src/protos/home/Chart'")
+  proto(dir, ['system', 'add', 'Select', '--file', 'src/ui/Select.tsx'])
+  proto(dir, ['system', 'share', '--yes'])
+  assert.ok(!readFileSync(join(dir, 'DESIGN.md'), 'utf8').includes('Chart'))
+  assert.deepEqual(designOf(dir, '').components.map(c => [c.name, c.status]), [['Select', 'existing'], ['Chart', 'planned']])
+  record(dir, '', { name: 'Chart', file: 'src/ui/Select.tsx', status: 'existing' })
+  assert.equal(designOf(dir, '').components.find(c => c.name === 'Chart').status, 'existing')
+  assert.ok(forget(dir, '', 'Chart') && !forget(dir, '', 'Chart'))
 })
 
 test('CLI: an old kit\'s text is carried over once, and the old file stays', () => {

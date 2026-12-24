@@ -50,6 +50,16 @@ function writeLocal(project, app, change) {
   return file
 }
 
+/** Lists a component in the app's local document, or changes the facts it has there. A prototype's own
+ *  goes in as { status: 'planned', file, from }, and as 'existing' with its real file once it is built. */
+export const record = (project, app, entry) => writeLocal(project, app, was => withEntries(was, [entry], { base: join(project, app), project }))
+/** Takes a component out of the local document; false when it isn't in it. */
+export function forget(project, app, name) {
+  const file = localDoc(project, app), next = withoutEntry(read(file) ?? '', name)
+  if (next !== null) writeFileSync(file, next)
+  return next !== null
+}
+
 // ---------- old design kits ----------
 
 // The lines kits' design-system.md started with, for the agent to fill in: not worth carrying unfilled.
@@ -245,7 +255,7 @@ export async function main(args, flags, ctx) {
       console.log(`build one faithful copy from its source (same look, states and props, sample data in place of the server) in\n  ${copyAt}\nthen record it: proto system add ${given} --file ${file}${apps.length > 1 ? ` --app ${app}` : ''} --use "…" --copied`)
       return
     } else entry.how = 'imported'
-    ctx.lock(() => writeLocal(project, app, was => withEntries(was, [entry], { base: join(project, app), project })))
+    ctx.lock(() => record(project, app, entry))
     const e = designOf(project, app).components.find(c => keyOf(c.name) === keyOf(given)) ?? entry
     console.log(`added ${given} to ${slash(relative(project, localDoc(project, app)))}\n  ${importLine(e, { project, app }) ?? file}`)
     if (test.untested) console.log(`  not tested: ${test.untested}`)
@@ -281,8 +291,7 @@ export async function main(args, flags, ctx) {
   }
 
   function drop(app, given) {
-    const file = localDoc(project, app), next = given && read(file) ? withoutEntry(read(file), given) : null
-    if (next !== null) { ctx.lock(() => writeFileSync(file, next)); return console.log(`took ${given} out of ${slash(relative(project, file))}`) }
+    if (given && ctx.lock(() => forget(project, app, given))) return console.log(`took ${given} out of ${slash(relative(project, localDoc(project, app)))}`)
     const shared = designOf(project, app).docs.find(d => d.shared && d.components.some(e => keyOf(e.name) === keyOf(given ?? '')))
     die(shared ? `${given} is in ${shared.label}, which is the repository's: edit it there if the user asks` : `no component "${given ?? ''}" in the local catalog`)
   }
