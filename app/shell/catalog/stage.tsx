@@ -53,7 +53,10 @@ function Automatic({ entry, component }: { entry: Entry; component: ElementType 
   return <>{modal && !open && <button onClick={() => show(true)}>{t('Open')}</button>}{createElement(component, props)}</>
 }
 
-function Details({ open, exited, entry, tokens, samples }: { open: boolean; exited(): void; entry: Entry; tokens: Token[]; samples?: ReturnType<typeof palette> }) {
+type DetailsState = 'initial' | 'open' | 'closing' | 'closed'
+
+function Details({ state, exited, entry, tokens, samples }: { state: DetailsState; exited(): void; entry: Entry; tokens: Token[]; samples?: ReturnType<typeof palette> }) {
+  const open = state !== 'closing'
   const ref = usePanel(open, exited)
   const [weight, set] = useState<number | null>()
   const [copied, mark] = useState('')
@@ -67,7 +70,7 @@ function Details({ open, exited, entry, tokens, samples }: { open: boolean; exit
   }} className="flex w-full items-center gap-2 rounded-md py-1 text-left hover:text-sky-600">
     <span dir="ltr" className="min-w-0 flex-1 truncate" title={f}>{f.replace('.prototypes/_project/src/protos/', t('Prototypes') + ' / ')}</span><Ph name={copied === f ? 'checkSimple' : 'copyIcon'} className="size-3.5 text-zinc-400" />
   </button>
-  return <aside ref={ref} inert={!open} data-catalog-details className="min-h-0 w-[300px] shrink-0 divide-y divide-zinc-500/15 overflow-auto overscroll-contain border-zinc-500/15 bg-[var(--desk-card)] pb-6 text-xs lg:border-s lg:pb-16 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-10 max-lg:w-[min(360px,90%)] max-lg:border-r max-lg:shadow-xl [&>section]:space-y-2 [&>section]:p-4 [&_h3]:text-start [&_h3]:text-[13px] [&_h3]:font-semibold">
+  return <aside ref={ref} inert={!open} data-catalog-details={state} className="min-h-0 w-[300px] shrink-0 divide-y divide-zinc-500/15 overflow-auto overscroll-contain border-zinc-500/15 bg-[var(--desk-card)] pb-6 text-xs lg:border-s lg:pb-16 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-10 max-lg:w-[min(360px,90%)] max-lg:border-r max-lg:shadow-xl [&>section]:space-y-2 [&>section]:p-4 [&_h3]:text-start [&_h3]:text-[13px] [&_h3]:font-semibold">
     <section>
       <div className="flex items-center justify-between"><h3>{t('Details')}</h3><Status entry={entry} /></div>
       {entry.source && path(entry.source)}{entry.file && entry.file !== entry.source && path(entry.file)}
@@ -96,9 +99,9 @@ function Preview({ entry, tokens, host, ask }: { entry: Entry; tokens: Token[]; 
   const [blank, fail] = useState(false)
   const [samples, paint] = useState<ReturnType<typeof palette>>()
   const [sent, send] = useState<'sending' | 'sent' | 'failed'>()
-  const [details, toggle] = useState<'open' | 'closing' | 'closed'>(() => innerWidth >= 1100 ? 'open' : 'closed')
+  const [details, toggle] = useState<DetailsState>(() => innerWidth >= 1100 ? 'initial' : 'closed')
   const exited = useCallback(() => toggle('closed'), [])
-  const open = details === 'open'
+  const open = details === 'initial' || details === 'open'
   useEffect(() => {
     let live = true
     if (!entry.preview) { fail(true); return }
@@ -140,11 +143,11 @@ function Preview({ entry, tokens, host, ask }: { entry: Entry; tokens: Token[]; 
       <button data-details-toggle aria-expanded={open} className={quiet + ' aria-expanded:bg-zinc-500/10'} onClick={() => toggle(open ? 'closing' : 'open')}><Ph name="info" />{t('Details')}</button>
     </div>
     <div className="relative flex min-h-0 flex-1">
-      <div ref={attach} className="relative min-w-0 flex-1 overflow-auto" />
+      <div ref={attach} className="relative isolate min-w-0 flex-1 overflow-auto" />
       {blank && <div className="absolute inset-0 grid place-content-center justify-items-center gap-3 text-sm text-zinc-500"><p>{t('No visible preview')}</p>{action}</div>}
       {details !== 'closed' && <>
         <div data-catalog-shade inert={!open} onClick={() => toggle('closing')} className="absolute inset-0 z-10 bg-black/25 lg:hidden dark:bg-black/50" />
-        <Details open={open} exited={exited} entry={entry} tokens={tokens} samples={samples} />
+        <Details state={details} exited={exited} entry={entry} tokens={tokens} samples={samples} />
       </>}
     </div>
     {module && createPortal(<div className="app w-full max-w-full">

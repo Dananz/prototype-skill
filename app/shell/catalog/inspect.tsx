@@ -167,7 +167,7 @@ function Inspector({ open, exited, mount, layer, id, close }: { open: boolean; e
   return <>
     {open && data && <div dir="ltr"><Overlay data={data} highlight={highlight} /></div>}
     <div data-catalog-shade inert={!open} className="absolute inset-0 bg-black/5 sm:hidden dark:bg-black/15" />
-    <aside ref={ref} inert={!open} data-inspect-panel data-above={above || undefined} className={'pointer-events-auto absolute z-30 max-h-[calc(100dvh-102px)] w-[292px] overflow-auto overscroll-contain border-zinc-500/20 bg-[var(--desk-card)] text-zinc-900 shadow-xl dark:text-white max-sm:left-0 max-sm:w-full max-sm:max-h-[32dvh] sm:top-[76px] sm:rounded-2xl sm:border ' + (avoid ? 'sm:start-4 ' : 'sm:end-4 ') + (above ? 'max-sm:top-0 max-sm:rounded-b-2xl max-sm:border-b' : 'max-sm:bottom-0 max-sm:rounded-t-2xl max-sm:border-t')}>
+    <aside ref={ref} inert={!open} data-inspect-panel data-at-start={avoid || undefined} data-above={above || undefined} className={'pointer-events-auto absolute z-30 max-h-[calc(100dvh-102px)] w-[292px] overflow-auto overscroll-contain border-zinc-500/20 bg-[var(--desk-card)] text-zinc-900 shadow-xl dark:text-white max-sm:left-0 max-sm:w-full max-sm:max-h-[32dvh] sm:top-[76px] sm:rounded-2xl sm:border ' + (avoid ? 'sm:start-4 ' : 'sm:end-4 ') + (above ? 'max-sm:top-0 max-sm:rounded-b-2xl max-sm:border-b' : 'max-sm:bottom-0 max-sm:rounded-t-2xl max-sm:border-t')}>
       <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-zinc-500/15 bg-[var(--desk-card)] ps-4 pe-2 py-2">
         <h2 className="text-sm font-semibold">{t('Inspect')}</h2><bdi className="text-xs text-sky-600">{data?.tag}</bdi>
         <button onClick={close} title={t('Exit Inspect')} aria-label={t('Exit Inspect')} className="ms-auto grid size-7 place-items-center rounded-lg hover:bg-zinc-500/10"><Ph name="x" /></button>
@@ -182,7 +182,7 @@ function Inspector({ open, exited, mount, layer, id, close }: { open: boolean; e
 export function createInspector(zone: HTMLElement, mount: () => HTMLElement | null, close: () => void) {
   const layer = document.createElement('div')
   layer.dataset.liveInspect = ''
-  layer.className = 'pointer-events-none fixed inset-0 z-[300] overflow-hidden max-sm:bottom-[var(--stage-b,var(--pill-h,0px))]'
+  layer.className = 'pointer-events-none fixed inset-0 z-[300] overflow-hidden max-sm:bottom-[var(--stage-inset)]'
   let root: ReturnType<typeof createRoot> | undefined
   let open = false
   const exited = () => {

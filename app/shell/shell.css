@@ -307,7 +307,9 @@ html[data-tag-drag], html[data-tag-drag] * { user-select: none !important; -webk
 }
 @media (min-width: 640px) {
   [data-inspect-panel] { --panel-offset: 32px; }
-  [data-inspect-panel]:dir(rtl) { --panel-offset: -32px; }
+  /* When the panel moves to avoid a selection, exit toward its new edge. */
+  [data-inspect-panel]:dir(rtl):not([data-at-start]),
+  [data-inspect-panel]:dir(ltr)[data-at-start] { --panel-offset: -32px; }
 }
 @media (min-width: 1024px) {
   /* Give the preview its space back continuously as the sidebar slides away. */
@@ -328,7 +330,8 @@ html[data-tag-drag], html[data-tag-drag] * { user-select: none !important; -webk
   transition-duration: 160ms;
 }
 @starting-style {
-  [data-catalog-details], [data-inspect-panel], [data-catalog-shade] {
+  /* A default-open sidebar already owns its space on load and preview refresh. */
+  [data-catalog-details="open"], [data-inspect-panel], [data-catalog-shade] {
     opacity: 0;
     translate: var(--panel-offset);
     margin-inline-end: var(--panel-margin, 0px);
