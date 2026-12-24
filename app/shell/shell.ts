@@ -1171,7 +1171,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (p.view === 'variant' && componentId(p.proto)) {
       const preview = mountComponent(el, componentId(p.proto), id => sendBatch({ comments: [{
         route: '__catalog/' + id, story: true, text: 'Create or improve the local interactive component preview with representative states.',
-      }] }))
+      }] }), render)
       return { el, component: preview.host, refs: refsFor(p), ready: Promise.resolve(), dispose: preview.dispose }
     }
     // Each host runs its design while it is mounted; lobbies mount a host only while it is on or
@@ -1829,8 +1829,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       const row = (act: string, shoot: string, icon: string, label: string, kbd = '', cls = '') => `<button data-act="${act}" data-shoot="${shoot}" class="${cls || 'flex'} h-10 w-full items-center gap-3 rounded-lg px-3 text-start text-zinc-700 hover:bg-zinc-900/[.04] dark:text-zinc-300 dark:hover:bg-white/5">${ic(icon, 'size-4 text-zinc-500 dark:text-zinc-400')}<span class="flex-1">${label}</span>${kbd ? `<kbd class="font-sans text-xs text-zinc-400">${kbd}</kbd>` : ''}</button>`
       const rows = [
         view === 'variant' ? row('focus', 'focus', 'grow', t('Focus mode'), 'F', 'hidden [@media(hover:hover)]:flex') : '',
-        !framed && p ? row('share-link', 'share-link', 'link-simple', t('Share link…')) : '',
-        !framed && p ? row('share', 'share', 'share', t('Share screenshots…')) : '',
+        !framed && p && !catalogId() ? row('share-link', 'share-link', 'link-simple', t('Share link…')) : '',
+        !framed && p && !catalogId() ? row('share', 'share', 'share', t('Share screenshots…')) : '',
         row('settings:shortcuts', 'shortcuts', 'keyboard', t('Keyboard shortcuts')),
         `<div class="mx-1 my-1 border-t border-black/[.06] dark:border-white/10"></div>`,
         row('settings', 'settings', 'settings', t('Settings')),
@@ -2317,7 +2317,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       [treeOn && !framed ? menuRow({ act: 'jump', shoot: 'menu-jump', icon: 'search', label: t('Jump to') }) : '',
         commentHost() ? menuRow({ act: 'inspect', shoot: 'menu-inspect', icon: 'ruler', label: t('Inspect'), on: inspecting }) : '',
         catalogId() ? '' : menuRow({ act: 'lobby:proto', shoot: 'all-variants', icon: 'grid', label: t('All variants'), detail: String(visible(p).length), on: st.place.view === 'proto' }),
-        !framed && st.place.view === 'variant'
+        !framed && !catalogId() && st.place.view === 'variant'
           ? menuRow({ act: 'sketch', shoot: 'sketch-mode', icon: 'share-pencil', label: t('Sketch Mode') }) : '',
         c.lines ? menuRow({ act: 'copymode', shoot: 'copy-mode', icon: 'text', label: t('Copy options'), detail: tn(c.lines, '{n} line', '{n} lines') }) : '',
         n ? menuRow({ act: 'try', shoot: 'try-it', icon: 'key', tint: 'text-amber-600 dark:text-amber-300', label: t('Try it'), detail: t('{n} to try', { n }) }) : '',
@@ -2695,7 +2695,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     switch (name) {
       case 'share': {
         const p = arg ? byId(arg) : cur()
-        if (framed || !p) return
+        if (framed || !p || componentId(p.id)) return
         const selected = arg2 || (here?.proto === p.id ? here.variant : null)
         shareOpen = true
         st.open = null; st.menu = ''; closeCard(true); render()
@@ -2712,7 +2712,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         // A link to the prototypes themselves (share-link.ts): from a variant's menu that variant
         // alone, from the page's menus the prototype on screen.
         const q = arg ? byId(arg) : cur()
-        if (framed || !q) return
+        if (framed || !q || componentId(q.id)) return
         return openLinkSheet(q, arg2 || (here?.proto === q.id ? here.variant : q.variants[0]?.id ?? ''), arg2 ? 'variant' : 'proto')
       }
       case 'settings': settingsCategory = arg === 'session' || arg === 'shortcuts' ? arg : undefined; settingsOpen = true; st.open = null; st.menu = ''; st.drawer = false; render(); void refreshStatus(); return
@@ -2728,7 +2728,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       // The phone's Try it key: the sheet up, or down. Brought back from away, the spot goes out.
       case 'try': { const to = trySheet === 'open' ? 'closed' : 'open'; trySheet = to; setTry(null); return setTrySheet(to) }
       case 'sketch': {
-        if (!here || framed) return
+        if (!here || framed || catalogId()) return
         closeCard(true)
         return comments.sketch.start(here.proto, here.variant)
       }
@@ -3077,7 +3077,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     else if (e.key === 'f' && st.place.view === 'variant' && !framed) act(st.focus ? 'unfocus' : 'focus', '', '')
     else if (e.key === 'w' && workOf()) act('work', 'go', '')
     // M: from a screen out to the gallery, and from the gallery back into the last screen.
-    else if (e.key === 'm' && treeOn) st.place.view === 'variant' ? go({ view: 'proto', proto: st.place.proto }) : lastFocus && galleryApi.open(lastFocus)
+    else if (e.key === 'm' && treeOn) st.place.view === 'variant' ? go(catalogId() ? { view: 'session' } : { view: 'proto', proto: st.place.proto }) : lastFocus && galleryApi.open(lastFocus)
     else if (e.key === 'p' && decideOf() && !phoneMq.matches && !framed) act('open', 'decide', '')
     else if (e.key === 's' && !catalogId() && st.place.view === 'variant' && !framed) act('fav', st.place.proto, st.place.variant)
     else if ((e.key === '[' || e.key === ']') && !framed) stepDevice(e.key === ']' ? 1 : -1)
@@ -3176,7 +3176,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Also once the frame has its design but before it has declared anything (its hints, copy lines
   // and motion come in effects, a moment after it mounts): the stage's copy has declared the same.
   const countHost = () => { const t = toolHost(); return t && (hints.of(t).length || copy.of(t).length || motion.of(t) || tweaks.of(t).length) ? t : hintHost() ?? t }
-  const hintList = () => framed || q.get('hints') === '0' ? [] : hints.of(countHost())
+  const hintList = () => framed || catalogId() || q.get('hints') === '0' ? [] : hints.of(countHost())
   const tweakList = () => framed || q.get('hints') === '0' || !hintHost() ? [] : tweaks.of(toolHost())
   let tweaksOpen = false, tweaksUp = false, tweakActive = ''
   // While the tweaks are open, the arrows step a select's options instead of the variants: the
@@ -3202,7 +3202,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // Options in place (comments/options.tsx): dots on the elements of the design the tools work on, on
   // its own page only: not in a share, a shot (unless it asks, ?options=1), a tool, or side by side;
   // ?options=0 turns them off anywhere.
-  const optionsHost = () => !framed && q.get('options') !== '0' && (q.get('hints') !== '0' || q.get('options') === '1') && !compareHost() ? toolHost() : null
+  const optionsHost = () => !framed && !catalogId() && q.get('options') !== '0' && (q.get('hints') !== '0' || q.get('options') === '1') && !compareHost() ? toolHost() : null
   /** A prototype's own page: no design on it to point at, but it takes comments as a whole. */
   const cardOn = () => !framed && !st.focus && q.get('hints') !== '0' && st.place.view === 'proto' && !!cur()
   // The comments island floats over the stage and opens into the list; a phone has it as the top
@@ -3748,7 +3748,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // frame or on the stage, so its own document is the one to read.
   ;(window as unknown as { __protoDesign: () => HTMLElement | null }).__protoDesign = () => toolHost() ?? hintHost()
   /** The design the tools work on declared its motion: the menu and the bar offer the dock. */
-  const hasMotion = () => !!commentHost() && !!motion.of(countHost())
+  const hasMotion = () => !catalogId() && !!commentHost() && !!motion.of(countHost())
   // A design declares its motion as it renders, after the chrome was drawn for it: draw it again,
   // once that's done, so the menu and the bar learn of it.
   motion.subscribe(() => queueMicrotask(() => { const k = String(hasMotion()); if (k !== motionKey) { motionKey = k; render() } }))
@@ -3785,10 +3785,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // copy mode is on (comments/copy.tsx). The picker works in focus mode and in shots too, so it
   // follows the stage, not commentHost.
   // The page inside a view has no copy mode of its own: the page outside runs it on its design.
-  const copyHost = () => framed ? null : toolHost()
+  const copyHost = () => framed || catalogId() ? null : toolHost()
   // On while copy mode is on for this design, or for the same variant about to move here (the stage
   // and a device view hand it over as the page redraws, which the button is drawn before).
-  const copyCounts = () => { const h = copyHost(), n = countHost(), c = comments.copy.store.get(); return { lines: copy.of(n).length, changed: copy.changed(n).length, on: !!h && c.on && (c.stage === h || c.route === copy.routeOf(h)) } }
+  const copyCounts = () => { const h = copyHost(), n = catalogId() ? null : countHost(), c = comments.copy.store.get(); return { lines: copy.of(n).length, changed: copy.changed(n).length, on: !!h && c.on && (c.stage === h || c.route === copy.routeOf(h)) } }
   const copySay = (c: ReturnType<typeof copyCounts>) => c.on ? t('Close copy options · Esc') : c.changed ? t('Copy options for {lines}, {changed} changed', { lines: tn(c.lines, '{n} line', '{n} lines'), changed: c.changed }) : t('Copy options for {lines}', { lines: tn(c.lines, '{n} line', '{n} lines') })
   const copyCount = (c: ReturnType<typeof copyCounts>, ring: string) => c.on ? '' : `<span aria-hidden="true" class="absolute -end-0.5 -top-0.5 grid size-4 place-items-center rounded-full bg-proto-primary text-[10px] font-semibold tabular-nums text-proto-primary-fg ring-2 ${ring}">${c.lines}</span>`
   const copyBtn = () => {
@@ -4040,7 +4040,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function openCtx(on: CtxOn, x: number, y: number, beside?: { left: number; right: number }) {
     st.ctx = null
     if (on.kind === 'variant') return openVmenu(on.proto, on.variant, x, y, { hint: true, beside })
-    if (on.kind === 'art') {
+    if (on.kind === 'art' && !catalogId()) {
       const pl = st.place
       if (pl.view !== 'variant') return
       return openVmenu(pl.proto, pl.variant, x, y, { hint: true, art: true, el: on.el })
@@ -4083,6 +4083,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     }
     const el = m.el
     if (!m.art || !el) return { rows }
+    return { lead: elementRows(el), rows }
+  }
+  function elementRows(el: HTMLElement) {
     const lead: MenuRow[] = []
     if (comments.inDesign(el)) {
       lead.push({ id: 'comment-el', label: t('Comment on this element'), icon: 'comment', run: () => { commentElement(el) } })
@@ -4092,7 +4095,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       if (text) lead.push({ id: 'copy-text', label: t('Copy text'), icon: 'copy', run: () => copyText(text) })
       if (optionsHost()?.contains(el)) lead.push({ id: 'options-el', label: t('Options for this element…'), icon: 'sparkle', run: () => { comments.copy.off(); comments.options.openOn(el) } })
     }
-    return { lead, rows }
+    return lead
   }
   /** Comment on an element picked by a right-click: the panel (or the phone's list) opens around the new comment. */
   function commentElement(el: HTMLElement) {
@@ -4104,6 +4107,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const drawCtx = comments.mountContext(root.querySelector<HTMLElement>('[data-ctx]')!)
   function ctxRows(on: CtxOn): { title?: string; sub?: string; rows: MenuRow[] } | null {
     switch (on.kind) {
+      case 'art':
+        return { title: cur()?.title, rows: [
+          ...elementRows(on.el),
+          { id: 'whole', label: t('Comment on the entire component'), icon: 'comment', run: () => commentWhole() },
+          { id: 'inspect', label: t('Inspect'), icon: 'ruler', kbd: 'I', run: () => setInspect(true) },
+        ] }
       case 'proto': {
         const p = byId(on.proto)
         if (!p) return null

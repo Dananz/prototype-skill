@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { parentPort, workerData } from 'node:worker_threads'
 import { gzipSync } from 'node:zlib'
 import { aboutComponent, appsOf, codeTokens, filesOf } from './code-design.mjs'
+import { sessionCache } from './app-sync.mjs'
 import { designOf } from './system.mjs'
 
 const slash = f => f.split(sep).join('/')
@@ -61,12 +62,16 @@ export function inventory(root, app, watch = () => {}) {
     const canAsk = safePath(root, story, true)
     const preview = canAsk && existsSync(join(root, story)) ? story : web.test(file) ? file : null
     const about = file && aboutComponent(join(root, file))
-    const exp = about?.exports.find(x => x.name === name) ?? about?.exports[0]
-    const exported = (!copy && e.export) || (exp?.default ? 'default' : exp?.name) || name
+    const infer = info => {
+      const exp = info?.exports.find(x => x.name === name) ?? info?.exports[0]
+      return exp?.default ? 'default' : exp?.name ?? name
+    }
+    const exported = (!copy && e.export) || infer(about)
+    const originalExport = e.export?.split(' ')[0] ?? (source && source !== file ? infer(aboutComponent(join(root, source))) : undefined)
     const props = [...new Set([...(e.props?.match(/[\w$-]+/g) ?? []), ...about?.props ?? []])]
     const text = file && readFileSync(join(root, file), 'utf8')
     const from = /^[\w-]+\/[A-Z]{1,2}$/.test(e.from) ? e.from : undefined
-    return { id, app, name, source, originalExport: e.export?.split(' ')[0], file, preview, story: canAsk ? story : null, from, props, exported,
+    return { id, app, name, source, originalExport, file, preview, story: canAsk ? story : null, from, props, exported,
       status: e.how === 'copied' ? 'copied' : e.status, bytes: file && Buffer.byteLength(text),
       lines: file && text.replace(/\n$/, '').split('\n').length, version: preview && stamp(join(root, preview)) }
   }).sort((a, b) => a.name.localeCompare(b.name))
@@ -196,6 +201,11 @@ export function catalog(project, dir) {
     const hit = bundles.get(entry.id)
     if (hit?.file === entry.file && hit.exported === entry.exported && hit.deps.every(([f, v]) => stamp(f) === v)) return hit.bytes
     const file = join(root, entry.file)
+    // pnpm resolves the session's package links into its content-addressed pool.
+    // Only that pool can supply dependencies outside the project, never entry files.
+    const cache = sessionCache(dir)
+    const pool = cache && join(cache, 'node_modules') + sep
+    const deps = new Map()
     const build = await tools.rolldown({
       input: 'catalog:entry', platform: 'browser', logLevel: 'silent',
       external: /^react(?:-dom)?(?:\/|$)/,
@@ -209,14 +219,19 @@ export function catalog(project, dir) {
             if (!/^[\w$]+$/.test(name)) throw Error('unsupported export')
             return 'export { ' + name + ' } from ' + JSON.stringify(file)
           }
-          if (!realpathSync(id).startsWith(root + sep)) throw Error('outside project')
+          if (id.startsWith('\0')) return
+          const [path, query] = id.split('?')
+          const real = realpathSync(path)
+          if (!real.startsWith(root + sep) && !(pool && real.startsWith(pool))) throw Error('outside project')
+          deps.set(path, stamp(path))
+          if (query === 'raw') return 'export default ' + JSON.stringify(readFileSync(real, 'utf8'))
         },
       }],
     })
     try {
       const { output } = await build.generate({ format: 'es', minify: true })
       const bytes = gzipSync(output.map(o => o.code ?? o.source).join('\n')).length
-      bundles.set(entry.id, { bytes, file: entry.file, exported: entry.exported, deps: [file, ...output.flatMap(o => o.moduleIds ?? []).filter(f => existsSync(f))].map(f => [f, stamp(f)]) })
+      bundles.set(entry.id, { bytes, file: entry.file, exported: entry.exported, deps: [...deps] })
       return bytes
     } finally { await build.close() }
   }

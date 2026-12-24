@@ -93,6 +93,18 @@ export default function Overview() {
         await page.press(...await center('[data-publish]'))
         await page.hover(...await center('[data-review]'))
         await until(page, `document.querySelector('[data-inspect-panel]')?.innerText.includes('--color-brand') && [...document.querySelectorAll('[data-guide]')].some(e => e.innerText === '12 px')`)
+        if (mode === 'desktop') {
+          if (await page.run(`[...document.querySelectorAll('[data-inspect-panel] section:last-child > div')].some(el => el.firstChild?.textContent === 'Border')`)) fail('phantom border')
+          const blocked = await page.run(`(() => {
+            const el = document.createElement('${kind === 'prototype' ? 'section' : 'vite-error-overlay'}')
+            document.body.append(el)
+            const event = new PointerEvent('pointerdown', { bubbles:true, cancelable:true })
+            el.dispatchEvent(event)
+            el.remove()
+            return event.defaultPrevented
+          })()`)
+          if (blocked) fail('Inspect captured a non-design overlay')
+        }
         await shot('inspect-' + kind)
         await page.key('Escape')
         await until(page, '!document.querySelector("[data-inspect-panel]")')
@@ -119,12 +131,25 @@ export default function Overview() {
       if (phone) {
         await shot('component')
         if (await page.run('document.querySelectorAll("[data-pill-bar] button").length > 4')) fail('too many phone actions')
+        await click('[data-pill-menu]')
+        await until(page, '!!document.querySelector("[data-menu-card]")')
+        if (await page.run('!!document.querySelector("[data-menu-card] [data-act=sketch]")')) fail('sketch on component')
+        await shot('menu')
+        await click('[data-pill-menu]')
+        await wait(350)
         await click('[data-details-toggle]')
         await until(page, 'document.querySelector("[data-catalog-details]")?.innerText.includes("--radius-card")')
         await shot('details')
         continue
       }
       await until(page, `document.querySelector('[data-weight]')?.innerText.includes('KB') && document.querySelector('[data-catalog-details]')?.innerText.includes('releases/A.tsx')`)
+      if (mode === 'desktop') {
+        await click('[data-shoot="more"]')
+        await until(page, '!!document.querySelector("[data-pop] [data-shoot=shortcuts]")')
+        if (await page.run('!!document.querySelector("[data-pop] [data-act^=share]")')) fail('share on component')
+        await shot('menu')
+        await click('[data-shoot="more"]')
+      }
       await inspect('component')
       await page.key('c')
       await until(page, '!!document.querySelector("[data-picking]")')
@@ -135,7 +160,8 @@ export default function Overview() {
         await page.run(`(() => {const e=document.querySelector('${selector}'); e.textContent='${text}'; e.dispatchEvent(new Event('input',{bubbles:true}))})()`)
       }
       await write('[data-composer] [role=textbox]', 'Keep this label short')
-      await wait(200)
+      if (await page.run('!!document.querySelector("[data-composer-ask]")')) fail('variant instructions on catalog pin')
+      await shot('composer')
       await click('[data-shoot="composer-add"]')
       await until(page, '!!document.querySelector("[data-comment]")')
       await wait(400)
@@ -164,6 +190,12 @@ export default function Overview() {
       await page.run('location.reload()')
       await wait(450)
       await until(page, '!!document.querySelector("[data-release]") && !!document.querySelector("[data-comment]")')
+      await page.run(`document.querySelector('[data-publish]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:665,clientY:490}))`)
+      await until(page, 'document.querySelector("[data-ctx]")?.innerText.includes("Comment on the entire component")')
+      if (await page.run('/Pick|Favorite|Build it|Options for this element/.test(document.querySelector("[data-ctx]").innerText)')) fail('variant actions on component')
+      await shot('context')
+      await page.key('Escape')
+      await wait(300)
       await click(side + '[data-component="Alert"]')
       await until(page, '!!document.querySelector("[data-copy-preview]")')
       await click(side + '[data-component="Toggle"]')
@@ -192,7 +224,37 @@ export function Ready(){return <div data-ready-story>Ready{createPortal(<button 
       await until(page, '!!document.querySelector("[data-picking]") && !document.querySelector("[data-inspect-panel]")')
       await page.key('i')
       await until(page, '!document.querySelector("[data-picking]") && !!document.querySelector("[data-inspect-panel]")')
+      await page.key('Escape')
+      await page.key('m')
+      await until(page, 'location.pathname === "/"')
     } finally { page.close() }
+  }
+  if (!before) {
+    put('src/ui/DatePicker.tsx', `import { Dialog } from '@base-ui/react/dialog'
+import title from './title.txt?raw'
+export function DatePicker(){return <Dialog.Root><Dialog.Trigger>{title}</Dialog.Trigger></Dialog.Root>}`)
+    put('src/ui/title.txt', 'Pick a date')
+    put('src/ui/Alert.tsx', 'export default function Alert(){}')
+    put('src/Notices.tsx', "import Alert from './ui/Alert'")
+    put('DESIGN.md', '## Components\n- **Date Picker**: `@src/ui/DatePicker.tsx`\n- **UI**: `@src/ui/Empty.tsx`')
+    const entries = (await (await api({ op: 'list' })).json())[0].entries
+    const picker = entries.find(e => e.name === 'Date Picker')
+    if (!entries.find(e => e.name === 'Alert').uses.includes('src/Notices.tsx')) fail('original default import missing')
+    const weight = async () => (await (await api({ op: 'weight', id: picker.id })).json()).bytes
+    const size = await weight()
+    put('src/ui/title.txt', 'Choose another day to reschedule this release')
+    if (!(size > 0) || await weight() === size) fail('session package or raw asset weight')
+    put(picker.story, `export const DATA = { day: 4 }
+export const fixtures = {}
+export function Monday(){return <button data-day>Monday</button>}`)
+    const page = await openPage(local + '__catalog/' + picker.id + '?lang=en', { classic: false })
+    try {
+      await until(page, '!!document.querySelector("[data-day]") && !![...document.querySelectorAll("bdi")].find(b => b.textContent === "Date Picker" && !b.closest("[data-tree-side]"))')
+      if (await page.run('!!document.querySelector("select[aria-label=\\"Story state\\"]")')) fail('data exports offered as stories')
+      await page.screenshot(join(keepShots, 'named-story.png'))
+    } finally { page.close() }
+    const sent = await fetch(local + '__proto/comments', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({ comments:[{ route:'__catalog/UI', text:'Review this component', story:true }] }) })
+    if (!sent.ok || !proto(['inbox'], { stdout: true }).includes('__catalog/UI\n')) fail('catalog inbox added variant number')
   }
   console.log('OK: desktop, phone, dark and Hebrew catalog, comments, story requests and Inspect')
 }

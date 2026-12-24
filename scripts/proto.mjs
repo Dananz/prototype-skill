@@ -200,7 +200,7 @@ const shown = id => numberOf(id) ? `#${numberOf(id)} (${id})` : String(id)
 // A prototype's variants as the user knows them, by number, in the page's order.
 const choices = meta => Object.keys(meta?.variants || {}).sort((a, b) => a.length - b.length || a.localeCompare(b)).map(id => numberOf(id) ? `#${numberOf(id)}` : id).join(', ')
 // A route with the number the user saw beside it: hero/AC (#29), so a reply can say #29.
-const routeShown = r => { const n = numberOf(String(r).split('/')[1]); return n ? `${r} (#${n})` : String(r) }
+const routeShown = r => { if (String(r).startsWith('__catalog/')) return r; const n = numberOf(String(r).split('/')[1]); return n ? `${r} (#${n})` : String(r) }
 let cleanupBeforeExit = null
 const die = msg => {
   const fn = cleanupBeforeExit

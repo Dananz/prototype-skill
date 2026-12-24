@@ -37,7 +37,7 @@ function guides(a: Box, b: Box): Guide[] {
 }
 
 function measure(el: Element, other: Element | null, layer: HTMLElement) {
-  const box = rel(el, layer), scale = scaleOf(el) * zoomOf(el as HTMLElement)
+  const box = rel(el, layer), scale = scaleOf(el) * zoomOf(el as HTMLElement) || 1
   const style = el.ownerDocument.defaultView!.getComputedStyle(el)
   const edges = ['margin', 'border', 'padding'].map(key => sides.map(side => {
     const k = key + side + (key === 'border' ? 'Width' : '')
@@ -48,10 +48,11 @@ function measure(el: Element, other: Element | null, layer: HTMLElement) {
   const content = [Math.max(0, round(width - sum(1) - sum(3))), Math.max(0, round(height - sum(0) - sum(2)))]
   const target = other && other !== el ? other : el.parentElement
   const ref = target && rel(target, layer)
-  const { display, gap, padding, margin, borderRadius, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, color, backgroundColor, borderTopColor } = style
+  const { display, gap, padding, margin, borderRadius, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, color, backgroundColor } = style
+  const border = [style.borderTopColor, style.borderRightColor, style.borderBottomColor, style.borderLeftColor].find((_, i) => edges[1][i] > 0)
   return { box, scale, edges, content, tag: el.tagName.toLowerCase(), width, height, ref, lines: ref ? guides(box, ref) : [],
     layout: [display, gap, padding, margin, borderRadius], type: [fontFamily, fontSize, fontWeight, lineHeight, letterSpacing],
-    colors: [color, backgroundColor, borderTopColor] }
+    colors: [color, backgroundColor, border] }
 }
 type Reading = ReturnType<typeof measure>
 
@@ -104,7 +105,10 @@ function Readout({ data, tokens, highlight }: { data: Reading; tokens: Token[]; 
       {rows([t('Size'), t('Display'), t('Gap'), t('Padding'), t('Margin'), t('Radius')], [data.width + ' × ' + data.height, ...data.layout])}
     </section>
     <section><h3>{t('Typography')}</h3>{rows([t('Font'), t('Font size'), t('Font weight'), t('Line height'), t('Letter spacing')], data.type)}</section>
-    <section><h3>{t('Colors and tokens')}</h3>{[t('Text'), t('Background'), t('Border')].map((label, i) => <div key={label} className="flex justify-between gap-3"><span className="text-zinc-500">{label}</span><Swatch value={data.colors[i]} tokens={tokens} /></div>)}</section>
+    <section><h3>{t('Colors and tokens')}</h3>{[t('Text'), t('Background'), t('Border')].map((label, i) => {
+      const value = data.colors[i]
+      return value && <div key={label} className="flex justify-between gap-3"><span className="text-zinc-500">{label}</span><Swatch value={value} tokens={tokens} /></div>
+    })}</section>
   </div>
 }
 
@@ -119,7 +123,7 @@ function Inspector({ mount, layer, id, close }: { mount(): HTMLElement | null; l
     const event = (e: MouseEvent) => {
       const m = mount(), target = e.target as Element | null
       if (!m || !target?.closest || target.closest('[data-live-inspect]')) return
-      if (!m.contains(target) && !portaled(target)) {
+      if (target.ownerDocument !== m.ownerDocument || target.closest('script,style,link,vite-error-overlay') || (!m.contains(target) && !portaled(target))) {
         if (e.type === 'pointermove' && hover) { hover = null; follower.wake() }
         return
       }

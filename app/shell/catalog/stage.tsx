@@ -8,6 +8,11 @@ import { request, useCatalog, type Entry, type Token } from './data'
 import { palette, Swatch } from './colors'
 
 type Story = Record<string, ElementType>
+const storyKeys = (m: Story) => Object.keys(m).filter(k => {
+  const component = m[k]
+  return (k === 'default' || /^[A-Z]/.test(k)) &&
+    (typeof component === 'function' || (component && typeof component === 'object' && '$$typeof' in component))
+})
 type Ask = (id: string) => Promise<unknown>
 const quiet = 'flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium hover:bg-zinc-500/10'
 const kb = (n: number) => (n / 1024).toFixed(2) + ' KB'
@@ -93,8 +98,9 @@ function Preview({ entry, tokens, host, ask }: { entry: Entry; tokens: Token[]; 
     const url = '/__proto/catalog/preview.js?id=' + encodeURIComponent(entry.id) + '&v=' + encodeURIComponent(entry.version)
     import(/* @vite-ignore */ url).then(m => {
       if (!live) return
-      const key = story ? (m.default ? 'default' : Object.keys(m)[0]) : entry.exported.split(' ')[0]
-      if (!m[key]) return fail(true)
+      const keys = story ? storyKeys(m) : []
+      const key = story ? (keys.includes('default') ? 'default' : keys[0]) : entry.exported.split(' ')[0]
+      if (!key || !m[key]) return fail(true)
       select(key); load(m)
     }, () => { if (live) fail(true) })
     return () => { live = false }
@@ -116,7 +122,7 @@ function Preview({ entry, tokens, host, ask }: { entry: Entry; tokens: Token[]; 
     const first = setTimeout(sample, 180)
     return () => { clearInterval(timer); clearTimeout(first) }
   }, [module, variant, host, tokens, prior])
-  const options = story && module ? Object.keys(module).filter(k => k === 'default' || /^[A-Z]/.test(k)) : []
+  const options = story && module ? storyKeys(module) : []
   const action = entry.story && <button data-story-request disabled={sent === 'sent' || sent === 'sending'} className={quiet + ' text-sky-700 dark:text-sky-300'} onClick={() => {
     send('sending'); ask(entry.id).then(() => send('sent'), () => send('failed'))
   }}><Ph name="sparkle" />{sent === 'sent' ? t('Request sent') : sent === 'failed' ? t('Try again') : blank ? t('Ask agent for live preview') : t('Improve preview')}</button>
@@ -137,23 +143,25 @@ function Preview({ entry, tokens, host, ask }: { entry: Entry; tokens: Token[]; 
   </>
 }
 
-function Stage({ id, host, ask }: { id: string; host: HTMLElement; ask: Ask }) {
+function Stage({ id, host, ask, refresh }: { id: string; host: HTMLElement; ask: Ask; refresh(): void }) {
   const { apps, failed } = useCatalog(true)
   const app = apps?.find(a => a.entries.some(e => e.id === id))
   const entry = app?.entries.find(e => e.id === id)
+  // On a direct visit the shell learns the human-readable name after the first list arrives.
+  useEffect(() => { if (entry?.name && entry.name !== id.split('.')[0]) refresh() }, [entry?.name, id, refresh])
   return <div dir={rtl ? 'rtl' : 'ltr'} className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl bg-zinc-50 dark:bg-zinc-950">
     {app && entry ? <Preview key={entry.preview + ':' + entry.version} entry={entry} tokens={app.tokens} host={host} ask={ask} />
       : <div className="m-auto p-5 text-sm text-zinc-500">{failed || apps ? t('Catalog unavailable') : t('Loading…')}</div>}
   </div>
 }
 
-export function mountComponent(el: HTMLElement, id: string, ask: Ask) {
+export function mountComponent(el: HTMLElement, id: string, ask: Ask, refresh: () => void) {
   const host = document.createElement('div')
   host.dataset.mount = ''
   host.dataset.route = '__catalog-' + id + '/A'
   host.dir = 'ltr'
   host.className = 'grid min-h-full place-items-center p-5 pb-20 [&>.app]:grid [&>.app]:justify-items-center'
   const root = createRoot(el)
-  root.render(<Stage id={id} host={host} ask={ask} />)
+  root.render(<Stage id={id} host={host} ask={ask} refresh={refresh} />)
   return { host, dispose: () => root.unmount() }
 }

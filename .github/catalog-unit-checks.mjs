@@ -109,6 +109,7 @@ test('only server-resolved catalog subjects reach the inbox, never a pick or for
   assert.throws(() => send({ catalog: context }), /route/)
   const known = new Map([[route, context]])
   assert.throws(() => send({ action: 'pick' }, known), /catalog/)
+  assert.throws(() => send({ ask: 'variants', target: { tag: 'button' } }, known), /catalog/)
   const [item] = send({ story: true, catalog: { source: '../outside' } }, known).comments
   assert.equal(item.request, 'story')
   assert.deepEqual(item.catalog, context)
@@ -127,4 +128,20 @@ test('cached paths notice a newly created component and a replaced stories direc
   symlinkSync(dirname(outside), join(root, local, 'stories'), 'dir')
   assert.equal((await context()).story, null)
   assert.equal(await ask({ op: 'preview', id: 'Button' }), 'src/Button.tsx')
+})
+
+test('a named copy and its default-exported original have independent import bindings', t => {
+  const { root, local, put } = fixture(t)
+  put('src/Button.tsx', 'export default function Button(){}')
+  put('DESIGN.md', '## Components\n- **Button**: `@src/Button.tsx`\n  - Prototypes: copied\n  - Copy: `copies/Button.tsx`')
+  put(local + 'copies/Button.tsx', 'export function Button(){}')
+  const [entry] = inventory(root, '')
+  assert.equal(entry.exported, 'Button')
+  assert.equal(entry.originalExport, 'default')
+  usages([entry], [
+    { from: 'product', to: entry.source, name: 'default' },
+    { from: 'prototype', to: entry.file, name: 'Button' },
+    { from: 'unrelated', to: entry.source, name: 'Icon' },
+  ])
+  assert.deepEqual(entry.uses, ['product', 'prototype'])
 })

@@ -537,7 +537,7 @@ export function receive(data, root = dir, { check = false, catalog = new Map() }
   const list = comments.map((c, i) => {
     if (typeof c?.text !== 'string') throw bad(i, ' has no text')
     const component = catalog.get(c.route)
-    if (component && (c.action !== undefined || c.from !== undefined || (c.story && !component.story))) throw bad(i, ': invalid catalog request')
+    if (component && (c.action !== undefined || c.ask !== undefined || c.from !== undefined || (c.story && !component.story))) throw bad(i, ': invalid catalog request')
     if (!component && (typeof c.route !== 'string' || !/^[a-z0-9][a-z0-9-]*(\/[A-Z]{1,2}(\/[\w-]+)?)?$/.test(c.route))) throw bad(i, ': route is <slug>[/<letter>[/<state>]]')
     const time = timeOf(c)
     if (time === false) throw bad(i, `: a moment of the motion is at (and to, for a range) in ms inside the take, and take, its length in ms (up to ${MAX_TAKE})`)
@@ -913,7 +913,7 @@ export function prototypeServer(session) {
       // One lazy worker per server keeps filesystem walks and compilation off Vite's loop.
       let worker, seq = 0
       const catalogPending = new Map()
-      function catalog(data) {
+      async function catalog(data) {
         if (!worker) {
           if (!process.env.PROTO_SKILL) return Promise.reject(Error('missing skill'))
           worker = new Worker(join(process.env.PROTO_SKILL, 'scripts', 'catalog.mjs'), { workerData: { catalog: true, project: session.project, dir } })

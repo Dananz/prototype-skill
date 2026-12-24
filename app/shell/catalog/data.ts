@@ -16,7 +16,7 @@ export const componentId = (slug = '') => slug.startsWith(prefix) ? slug.slice(p
 export function componentSubject(slug: string): Proto | undefined {
   const id = componentId(slug)
   if (!/^[\w-]+(?:\.[a-f0-9]{12})?$/.test(id)) return
-  const title = id.split('.')[0]
+  const title = titles.get(id) ?? id.split('.')[0]
   return { id: slug, title, kind: 'web', ask: '', created: '', archived: false, also: [], favorites: [],
     screen: [0, 0], about: {}, states: [], variants: [{ id: 'A', name: title, file: '/src/protos/' + slug + '/A.tsx', load: async () => null }] }
 }
@@ -27,6 +27,7 @@ export async function request<T>(op: string, id?: string): Promise<T> {
   return response.json()
 }
 // The sidebar, stage and inspector share one poll while any of them is open.
+const titles = new Map<string, string>()
 let snapshot: { apps: App[] | null; failed: boolean } = { apps: null, failed: false }
 const listeners = new Set<() => void>()
 let timer: number, pending = false, previous = ''
@@ -38,6 +39,8 @@ async function update() {
     const next = JSON.stringify(apps)
     if (previous === next && !snapshot.failed) return
     previous = next
+    titles.clear()
+    for (const app of apps) for (const entry of app.entries) titles.set(entry.id, entry.name)
     snapshot = { apps, failed: false }
   } catch {
     snapshot = { ...snapshot, failed: true }
