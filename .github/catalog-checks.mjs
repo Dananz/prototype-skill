@@ -44,6 +44,13 @@ export default function Overview() {
   </main>
 }`
   put('.prototypes/_project/src/protos/releases/A.tsx', screen)
+  put('.prototypes/_project/src/protos/releases/B.tsx', `import { useState } from 'react'
+import { useMotion } from '../../motion'
+export default function Timeline() {
+  const [on, set] = useState(false)
+  useMotion({ start: () => set(true), reset: () => set(false) })
+  return <h1 data-timeline style={{opacity: on ? 1 : 0.5, transition: 'opacity 220ms'}}>Releases</h1>
+}`)
   proto(['done', 'releases'])
   const api = body => fetch(local + '__proto/catalog', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   if (!before) {
@@ -63,10 +70,13 @@ export default function Overview() {
     for (let n = 0; n < 140; n++) { if (await page.run(expr)) return; await wait(80) }
     fail(`catalog: ${expr} at ${await page.run('location.pathname+" "+document.body.innerText.slice(0,700)')} ${page.errors().slice(-3)}`)
   }
-  for (const mode of ['desktop', 'phone', 'dark', 'he']) {
-    const phone = mode === 'phone'
-    const page = await openPage(`${local}releases/A?theme=${mode === 'dark' ? 'dark' : 'light'}&lang=${mode === 'he' ? 'he' : 'en'}`, {
-      classic: false, errors: true, ...(phone ? { width: 390, height: 844, phone } : { width: 1360, height: 860 }),
+  for (const mode of ['desktop', 'phone', 'dark', 'he', 'phone-he', 'phone-dark', 'tablet']) {
+    const phone = mode.startsWith('phone'), he = mode.includes('he'), dark = mode.includes('dark')
+    const narrow = phone || mode === 'tablet'
+    // Exercise reduced motion on both sizes while checking the dark surfaces.
+    const reduced = dark
+    const page = await openPage(`${local}releases/A?theme=${dark ? 'dark' : 'light'}&lang=${he ? 'he' : 'en'}`, {
+      classic: false, errors: true, args: reduced ? ['--force-prefers-reduced-motion'] : [], ...(phone ? { width: 390, height: 844, phone } : { width: narrow ? 820 : 1360, height: 860 }),
     })
     try {
       const click = async sel => {
@@ -86,10 +96,51 @@ export default function Overview() {
         await until(page, expr)
         return page.run(expr)
       }
+      // Record browser transitions as they start, even if CDP returns after a short exit.
+      if (!before && !await page.run(`(() => {
+        window.panelMotion = []
+        document.addEventListener('transitionrun', e => {
+          const el = e.target
+          if (!el.matches('[data-catalog-details], [data-inspect-panel], [data-catalog-shade]')) return
+          const animation = el.getAnimations().find(a => a.transitionProperty === e.propertyName)
+          const frame = animation?.effect.getKeyframes().at(el.inert ? -1 : 0)
+          panelMotion.push([el.inert, e.propertyName, frame?.translate])
+        })
+        return matchMedia('(prefers-reduced-motion: reduce)').matches === ${reduced}
+      })()`)) fail('catalog motion preference: ' + mode)
+      const motion = async (selector, toggle, opening, exitOffset) => {
+        await page.run('panelMotion.length = 0')
+        await toggle()
+        await until(page, opening
+          ? `document.querySelector('${selector}:not([inert])')?.getAnimations().length === 0`
+          : `!document.querySelector('${selector}')`)
+        const events = await page.run('panelMotion')
+        const details = selector === '[data-catalog-details]'
+        const slide = details && !narrow ? (he ? 'margin-left' : 'margin-right') : 'translate'
+        const offset = exitOffset ?? (details ? '-100%' : phone ? '0px 100%' : he ? '-32px' : '32px')
+        const moved = events.some(([out, prop, from]) => out !== opening && prop === slide && (slide !== 'translate' || from === offset))
+        const fades = events.filter(([out, prop]) => out !== opening && prop === 'opacity').length
+        if (reduced ? events.length : !moved || fades < ((details ? narrow : phone) ? 2 : 1)) fail(`${mode} ${selector} open=${opening}: ${JSON.stringify(events)}`)
+      }
+      const aligned = async selector => {
+        if (!await page.run(`(() => {
+          const panel = document.querySelector('${selector}')
+          const rows = [...panel.querySelectorAll('section > [dir=ltr]:not(.relative), section:last-child button')]
+          return rows.length >= 4 && rows.every(el => getComputedStyle(el).textAlign === 'left') &&
+            [...panel.querySelectorAll('h3')].every(el => getComputedStyle(el).direction === '${he ? 'rtl' : 'ltr'}' && getComputedStyle(el).textAlign === 'start')
+        })()`)) fail(mode + ' code alignment: ' + selector)
+      }
+      const reopen = async (selector, toggle) => {
+        if (reduced) return
+        await page.run(`window.firstPanel = document.querySelector('${selector}')`)
+        await toggle()
+        await until(page, 'firstPanel.inert')
+        await toggle()
+        await until(page, 'firstPanel.isConnected && !firstPanel.inert && !firstPanel.getAnimations().length')
+      }
       const inspect = async kind => {
-        await page.key('i')
-        await until(page, '!!document.querySelector("[data-inspect-panel]")')
-        await wait(250)
+        await motion('[data-inspect-panel]', () => page.key('i'), true)
+        if (kind === 'component') await reopen('[data-inspect-panel]', () => page.key('i'))
         await page.press(...await center('[data-publish]'))
         await page.hover(...await center('[data-review]'))
         await until(page, `document.querySelector('[data-inspect-panel]')?.innerText.includes('--color-brand') && [...document.querySelectorAll('[data-guide]')].some(e => e.innerText === '12 px')`)
@@ -105,15 +156,25 @@ export default function Overview() {
           })()`)
           if (blocked) fail('Inspect captured a non-design overlay')
         }
+        await aligned('[data-inspect-panel]')
+        if (phone && !await page.run(`(() => {
+          const rect = document.querySelector('[data-inspect-panel]').getBoundingClientRect()
+          return rect.left === 0 && rect.right === innerWidth && rect.bottom <= document.querySelector('[data-layers]').getBoundingClientRect().bottom
+        })()`)) fail('Inspect overlaps phone controls')
         await shot('inspect-' + kind)
-        await page.key('Escape')
-        await until(page, '!document.querySelector("[data-inspect-panel]")')
+        const left = await page.run(`document.querySelector('[data-inspect-panel]').getBoundingClientRect().left < innerWidth / 2`)
+        await motion('[data-inspect-panel]', () => page.key('Escape'), false, phone ? '0px 100%' : left ? '-32px' : '32px')
       }
-      if (!phone && !before) await inspect('prototype')
+      if (!narrow && !before) await inspect('prototype')
       if (phone) await click('[data-act="phone-tree"]')
       await shot(before ? 'before' : 'after')
       if (before) continue
       const side = phone ? '[data-tree-touch] ' : '[data-tree-side] '
+      if (phone && !await page.run(`(() => {
+        const grip = document.querySelector('[data-sheet-grip]'), strip = document.querySelector('[data-tree-touch] [data-catalog-strip]')
+        return getComputedStyle(grip).backgroundColor === getComputedStyle(strip).backgroundColor &&
+          grip.getBoundingClientRect().bottom === strip.getBoundingClientRect().top
+      })()`)) fail(mode + ' sheet surface')
       await click(side + '[data-catalog-tab="catalog"]')
       await until(page, `!!document.querySelector('${side}[data-component="ReleaseCard"]')`)
       await shot('catalog')
@@ -126,6 +187,7 @@ export default function Overview() {
         if (await page.run('!!document.querySelector("[data-inspect-panel]")')) fail('Inspect inside a search field')
         await page.run(`document.execCommand('selectAll'); document.execCommand('delete'); document.querySelector('[data-catalog-sidebar] input').blur()`)
       }
+      await page.run('panelMotion.length = 0')
       await click(side + '[data-component="ReleaseCard"]')
       await until(page, 'location.pathname === "/__catalog/ReleaseCard" && !!document.querySelector("[data-mount] .app [data-publish]")')
       if (phone) {
@@ -137,9 +199,53 @@ export default function Overview() {
         await shot('menu')
         await click('[data-pill-menu]')
         await wait(350)
-        await click('[data-details-toggle]')
-        await until(page, 'document.querySelector("[data-catalog-details]")?.innerText.includes("--radius-card")')
-        await shot('details')
+      }
+      const toggleDetails = async () => page.press(...await center('[data-details-toggle]'))
+      if (!narrow) {
+        await until(page, 'document.querySelector("[data-catalog-details]")?.getAnimations().length === 0')
+        if (await page.run('panelMotion.length')) fail('default Details shifted the preview on load')
+        await motion('[data-catalog-details]', toggleDetails, false)
+        // Selecting the full-width preview moves Inspect to the opposite edge.
+        await motion('[data-inspect-panel]', () => page.key('i'), true)
+        await page.press(he ? 60 : 1290, 450)
+        await until(page, '!!document.querySelector("[data-inspect-panel][data-at-start]")')
+        await motion('[data-inspect-panel]', () => page.key('Escape'), false, he ? '32px' : '-32px')
+      } else {
+        await page.run(`Object.assign(document.querySelector('[data-release]').style, { position: 'relative', zIndex: 50 })`)
+      }
+      await motion('[data-catalog-details]', toggleDetails, true)
+      await until(page, 'document.querySelector("[data-catalog-details]")?.innerText.includes("--radius-card")')
+      await aligned('[data-catalog-details]')
+      if (!await page.run(`(() => {
+        const panel = document.querySelector('[data-catalog-details]')
+        const rows = [...panel.querySelectorAll('section:nth-last-child(2) > div > *, section:last-child button')]
+        const rect = panel.getBoundingClientRect()
+        return rows.length >= 5 && new Set(rows.map(el => el.getBoundingClientRect().left)).size === 1 &&
+          (!${phone} || (rect.left === 0 && rect.bottom <= document.querySelector('[data-layers]').getBoundingClientRect().bottom))
+      })()`)) fail(mode + ' token and path geometry')
+      await shot('details')
+      await reopen('[data-catalog-details]', toggleDetails)
+      if (narrow) {
+        const [x, y] = await center('[data-release]')
+        if (!await page.run(`!!document.elementFromPoint(${x}, ${y})?.closest('[data-catalog-details]')`)) fail(mode + ' preview above Details')
+        await motion('[data-catalog-details]', () => page.press(phone ? 380 : 810, y), false)
+        await toggleDetails()
+        await until(page, '!!document.querySelector("[data-catalog-details]")')
+        await page.key('i')
+        await until(page, '!document.querySelector("[data-catalog-details]") && !!document.querySelector("[data-inspect-panel]")')
+        await toggleDetails()
+        await until(page, '!!document.querySelector("[data-catalog-details]") && !document.querySelector("[data-inspect-panel]")')
+        await toggleDetails()
+        await until(page, '!document.querySelector("[data-catalog-details]")')
+        if (phone) await inspect('component')
+        if (mode === 'phone') {
+          // A target low in the preview places the readout along the top.
+          await page.run(`document.querySelector('[data-publish]').style.translate = '0 90px'`)
+          await motion('[data-inspect-panel]', () => page.key('i'), true)
+          await page.press(...await center('[data-publish]'))
+          await until(page, 'document.querySelector("[data-inspect-panel][data-above]")?.getBoundingClientRect().top === 0')
+          await motion('[data-inspect-panel]', () => page.key('Escape'), false, '0px -100%')
+        }
         continue
       }
       await until(page, `document.querySelector('[data-weight]')?.innerText.includes('KB') && document.querySelector('[data-catalog-details]')?.innerText.includes('releases/A.tsx')`)
@@ -230,6 +336,18 @@ export function Ready(){return <div data-ready-story>Ready{createPortal(<button 
     } finally { page.close() }
   }
   if (!before) {
+    const phone = await openPage(local + 'releases/B?lang=en', { classic: false, width: 390, height: 844, phone: true })
+    try {
+      await until(phone, '!!document.querySelector("[data-timeline]")')
+      for (const action of ['motion', 'inspect']) {
+        await phone.run('document.querySelector("[data-pill-menu]").click()')
+        await until(phone, `!!document.querySelector('[data-menu-card] [data-act=${action}]')`)
+        await phone.run(`document.querySelector('[data-menu-card] [data-act=${action}]').click()`)
+        await until(phone, '!document.querySelector("[data-menu-card]") && !!document.querySelector("[data-motion-bar]")')
+      }
+      await until(phone, 'document.querySelector("[data-inspect-panel]")?.getAnimations().length === 0')
+      if (!await phone.run(`document.querySelector('[data-inspect-panel]').getBoundingClientRect().bottom <= document.querySelector('[data-motion-dock]').getBoundingClientRect().top`)) fail('Inspect covers Motion')
+    } finally { phone.close() }
     put('src/ui/DatePicker.tsx', `import { Dialog } from '@base-ui/react/dialog'
 import title from './title.txt?raw'
 export function DatePicker(){return <Dialog.Root><Dialog.Trigger>{title}</Dialog.Trigger></Dialog.Root>}`)

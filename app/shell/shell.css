@@ -295,6 +295,52 @@ html[data-tag-drag], html[data-tag-drag] * { user-select: none !important; -webk
   /* The stage's layers end a gap before the side panel. */
   [data-desk] [data-zone] > :is([data-layers], [data-view], [data-spot], [data-comments], [data-island-host]) { inset-inline-end: calc(var(--hw, 0px) + var(--desk-gap)) !important; }
 }
+/* The tree handle and the tabs below it are one continuous surface. */
+[data-sheet-grip], [data-catalog-strip] { background: var(--color-zinc-100); }
+.dark :is([data-sheet-grip], [data-catalog-strip]) { background: var(--color-zinc-800); }
+
+[data-catalog-details], [data-inspect-panel], [data-catalog-shade] {
+  --panel-offset: 0px;
+  transition-property: translate, opacity, margin-inline-end;
+  transition-duration: 220ms;
+  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+}
+@media (min-width: 640px) {
+  [data-inspect-panel] { --panel-offset: 32px; }
+  /* When the panel moves to avoid a selection, exit toward its new edge. */
+  [data-inspect-panel]:dir(rtl):not([data-at-start]),
+  [data-inspect-panel]:dir(ltr)[data-at-start] { --panel-offset: -32px; }
+}
+@media (min-width: 1024px) {
+  /* Give the preview its space back continuously as the sidebar slides away. */
+  [data-catalog-details] { --panel-margin: -300px; }
+}
+@media (width < 1024px) {
+  [data-catalog-details] { --panel-offset: -100%; }
+}
+@media (width < 640px) {
+  [data-inspect-panel] { --panel-offset: 0 100%; }
+  [data-inspect-panel][data-above] { --panel-offset: 0 -100%; }
+}
+:is([data-catalog-details], [data-inspect-panel], [data-catalog-shade])[inert] {
+  pointer-events: none;
+  opacity: 0;
+  translate: var(--panel-offset);
+  margin-inline-end: var(--panel-margin, 0px);
+  transition-duration: 160ms;
+}
+@starting-style {
+  /* A default-open sidebar already owns its space on load and preview refresh. */
+  [data-catalog-details="open"], [data-inspect-panel], [data-catalog-shade] {
+    opacity: 0;
+    translate: var(--panel-offset);
+    margin-inline-end: var(--panel-margin, 0px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-catalog-details], [data-inspect-panel], [data-catalog-shade] { transition: none; }
+}
+
 /* A row chosen in the tree fades from whatever it looked like (hovered, or the one on screen) to its
    tint and hairline, and back. Rows that touch read as one shape: the edge between them fades out
    and the corners there square off (data-tree-join, set by the tree). */
