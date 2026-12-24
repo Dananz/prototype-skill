@@ -65,17 +65,32 @@ export const appOfFile = (apps, file) => apps.filter(a => !a || file.startsWith(
 // ---------- tokens ----------
 
 const JS_TOKENS = /(?:^|\/)(?:theme|tokens|design-tokens|colou?rs|palette|spacing|typography|radius|radii)\.(?:ts|js|mjs|json)$/i
+const TW_CONFIG = /^tailwind\.config\.(?:ts|js|mjs|cjs)$/i
+const IGNORE_STYLE = /(?:^|\/)(?:stories|storybook|__tests__|tests?|e2e|examples?|docs)\//i
+const HAS_VARS = /(?:@theme\b|:root\b|\.dark\b)[^{]*\{[^}]*--[\w-]+\s*:/
+const HAS_SCSS_VARS = /(?:^\s*\$[\w-]+\s*:|(?:@theme\b|:root\b|\.dark\b)[^{]*\{[^}]*--[\w-]+\s*:)/m
 
-/** The files an app's tokens are in: its Tailwind entry when it has one, else every stylesheet that
- *  sets custom properties, else a theme written in JS (React Native). */
+/** The files an app's tokens are in: its Tailwind entry (plus any CSS token files imported outside it
+ *  and tailwind.config for Tailwind 3), SCSS token sheets, plain CSS with custom properties, or a
+ *  theme written in JS/TS (React Native). */
 export function tokenFiles(project, app) {
   const mine = f => !app || f.startsWith(`${app}/`), others = app ? [] : packagesOf(project)
   const depth = (a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)
-  const css = filesOf(project, ['*.css']).filter(f => mine(f) && !others.some(o => f.startsWith(`${o}/`)) && !/\.(?:module|min)\.css$/.test(f)).sort(depth).slice(0, 200).map(f => [f, read(join(project, f))])
+  const keepStyle = (f, ext) => mine(f) && !others.some(o => f.startsWith(`${o}/`)) && !new RegExp(`\\.(?:module|min)\\.${ext}$`).test(f) && !IGNORE_STYLE.test(f)
+  const css = filesOf(project, ['*.css']).filter(f => keepStyle(f, 'css')).sort(depth).slice(0, 200).map(f => [f, read(join(project, f))])
+  const scss = filesOf(project, ['*.scss']).filter(f => keepStyle(f, 'scss')).sort(depth).slice(0, 100).map(f => [f, read(join(project, f))])
+  const plainCss = css.filter(([, t]) => HAS_VARS.test(t)).map(([f]) => f)
+  const plainScss = scss.filter(([, t]) => HAS_SCSS_VARS.test(t)).map(([f]) => f)
+  const twConfig = ['ts', 'js', 'mjs', 'cjs'].flatMap(e => [...(app ? [`${app}/tailwind.config.${e}`] : []), `tailwind.config.${e}`]).find(f => isFile(join(project, f)))
   const entry = css.find(([, t]) => /@import\s+["']tailwindcss["'/]|@tailwind\s+base/.test(t))
-  if (entry) return [entry[0]]
-  const plain = css.filter(([, t]) => /(?:@theme\b|:root\b)[^{]*\{[^}]*--[\w-]+\s*:/.test(t)).map(([f]) => f)
-  if (plain.length) return plain
+  if (entry) {
+    const root = realpathSync(project)
+    const imported = new Set(sheets(project, [entry[0]]).list.map(s => slash(relative(root, s.file))))
+    const extraCss = plainCss.filter(f => f !== entry[0] && !imported.has(f))
+    const needsTw = twConfig && /@tailwind\b|@config\b/.test(entry[1])
+    return [...extraCss, entry[0], ...plainScss, ...(needsTw ? [twConfig] : [])]
+  }
+  if (plainCss.length || plainScss.length || twConfig) return [...plainCss, ...plainScss, ...(twConfig ? [twConfig] : [])]
   return filesOf(project, ['*.ts', '*.js', '*.mjs', '*.json']).filter(f => mine(f) && JS_TOKENS.test(f)).sort(depth).slice(0, 8)
 }
 
@@ -141,24 +156,72 @@ function tokenOf(name, value) {
     ?? as('font', /^(?:font-family|font-families|fonts?)-(?!weight|size)(.+)$/) ?? (/^[\d.]+(?:px|rem|em)$|\(/.test(value) ? as('text', /^(?:text|font-sizes?)-(?!.*--)(.+)$/) : null)
 }
 
+// Slice the balanced `theme: { ... }` block out of a tailwind.config.* so `content`, `plugins` etc. stay out.
+function balancedBlock(src, start) {
+  let depth = 0, quote = ''
+  for (let i = start; i < src.length; i++) {
+    const c = src[i]
+    if (quote) { if (c === '\\') i++; else if (c === quote) quote = ''; continue }
+    if (c === '"' || c === "'" || c === '`') { quote = c; continue }
+    if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return src.slice(start, i + 1)
+  }
+  return src.slice(start)
+}
+
+const SKIP_OBJ_KEYS = /^(?:content|plugins|darkMode|safelist|prefix|important|corePlugins|presets|screens)$/i
 function objectTokens(text, file) {
-  const out = [], path = [], src = text.replace(/\/\*[\s\S]*?\*\/|(?<![:"'\w])\/\/.*$/gm, '')
-  const re = /(?:(?:const|let|var)\s+(\w+)[^=;{]*=\s*(?:[\w.]+\(\s*)?\{)|(?:["']?([\w$-]+)["']?\s*:\s*(?:(\{)|(["'`])((?:(?!\4).)*)\4|(-?[\d.]+)(?=\s*[,}\n])))|(\{)|(\})/g
+  let src = text.replace(/\/\*[\s\S]*?\*\/|(?<![:"'\w])\/\/.*$/gm, '')
+  if (TW_CONFIG.test(basename(file))) {
+    const m = src.match(/\btheme\s*:\s*\{/)
+    if (!m) return []
+    src = balancedBlock(src, m.index + m[0].length - 1)
+  }
+  const out = [], path = []
+  const re = /(?:(?:const|let|var)\s+(\w+)[^=;{]*=\s*(?:[\w.]+\(\s*)?\{)|(?:["']?([\w$-]+)["']?\s*:\s*(?:(\{)|\[([^\]]*)\]|(["'`])((?:(?!\5).)*)\5|(-?[\d.]+)(?=\s*[,}\n])))|(\{)|(\})/g
   for (const m of src.matchAll(re)) {
-    if (m[8]) { path.pop(); continue }
-    if (m[1] || m[7] || m[3]) { path.push(m[1] ?? m[2] ?? ''); continue }
-    const full = [...path, m[2]].filter(Boolean), dark = full.some(p => /^dark/i.test(p))
-    const parts = full.filter(p => !/^(?:light|dark)(?:colors?|theme|mode)?$|^(?:theme|tokens|default)$/i.test(p))
-    const group = parts.join('-'), value = m[5] ?? (/spac|radi|round|size|text/i.test(group) ? `${m[6]}px` : m[6])
+    if (m[9]) { path.pop(); continue }
+    if (m[1] || m[8] || m[3]) { path.push(m[1] ?? m[2] ?? ''); continue }
+    const full = [...path, m[2]].filter(Boolean)
+    if (full.some(p => SKIP_OBJ_KEYS.test(p))) continue
+    const dark = full.some(p => /^dark/i.test(p))
+    const parts = full.filter(p => !/^(?:light|dark)(?:colors?|theme|mode)?$|^(?:theme|extend|tokens|default)$/i.test(p))
+    if (!parts.length) continue
+    const group = parts.join('-')
+    let value
+    if (m[4] !== undefined) {
+      const items = [...m[4].matchAll(/(["'`])((?:\\.|(?!\1).)*)\1/g)].map(x => x[2])
+      if (!items.length) continue
+      value = /font/i.test(group) ? items.join(', ') : items[0]
+    } else value = m[6] ?? (/spac|radi|round|size|text/i.test(group) ? `${m[7]}px` : m[7])
     const t = tokenOf(group, value)
     if (t) out.push({ ...t, dark, value, as: full.join('.'), file })
   }
   return out
 }
 
+function scssTokens(text, file) {
+  const src = text.replace(/\/\*[\s\S]*?\*\/|(?<![:"'\w])\/\/.*$/gm, ''), vars = [], out = []
+  for (const m of src.matchAll(/^\s*(\$[\w-]+)\s*:\s*([^;\n]+?)(?:\s*!(?:default|global))*\s*;/gm)) {
+    vars.push({ name: m[1], value: m[2].trim() })
+  }
+  const resolveVar = (v, depth = 0) => v.replace(/\$[\w-]+/g, ref => {
+    const hit = depth < 8 && vars.findLast(x => x.name === ref)
+    return hit && hit.value !== v ? resolveVar(hit.value, depth + 1) : ref
+  })
+  for (const r of vars) {
+    const v = resolveVar(r.value), rawName = r.name.slice(1)
+    const dark = /(?:^|-)dark(?:$|-)/i.test(rawName)
+    const cleanName = dark ? rawName.replace(/(?:^|-)dark(?=-|$)/ig, '').replace(/^-+|-+$/g, '') || rawName : rawName
+    const t = tokenOf(cleanName, v)
+    if (t) out.push({ ...t, dark, value: v, as: r.name, file })
+  }
+  return out
+}
+
 /** An app's tokens as its code has them: [{ kind, name, dark, value, as, file }], var()s followed. */
 export function codeTokens(project, app, files = tokenFiles(project, app)) {
-  const css = files.filter(f => f.endsWith('.css')), { list, root } = sheets(project, css), raw = []
+  const css = files.filter(f => /\.(?:css|scss)$/.test(f)), { list, root } = sheets(project, css), raw = []
   const take = (items, file, dark) => {
     for (const p of items) {
       if (p.kind === 'stmt') continue
@@ -187,7 +250,10 @@ export function codeTokens(project, app, files = tokenFiles(project, app)) {
       if (dt && dv !== v) add({ ...dt, dark: true, value: dv, as: r.name, file: r.file })
     }
   }
-  for (const f of files) if (!f.endsWith('.css')) objectTokens(read(join(project, f)), f).forEach(add)
+  for (const f of files) {
+    if (f.endsWith('.scss')) scssTokens(read(join(project, f)), f).forEach(add)
+    else if (!f.endsWith('.css')) objectTokens(read(join(project, f)), f).forEach(add)
+  }
   return [...byKey.values()]
 }
 
@@ -206,7 +272,10 @@ const INHERITED = /^(?:--|font|color$|line-height|letter-spacing|word-spacing|te
  * dir: the folder the theme is written to. defaults: the names Tailwind's own theme sets.
  */
 export function themeCss({ project, files, dir, cls, defaults }) {
-  const { list, outside, notes, root } = sheets(project, files)
+  const cssFiles = files.filter(f => f.endsWith('.css'))
+  const extraFiles = files.filter(f => f.endsWith('.scss') || TW_CONFIG.test(basename(f)))
+  const hasTwConfig = extraFiles.some(f => TW_CONFIG.test(basename(f)))
+  const { list, outside, notes, root } = sheets(project, cssFiles)
   dir = join(root, relative(project, dir)) // the sheets are named by their real path, so this is too
   const imports = outside.map(f => /^(?:https?:)?\/\//.test(f) ? `@import url(${JSON.stringify(f)});` : `@import ${JSON.stringify(slash(relative(dir, f)))};`)
   const theme = [], inline = [], keep = [], base = [], names = new Set()
@@ -247,8 +316,8 @@ export function themeCss({ project, files, dir, cls, defaults }) {
         continue
       }
       if (p.kind === 'stmt') {
-        if (/^@(?:config|plugin)\b/.test(p.text)) notes.push(`${p.text.replace(/;$/, '')} is not read: add the names you need from it to @theme`)
-        else if (/^@tailwind\b/.test(p.text)) { if (/base/.test(p.text)) notes.push('this is Tailwind 3, whose names are in tailwind.config: add the ones you need to @theme') }
+        if (/^@(?:config|plugin)\b/.test(p.text)) { if (!hasTwConfig || !/^@config\b/.test(p.text)) notes.push(`${p.text.replace(/;$/, '')} is not read: add the names you need from it to @theme`) }
+        else if (/^@tailwind\b/.test(p.text)) { if (/base/.test(p.text) && !hasTwConfig) notes.push('this is Tailwind 3, whose names are in tailwind.config: add the ones you need to @theme') }
         else if (/^@custom-variant\s+(?!dark\b)/.test(p.text)) keep.push(p.text)
         continue
       }
@@ -276,8 +345,24 @@ export function themeCss({ project, files, dir, cls, defaults }) {
     }
   }
   for (const s of list) walk(s.pieces, s.file, [])
+  if (extraFiles.length) {
+    const extraTokens = codeTokens(project, '', extraFiles), ownLight = [], darkGlobal = [], darkOwn = []
+    for (const t of extraTokens) {
+      const prop = t.kind === 'radius' && t.name === 'default' ? '--radius' : `--${t.kind}-${t.name}`
+      if (!t.dark && names.has(prop)) continue
+      names.add(prop)
+      const line = `${prop}: ${t.value};`
+      if (t.dark) (shell(prop) ? darkOwn : darkGlobal).push(line)
+      else if (shell(prop)) ownLight.push(line)
+      else theme.push(`  ${line}`)
+    }
+    if (ownLight.length) base.push(block(popups, ownLight))
+    if (darkGlobal.length) keep.push(block('.dark', darkGlobal))
+    if (darkOwn.length) base.push(block(`.dark ${popups}`, darkOwn))
+  }
+  const sources = [...list.map(s => slash(relative(root, s.file))), ...extraFiles]
   const css = [
-    `/* Read from ${list.map(s => slash(relative(root, s.file))).join(', ')} (proto system theme: ${cls}). Written again by that command. */`,
+    `/* Read from ${sources.join(', ')} (proto system theme: ${cls}). Written again by that command. */`,
     [...new Set(imports)].join('\n'),
     theme.length && `@theme {\n${theme.join('\n')}\n}`, inline.length && `@theme inline {\n${inline.join('\n')}\n}`,
     ...keep, base.length && `@layer base {\n${base.join('\n')}\n}`,

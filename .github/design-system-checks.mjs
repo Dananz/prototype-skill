@@ -340,3 +340,64 @@ test('front matter holds only values the format takes', () => {
   assert.deepEqual(docTokens('```yaml\ncolors:\n  a: "#111"\n```\n```yaml\ncolors:\n  b: "#222"\n```\n'), { 'colors.a': '#111', 'colors.b': '#222' })
   assert.deepEqual(rgba('hsl(-60 100% 50%)')?.map(Math.round), [255, 0, 255, 1])
 })
+
+test('auto-discovery finds Tailwind 3 config, SCSS tokens, separate CSS token files, and non-DESIGN.md docs', async () => {
+  // 1. Tailwind 3 config + separate CSS token file imported from JS (not via @import)
+  const tw3 = project({
+    'package.json': '{"name":"kestrel-tw3","dependencies":{"react":"^18.3.0","tailwindcss":"^3.4.0"}}',
+    'src/global.css': '@tailwind base;\n@tailwind components;\n@tailwind utilities;\n',
+    'src/tokens.css': ':root { --color-paper: #f6f4ee; }\n',
+    'tailwind.config.ts': `export default {
+  content: ['./src/**/*.{ts,tsx}'],
+  theme: {
+    extend: {
+      colors: { brand: { DEFAULT: '#0f5e52', soft: '#d8ebe6' } },
+      borderRadius: { control: '10px' },
+      fontFamily: { sans: ['Inter', 'sans-serif'], display: ['"Plus Jakarta Sans"', 'sans-serif'] },
+    },
+  },
+  plugins: [],
+}\n`,
+  })
+  assert.deepEqual(tokenFiles(tw3, ''), ['src/tokens.css', 'src/global.css', 'tailwind.config.ts'])
+  const t3 = codeTokens(tw3, ''), find3 = (k, n) => t3.find(x => x.kind === k && x.name === n)?.value
+  assert.equal(find3('color', 'paper'), '#f6f4ee')
+  assert.equal(find3('color', 'brand'), '#0f5e52')
+  assert.equal(find3('color', 'brand-soft'), '#d8ebe6')
+  assert.equal(find3('radius', 'control'), '10px')
+  assert.equal(find3('font', 'sans'), 'Inter, sans-serif')
+  const built3 = themeCss({ project: tw3, files: tokenFiles(tw3, ''), dir: join(tw3, '.prototypes', '_project', 'src'), cls: 'app', defaults: new Set(['--font-sans']) })
+  assert.match(built3.css, /--color-brand: #0f5e52;/)
+  assert.match(built3.css, /--color-paper: #f6f4ee;/)
+  assert.match(built3.css, /:where\(\.app,.*--font-sans: Inter, sans-serif;/)
+  assert.ok(!built3.notes.some(n => n.includes('tailwind.config')), 'no missing-config note when tailwind.config was read')
+
+  // 2. SCSS variables + CSS custom properties
+  const scss = project({
+    'package.json': '{"name":"kestrel-scss","dependencies":{"react":"^19.0.0"}}',
+    'src/styles/_tokens.scss': '$brand: #0f5e52 !default;\n$accent: $brand;\n$surface-dark: #111111;\n$radius-control: 10px;\n:root { --color-ink: #1a1c1e; }\n',
+  })
+  assert.deepEqual(tokenFiles(scss, ''), ['src/styles/_tokens.scss'])
+  const ts = codeTokens(scss, ''), findS = (k, n, d = false) => ts.find(x => x.kind === k && x.name === n && !!x.dark === d)?.value
+  assert.equal(findS('color', 'brand'), '#0f5e52')
+  assert.equal(findS('color', 'accent'), '#0f5e52')
+  assert.equal(findS('color', 'surface', true), '#111111')
+  assert.equal(findS('radius', 'control'), '10px')
+  assert.equal(findS('color', 'ink'), '#1a1c1e')
+  const builtS = themeCss({ project: scss, files: tokenFiles(scss, ''), dir: join(scss, '.prototypes', '_project', 'src'), cls: 'app', defaults: new Set() })
+  assert.match(builtS.css, /--color-brand: #0f5e52;/)
+  assert.match(builtS.css, /\.dark \{ --color-surface: #111111; \}/)
+
+  // 3. Existing design doc under another name/folder (docs/design-system.md): read automatically, untouched by share
+  const altDoc = '# Design System\n\nUse calm teal accents.\n\n## Components\n\n- **Select**: `@src/ui/Select.tsx`\n  - Use: pick one\n'
+  const other = single({ 'docs/design-system.md': altDoc })
+  const d = designOf(other, '')
+  assert.equal(d.docs[0].label, 'docs/design-system.md')
+  assert.equal(d.components[0].name, 'Select')
+  assert.match(proto(other, ['system']), /read for its intent and rules: docs\/design-system\.md/)
+  writeFileSync(join(other, 'src', 'ui', 'Dialog.tsx'), 'export function Dialog() { return null }\n')
+  proto(other, ['system', 'add', 'Dialog', '--file', 'src/ui/Dialog.tsx', '--use', 'confirm'])
+  proto(other, ['system', 'share', '--yes'])
+  assert.equal(readFileSync(join(other, 'docs', 'design-system.md'), 'utf8'), altDoc, 'existing non-DESIGN.md doc is never mutated')
+  assert.match(readFileSync(join(other, 'DESIGN.md'), 'utf8'), /\*\*Dialog\*\*/)
+})

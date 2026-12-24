@@ -32,8 +32,9 @@ root for the product's own font, text and element styles.
 When the brief goes through `proto plan`, list the product's own title face under `"brandFonts"`.
 
 Never `@import` the product's global stylesheet yourself: its `body`, `button` and Tailwind values
-restyle the page around the designs. Tailwind 3 names (`tailwind.config`) and native themes are not
-read into the theme: copy the values you need into `@theme`, with their source in a comment.
+restyle the page around the designs. Tailwind 4 CSS, Tailwind 3 (`tailwind.config.*`), SCSS token
+files and separate CSS token files are read into `src/theme.css`; native JS/TS themes are read for
+token values but still copied into `@theme` by hand with their source in a comment.
 
 ## 3. Components: look, add, use
 

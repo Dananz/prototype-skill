@@ -8,7 +8,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from 'node:p
 import { fileURLToPath } from 'node:url'
 import { runsElsewhere } from '../app/project-code.mjs'
 import { mergeThemes } from '../app/theme-merge.mjs'
-import { aboutComponent, appOfFile, appsOf, codeTokens, findComponents, namesFor, themeCss, tokenFiles } from './code-design.mjs'
+import { aboutComponent, appOfFile, appsOf, codeTokens, filesOf, findComponents, namesFor, themeCss, tokenFiles } from './code-design.mjs'
 import { conflicts, docComponents, entryText, frontMatter, keyOf, kitSection, mergeCatalog, splitForShare, withEntries, withoutEntry, KIT_NOTES } from './design-md.mjs'
 
 const slash = p => p.split(sep).join('/')
@@ -24,6 +24,16 @@ const appName = app => app || 'the project'
 export const localDir = (project, app) => join(project, '.prototypes', '_design', app)
 export const localDoc = (project, app) => join(localDir(project, app), 'DESIGN.md')
 const docIn = dir => { try { const f = readdirSync(dir).find(n => n.toLowerCase() === 'design.md'); return f ? join(dir, f) : null } catch { return null } }
+const DESIGN_DOC = /^(?:(?:docs|design|\.github)\/)?(?:design(?:[-_](?:system|tokens|guide|guidelines))?|style[-_]?guide|styling|ui[-_](?:guide|guidelines|system|kit))\.md$/i
+
+function otherDocsIn(project, app) {
+  const md = filesOf(project, ['*.md'])
+  const at = prefix => md.filter(f => {
+    const rel = prefix ? (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : null) : f
+    return rel && DESIGN_DOC.test(rel) && rel.toLowerCase() !== 'design.md'
+  }).sort().map(f => join(project, f))
+  return [...new Set([...at(''), ...(app ? at(app) : [])])]
+}
 
 /**
  * An app's design system as its documents have it, the repository's root first, then the app's own,
@@ -31,8 +41,10 @@ const docIn = dir => { try { const f = readdirSync(dir).find(n => n.toLowerCase(
  * how: imported|copied, why, copy, status: existing|planned, from, in }.
  */
 export function designOf(project, app) {
-  const paths = [...new Set([docIn(project), docIn(join(project, app))].filter(Boolean))].map(path => ({ path, shared: true, base: dirname(path) }))
-  if (existsSync(localDoc(project, app))) paths.push({ path: localDoc(project, app), shared: false, base: join(project, app) })
+  const canonical = new Set([docIn(project), docIn(join(project, app))].filter(Boolean))
+  const sharedPaths = [...new Set([...canonical, ...otherDocsIn(project, app)])]
+  const paths = sharedPaths.map(path => ({ path, shared: true, canonical: canonical.has(path), base: dirname(path) }))
+  if (existsSync(localDoc(project, app))) paths.push({ path: localDoc(project, app), shared: false, canonical: false, base: join(project, app) })
   const docs = paths.map(d => { const text = read(d.path) ?? ''; return { ...d, text, label: slash(relative(project, d.path)), components: docComponents(text, { base: d.base, project }) } })
   return { app, docs, components: mergeCatalog(docs.map(d => ({ where: d.shared ? 'shared' : 'local', components: d.components }))) }
 }
@@ -134,7 +146,7 @@ function componentLines(e, where) {
 function offer(project, design, many = false) {
   const mine = unshared(design), stateFile = join(localDir(project, design.app), 'state.json')
   if (!mine.length || json(stateFile)?.offered) return null
-  const doc = design.docs.find(d => d.shared)
+  const doc = design.docs.find(d => d.shared && d.canonical)
   const authors = new Set((spawnSync('git', ['-C', project, 'log', '--since=1.year', '--format=%aN', '-n', '2000', '--', design.app || '.'], { encoding: 'utf8' }).stdout || '').split('\n').filter(a => a && !/\[bot\]/.test(a))).size
   const why = [doc && `${doc.label} is already in the repository`, authors > 1 && mine.length >= 3 && `${authors} people work on this code`, mine.length >= 8 && `the catalog has ${mine.length} components`].filter(Boolean)
   if (!why.length) return null
@@ -166,20 +178,20 @@ export const classOf = app => app ? `app-${app.toLowerCase().replace(/[^a-z\d]+/
  * check: says whether the page's stylesheet still compiles; when it doesn't, the old theme is back.
  */
 export async function writeTheme({ project, app, dir, files, check = async () => true }) {
-  const cls = classOf(app), css = files.filter(f => f.endsWith('.css'))
-  if (!css.length) return { ok: false, why: files.length ? `its tokens are in ${files.join(', ')}: copy the values into src/theme.css by hand` : 'no stylesheet with tokens found (name one: --sources <file.css>)' }
+  const cls = classOf(app), readable = files.filter(f => /\.(?:css|scss)$/.test(f) || /^tailwind\.config\.(?:ts|js|mjs|cjs)$/i.test(basename(f)))
+  if (!readable.length) return { ok: false, why: files.length ? `its tokens are in ${files.join(', ')}: copy the values into src/theme.css by hand` : 'no stylesheet with tokens found (name one: --sources <file.css>)' }
   const defaults = new Set([...(read(join(dir, 'node_modules', 'tailwindcss', 'theme.css')) ?? '').matchAll(/^\s*(--[\w-]+):/gm)].map(m => m[1]))
   if (!defaults.size) return { ok: false, why: 'the prototype app is not installed yet: proto up' }
-  const made = themeCss({ project, files: css, dir: join(dir, 'src'), cls, defaults })
-  if (!made.names && !made.hasBase) return { ok: false, why: `${css.join(', ')} ${css.length === 1 ? 'sets' : 'set'} no tokens` }
+  const made = themeCss({ project, files: readable, dir: join(dir, 'src'), cls, defaults })
+  if (!made.names && !made.hasBase) return { ok: false, why: `${readable.join(', ')} ${readable.length === 1 ? 'sets' : 'set'} no tokens` }
   const file = join(dir, 'src', 'theme.css'), was = read(file) ?? '', scope = `app:${cls}`
   const head = was.match(HEADER)
   const sameOwner = head ? (head[1] ? head[1] === cls : was.includes(`.${cls})`)) : false
   const whole = was === read(TEMPLATE) || (sameOwner && !was.includes('[data-proto-theme='))
   const next = whole ? made.css : mergeThemes(was, [{ scope, css: made.css }]).css
   if (next !== was) writeFileSync(file, next)
-  if (next !== was && !await check()) { writeFileSync(file, was); return { ok: false, why: `${css.join(', ')} did not compile here, so theme.css is as it was: copy the values you need by hand` } }
-  return { ok: true, files: css, names: made.names, notes: made.notes, cls, hasBase: made.hasBase, scope: next.includes(`[data-proto-theme="${scope}"]`) ? scope : null }
+  if (next !== was && !await check()) { writeFileSync(file, was); return { ok: false, why: `${readable.join(', ')} did not compile here, so theme.css is as it was: copy the values you need by hand` } }
+  return { ok: true, files: readable, names: made.names, notes: made.notes, cls, hasBase: made.hasBase, scope: next.includes(`[data-proto-theme="${scope}"]`) ? scope : null }
 }
 export const themeSaid = t => t.ok
   ? [`tokens: ${plural(t.names, 'name')} from ${t.files.join(', ')} in src/theme.css${t.hasBase ? `. Put className="${t.cls}" on a design's root for the product's own font, text and element styles` : ''}`, ...t.notes.map(n => `  ${n}`)]
