@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { stillKey, stillServer } from '../app/stills.mjs'
-import { ensureWarmChrome, stopWarmChrome } from '../scripts/chrome.mjs'
+import { stopWarmChrome } from '../scripts/chrome.mjs'
+import { startWarmChrome } from './warm-chrome.mjs'
 
 function webpDims(buf) {
   assert.ok(buf.length >= 30, `WebP too small: ${buf.length} bytes`)
@@ -106,7 +107,10 @@ test('a design whose page never settles is taken as it is, and the stills after 
     const ok = s.ask({ route: 'home/A', w: 400, h: 400 }).hash
     const got = await done(ok, 45_000)
     assert.ok(got?.url, `the still after three that never settle should come (${JSON.stringify(got)})`)
-    for (const h of hung) assert.ok((await done(h, 5_000))?.url, 'a page that never settles is taken as it is')
+    for (const h of hung) {
+      const result = await done(h, 5_000)
+      assert.ok(result?.url, `a page that never settles is taken as it is (${JSON.stringify(result)})`)
+    }
     // A page that never even loads is given up, and its tab with it: the next still is taken all the same.
     const stall = s.ask({ route: 'stall/A', w: 400, h: 400 }).hash
     assert.match((await done(stall, 30_000))?.error ?? '', /too long/, 'a page that never loads should be given up')
@@ -160,11 +164,8 @@ test('reuses warm Chrome daemon without killing it on close, and falls back clea
   const s = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => heard.set(d.hash, d) })
   const done = async (hash, ms = 25_000) => { for (const end = Date.now() + ms; Date.now() < end && !heard.has(hash); await new Promise(r => setTimeout(r, 25))) {} return heard.get(hash) }
   try {
-    ensureWarmChrome(root)
     const stateFile = join(root, '.proto', 'chrome.json')
-    for (let i = 0; i < 200 && !existsSync(stateFile); i++) await new Promise(r => setTimeout(r, 50))
-    assert.ok(existsSync(stateFile), 'warm Chrome daemon should write chrome.json')
-    const warm = JSON.parse(readFileSync(stateFile, 'utf8'))
+    const warm = await startWarmChrome(root)
     assert.ok(alive(warm.pid), 'warm Chrome should be alive')
     const baseTargets = await pageTargetCount(warm.wsUrl)
     // Backdate chrome.json so we can verify stillServer actually attached and touched it.
@@ -208,9 +209,7 @@ test('reuses warm Chrome daemon without killing it on close, and falls back clea
     } finally { sFb.close() }
 
     // Restart warm daemon, take a still with a fresh server, and verify s2.close() leaves warm daemon alive
-    ensureWarmChrome(root)
-    for (let i = 0; i < 200 && !existsSync(stateFile); i++) await new Promise(r => setTimeout(r, 50))
-    const warm2 = JSON.parse(readFileSync(stateFile, 'utf8'))
+    const warm2 = await startWarmChrome(root)
     const baseTargets2 = await pageTargetCount(warm2.wsUrl)
     const heard2 = new Map()
     const s2 = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => heard2.set(d.hash, d) })
