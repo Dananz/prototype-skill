@@ -1,7 +1,7 @@
 // One app per project: every conversation (session) works in .prototypes/_project, owns the
 // prototypes it makes, and is listed in its registry. CLI only, no install, browser or server.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -41,10 +41,20 @@ test('a project given by its Windows short name is used by its long one', { skip
   const long = realpathSync.native(project)
   ok(call(['up', '--session', 'one', '--no-serve'], {}, short))
   assert.equal(json('session.json').project, long)
-  // An app made before short names were expanded kept the one it was given.
-  writeFileSync(join(app, 'session.json'), JSON.stringify({ ...json('session.json'), project: short }))
+  // An app made before short names were expanded kept the one it was given, and so did its server. The server
+  // is stopped when the name is corrected, and not again on the next `up`.
+  const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  const running = () => { try { return process.kill(server.pid, 0) } catch { return false } }
+  try {
+    writeFileSync(join(app, 'session.json'), JSON.stringify({ ...json('session.json'), project: short, pid: server.pid }))
+    ok(call(['up', '--session', 'one', '--no-serve'], {}, short))
+    assert.equal(json('session.json').project, long)
+    assert.equal(json('session.json').pid, null)
+    assert.equal(running(), false)
+  } finally { server.kill() }
+  writeFileSync(join(app, 'session.json'), JSON.stringify({ ...json('session.json'), pid: process.pid }))
   ok(call(['up', '--session', 'one', '--no-serve'], {}, short))
-  assert.equal(json('session.json').project, long)
+  assert.equal(json('session.json').pid, process.pid)
 }))
 
 test('a second session joins the same app', () => projectFixture(({ call, json }) => {

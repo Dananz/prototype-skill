@@ -531,8 +531,9 @@ async function up() {
   const depsMoved = await importLegacy(dir, project)
   beat(dir)
   let s = readSession(dir)
-  // Made under the project's Windows short name, before those were expanded.
-  if (s.project && s.project !== project && longPath(s.project) === project) s = patchSession(dir, { project })
+  // Made under the project's Windows short name, before those were expanded. A running server read that
+  // name when it started, so it is stopped here and started again below.
+  if (s.project && s.project !== project && longPath(s.project) === project) { await stop(dir, 'updated'); s = patchSession(dir, { project }) }
   // --name names this conversation; the page's title is the project's.
   registerSession(dir, sessionId(), { name: typeof flags.name === 'string' ? flags.name : undefined, lang: langFlag() ?? undefined })
   if (langFlag() && langFlag() !== (s.lang ?? 'en')) s = patchSession(dir, { lang: langFlag() })
