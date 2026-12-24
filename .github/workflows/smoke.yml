@@ -31,6 +31,8 @@ jobs:
         run: node --test .github/design-checks.mjs .github/tree-unit-checks.mjs .github/icons-unit-checks.mjs .github/designs-unit-checks.mjs .github/stills-unit-checks.mjs .github/snap-unit-checks.mjs .github/where-unit-checks.mjs
       - name: Theme merge
         run: node --test .github/theme-merge-unit-checks.mjs
+      - name: DESIGN.md and component catalog
+        run: node --test .github/design-system-checks.mjs
       - name: Import of session apps
         run: node --test .github/import-checks.mjs
       - name: Effective external skills

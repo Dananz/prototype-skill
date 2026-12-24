@@ -1,15 +1,25 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import tailwind from '@tailwindcss/vite'
 import { prototypeServer } from './server.mjs'
 import { resumeHmr } from './resume.mjs'
 import { reactSource, vueSource } from './source.mjs'
 import { inlineShellIcons, phosphorIcons } from './icons.mjs'
+import { projectCode } from './project-code.mjs'
 
 const session = JSON.parse(readFileSync(new URL('./session.json', import.meta.url), 'utf8'))
+const appDir = fileURLToPath(new URL('.', import.meta.url))
+const real = p => { try { return realpathSync(p) } catch { return p } }
+const canon = p => { const s = real(p).replace(/[\\/]+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s }
+// Where the project's code can be: its monorepo's root when the project is one package of it, since a
+// component there imports from its neighbours (packages/ui). Never the home folder or one above it:
+// this server would then hand out every file in it.
+const workspace = searchForWorkspaceRoot(session.project, session.project)
+const homeCanon = canon(homedir()), wsCanon = canon(workspace)
+const projectRoot = `${homeCanon}${sep}`.startsWith(`${wsCanon}${sep}`) ? session.project : workspace
 // Only the session's own framework plugin is installed; a non-literal import keeps the
 // bundler from looking for the other one. Vue stamps where each element is written through its
 // template compiler; React through its JSX runtime (reactSource).
@@ -25,16 +35,18 @@ async function shareMode() {
   const file = process.env.PROTO_SHARE_SCOPE, outDir = process.env.PROTO_SHARE_OUT
   if (!file || !outDir) throw new Error('a share build needs PROTO_SHARE_SCOPE and PROTO_SHARE_OUT')
   const { scope, info } = JSON.parse(readFileSync(file, 'utf8'))
-  return sharePlugins({ scope, info, session, sharp: loadSharp(), appDir: fileURLToPath(new URL('.', import.meta.url)), outDir, report: join(dirname(file), 'report.json') })
+  return sharePlugins({ scope, info, session, sharp: loadSharp(), appDir, projectRoot, outDir, report: join(dirname(file), 'report.json') })
 }
 
 export default defineConfig(async ({ mode }) => ({
   // In a share the share plugins come before Tailwind's, which must see shell.css with its
   // sources narrowed to what is shared.
-  plugins: mode === 'share' ? [framework, ...await shareMode(), tailwind()] : [phosphorIcons(fileURLToPath(new URL('.', import.meta.url))), inlineShellIcons(fileURLToPath(new URL('.', import.meta.url))), framework, tailwind(), prototypeServer(session), resumeHmr(fileURLToPath(new URL('.', import.meta.url))), reactSource()],
+  plugins: mode === 'share' ? [projectCode({ root: projectRoot, appDir }), framework, ...await shareMode(), tailwind()] : [projectCode({ root: projectRoot, appDir }), phosphorIcons(appDir), inlineShellIcons(appDir), framework, tailwind(), prototypeServer(session), resumeHmr(appDir), reactSource()],
   // An inline config stops Vite from loading the project's own PostCSS config from above.
   css: { postcss: {} },
-  resolve: { alias: { '@project': session.project } },
+  // A project file's own aliases (`@/lib/cn`) come from the tsconfig nearest to it. A project with its
+  // packages installed has a React (or Vue) of its own, and a second one breaks every hook.
+  resolve: { alias: { '@project': session.project }, tsconfigPaths: true, dedupe: ['react', 'react-dom', 'vue'] },
   // The shell's sheet runs on React in every stack; bundled up front, a Vue app doesn't reload
   // the first time it opens.
   optimizeDeps: { include: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime', '@base-ui/react/dialog', '@base-ui/react/drawer', '@base-ui/react/menu', '@base-ui/react/tooltip', 'modern-screenshot', 'qrcode-generator'] },
@@ -50,7 +62,7 @@ export default defineConfig(async ({ mode }) => ({
     // Vite checks a file's real path, so a project reached through a link (macOS /tmp is
     // /private/tmp) is allowed by both names.
     fs: {
-      allow: [session.project, realpathSync(session.project), join(homedir(), '.prototypes', '_cache')],
+      allow: [...new Set([session.project, real(session.project), projectRoot, real(projectRoot), join(homedir(), '.prototypes', '_cache')])],
       // Keep Vite's default sensitive-file exclusions and the server-only wakeup credentials (one per conversation).
       deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.proto/inbox/listener.json*', '**/.proto/inbox/listeners/**'],
     },

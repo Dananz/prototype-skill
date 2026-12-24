@@ -20,7 +20,8 @@ it doesn't apply. `useMotion` is the page's own and the build drops it; the moti
 durations, delays and easings, is what ships.
 
 Build it in the real codebase with the project's own components and patterns; the variant file is
-a starting point, not a paste. Then screenshot the built screen the way Current's references were
+a starting point, not a paste. What it imports from `@project/` is already the real component; a copy
+under `.prototypes/_design/` stands for the file `proto system` names beside it. Then screenshot the built screen the way Current's references were
 taken (step 2), at the variant's size, into the app's `.proto/ref/<slug>/built-<letter>.png` (each
 state as `built-<letter>-<state>.png`), and run
 
@@ -30,7 +31,9 @@ proto shoot <slug>/<letter> --ref .proto/ref/<slug>/built-<letter>.png --as buil
 
 It writes `<slug>-<letter>-vs-built.png`: the variant, the build and the two laid over each other.
 Read it and fix the build until the overlay shows no double edges. Reply with that sheet,
-screenshots of the real feature, and any line of the handoff left unticked.
+screenshots of the real feature, and any line of the handoff left unticked. When the handoff's last
+line says the catalog has components the repository's DESIGN.md doesn't, offer once to add them
+(`references/design-system.md`, section 5).
 
 ## Only if asked: share snapshots
 

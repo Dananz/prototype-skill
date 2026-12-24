@@ -12,7 +12,7 @@ const strip = css => css.replace(/\/\*[\s\S]*?\*\//g, '')
 
 // Top-level pieces: { kind: 'stmt', text } for `@x …;`, { kind: 'theme', inline, body } and
 // { kind: 'rule', text } for any other block.
-function pieces(css) {
+export function pieces(css) {
   const out = [], s = strip(css)
   let i = 0
   while (i < s.length) {
@@ -37,7 +37,7 @@ function pieces(css) {
 
 // A theme body's entries, in order: [name, value], where a nested block (@keyframes x { … }) is
 // named by its head and valued by its whole text.
-function entries(body) {
+export function entries(body) {
   const out = []
   for (const p of pieces(body)) {
     if (p.kind === 'stmt') {

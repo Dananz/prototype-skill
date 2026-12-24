@@ -6,9 +6,9 @@ When changing something that already exists (a screen, tab, or component), varia
 
 ## 1. Check the project's design kit first
 
-Run `proto kit` (`proto up` also prints a line per kit). A kit stores matched `src/theme.css`, shared chrome (`parts`), extra packages, phone screen size, saved Currents, and `design-system.md`.
+Run `proto kit` (`proto up` also prints a line per kit). A kit stores matched `src/theme.css`, shared chrome (`parts`), extra packages, phone screen size and saved Currents. What to know about the product is in its DESIGN.md: read `references/design-system.md` and run `proto system`.
 
-If a kit exists, read its `design-system.md`, then add the prototype on it:
+If a kit exists, add the prototype on it:
 
 ```sh
 proto add <slug> --title "…" --variants "A:Current,B:…" --kit [--current <screen>]
@@ -26,8 +26,8 @@ proto add <slug> --title "…" --variants "A:Current,B:…" --kit [--current <sc
    - Mac app: `screencapture -l <window id> <file>`.
    - Nothing running: ask the user (or use existing repo/doc screenshots).
 2. **Real assets:** Import images/illustrations/fonts directly via `@project/<path>`. Add matching web icon packages (`pnpm add --ignore-workspace`) before writing variants. Never substitute emoji or text glyphs for icons.
-3. **Real tokens:** For web, `@import` token CSS in `src/theme.css`. For native (RN/SwiftUI/Android), copy exact values into `src/theme.css` with source-file comments. New token names go in `@theme {}`; overrides of Tailwind's own (`--font-sans`, `--text-xs`, `--radius-2xl`) go on a wrapper class (`.app { … }`) so the shell isn't restyled.
-4. **Real chrome, once:** Put recurring chrome (tab bar, header, cards, buttons, sheets) in `src/protos/<slug>/parts.tsx`, measured from source (screenshot wins when source and screenshot disagree). For iPhone status bars, use bundled `src/phone-status/ios.svg` as a `currentColor` mask (see `src/phone-status/README.md`).
+3. **Real tokens:** For web, `proto system theme` puts them in `src/theme.css` (`proto add` already did if the theme was empty). Never `@import` the product's global stylesheet: it restyles the page around the designs. For native (RN/SwiftUI/Android), copy exact values into `src/theme.css` with source-file comments. New token names go in `@theme {}`; overrides of Tailwind's own (`--font-sans`, `--text-xs`, `--radius-2xl`) go on a wrapper class (`.app { … }`) so the shell isn't restyled.
+4. **Real components first:** `proto system find <element>` for each button, card, sheet or header, and import what it finds (`references/design-system.md`). Only chrome that has no component of its own goes in `src/protos/<slug>/parts.tsx`, once, measured from source (screenshot wins when source and screenshot disagree). For iPhone status bars, use bundled `src/phone-status/ios.svg` as a `currentColor` mask (see `src/phone-status/README.md`).
 5. **Device size:** Pass `--screen <w>x<h>` in points for phone references (e.g. `--screen 402x874` for iPhone 17). Give it portrait unless the app opens landscape (`874x402` opens on its side). Either way the reviewer can turn the phone, so lay out from the screen's own size, not one orientation.
 6. **CSS isolation tip (avoids wasted compare rounds):** The prototype shell loads Tailwind Preflight (`line-height: 1.5`) and sets `-webkit-font-smoothing: antialiased` on `[data-mount]`. On Current's root element, explicitly set `lineHeight: 'normal'` (or the source's exact `line-height`), exact `fontFamily`, `boxSizing: 'border-box'`, and `WebkitFontSmoothing: 'auto'` (when matching a standard browser/non-antialiased screenshot) on your very first write so typography and element heights match immediately on try 1. When matching one element (`--el`), place it top-left with whole-pixel padding (e.g. `p-6`) instead of centering it: centering can put it on a half pixel, which blurs its text and borders and reads as pixel error. Never write Python PIL diff scripts or launch Playwright—`proto compare` already computes exact per-column/per-third pixel error and writes `-compare.png`.
 7. **Match loop (target <= ~2% pixel error):**
@@ -40,7 +40,7 @@ proto add <slug> --title "…" --variants "A:Current,B:…" --kit [--current <sc
    ```sh
    proto shoot <slug>/A --ref .proto/ref/<slug>/<file>.png && proto done <slug>/A && proto kit save <slug> --sources <theme and chrome source files> && proto kit screen <screen> <slug>/A --sources <screen component files>
    ```
-   Fill in the printed `design-system.md` concisely (product, key tokens, invented values, parts, pitfalls). For a kit-preserving variant, build B+ directly. Skip `proto plan` and the new-direction guide and critic reference. Use these checks for B+: inspect `proto shoot <slug> --sheet`, check the layout at 360 px plus contrast, focus and real interactions (`--click` for toggles), correct defects and re-shoot. Finish with `proto done <slug>/B && proto recommend <slug> …`.
+   Add what the code can't show to the DESIGN.md it names, concisely (product, what key tokens are for, invented values, parts, pitfalls). For a kit-preserving variant, build B+ directly. Skip `proto plan` and the new-direction guide and critic reference. Use these checks for B+: inspect `proto shoot <slug> --sheet`, check the layout at 360 px plus contrast, focus and real interactions (`--click` for toggles), correct defects and re-shoot. Finish with `proto done <slug>/B && proto recommend <slug> …`.
 
 ## 3. Reusable region specs (for multi-round rebuilds)
 

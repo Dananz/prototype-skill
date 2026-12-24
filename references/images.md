@@ -66,8 +66,8 @@ first reference, so heroes, product shots, spot illustrations and textures read 
 new image breaks the style, fix the guide (and regenerate), not the one image.
 
 When the user picks the direction, `proto kit save <slug>` keeps that direction's guide and anchor
-in the kit's `style/` (it says so, or that nothing is picked yet). Name them in the kit's
-`design-system.md` under Image style. The next session gets them back with `proto add --kit`.
+in the kit's `style/` (it says so, or that nothing is picked yet). Name them in the
+product's DESIGN.md (`proto system` says where) under the kit's notes. The next session gets them back with `proto add --kit`.
 
 ## 4. Parallax from one image
 
