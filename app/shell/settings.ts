@@ -121,6 +121,7 @@ function Settings(p: Props) {
   const shortcuts = [
     [t('Previous / next variant'), '← / →'], [t('Previous / next state'), '↑ / ↓'], [t('Comment on an element'), 'C'], [t('Comment on the whole variant'), 'Shift C'],
     [t('Send what you typed'), enter ? 'Enter' : `${mod} Enter`], [t('Send draft comments'), `${mod} Enter`], [t('Toggle sidebar'), `${mod} \\`], [t('Toggle focus mode'), 'F'], [t('Replay the variant'), 'R'],
+    [t('Turn Inspect on or off'), 'I / Shift D'], [t('Inspect: measure to the element under the pointer'), mod === '⌘' ? '⌥' : 'Alt'], [t('Inspect: into / out of the selection'), 'Enter / Shift Enter'], [t('Inspect: next / previous sibling'), 'Tab / Shift Tab'],
     [t('Fit and center canvas'), `${mod} 0`], [t('Previous / next device'), '[ / ]'],
     [t('Go to the working variant'), 'W'], [t('Design actions (desktop)'), 'P'], [t('Favorite or unfavorite the variant'), 'S'], [t('Close a tool or go back'), 'Esc'],
     ...p.tree ? [[t('Gallery'), 'M'], [t('Jump to a screen'), `${mod} K`], [t('Select several rows in the tree'), `${mod} click`], [t('Select a run of rows'), 'Shift click'], [t('Copy the links of the rows selected'), `${mod} C`]] : [],

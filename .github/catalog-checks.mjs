@@ -138,11 +138,57 @@ export default function Timeline() {
         await toggle()
         await until(page, 'firstPanel.isConnected && !firstPanel.inert && !firstPanel.getAnimations().length')
       }
+      // The selection moves as in Figma, and leaves the design and the page's own focus alone.
+      const figmaKeys = async kind => {
+        const size = '[...document.querySelectorAll("[data-inspect-panel] [data-inspect-copy]")][0]?.dataset.inspectCopy'
+        const tag = 'document.querySelector("[data-inspect-panel] bdi")?.innerText'
+        const picked = async (want, why) => until(page, `(${tag} + '|' + ${size}) ${want} /* ${why} */`)
+        await page.hover(...await center('[data-publish]'))
+        await until(page, '!document.querySelector("[data-guide]")')
+        const publish = await page.run(`${tag} + '|' + ${size}`), is = v => `=== ${JSON.stringify(v)}`
+        await page.key('Tab')
+        await picked('!== ' + JSON.stringify(publish), 'Tab goes to Review')
+        const review = await page.run(`${tag} + '|' + ${size}`)
+        await page.key('Tab', ['Shift'])
+        await picked(is(publish), 'Shift Tab goes back')
+        await page.key('Tab', ['Shift'])
+        await picked(is(review), 'Shift Tab goes around')
+        await page.key('Enter', ['Shift'])
+        await picked('.startsWith("div|")', 'Shift Enter goes out')
+        await page.key('Enter')
+        await picked(is(publish), 'Enter goes in to the first')
+        await page.key('\\')
+        await picked('.startsWith("div|")', 'backslash goes out')
+        await page.key('Alt')
+        if (!await page.run('!!document.querySelector("[data-inspect-panel]:not([inert])") && !!document.querySelector("[data-inspect-keys]")?.innerText.includes("Tab")')) fail(mode + ' keys closed Inspect')
+        if (kind === 'component' && await page.run('[...document.querySelectorAll("[data-publish]")].some(b => b.innerText !== "Publish")')) fail(mode + ' Enter reached the design')
+        await page.run(`document.querySelector('[data-inspect-panel] [data-inspect-copy]').focus()`)
+        const kept = await page.run(`${tag} + '|' + ${size}`)
+        await page.key('Tab')
+        if (!await page.run(`document.activeElement !== document.body && (${tag} + '|' + ${size}) === ${JSON.stringify(kept)}`)) fail(mode + ' Tab was taken from the panel')
+        if (!phone) {
+          await page.press(...await page.run(`(() => { const r = document.querySelector('[data-inspect-panel] [data-inspect-copy]').getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2] })()`))
+          await until(page, '!!document.querySelector("[data-inspect-copy] [role=status]")')
+          if (await page.run(`${tag} + '|' + ${size}`) !== kept) fail(mode + ' copying changed the selection')
+        }
+        await page.key('Escape')
+        await until(page, '!!document.querySelector("[data-inspect-panel]:not([inert])") && !document.querySelector("[data-inspect-keys]").innerText.includes("Tab")')
+        await page.key('Escape')
+        await until(page, '!document.querySelector("[data-inspect-panel]")')
+        await page.key('D', ['Shift'])
+        await until(page, 'document.querySelector("[data-inspect-panel]:not([inert])")?.getAnimations().length === 0')
+        await page.hover(...await center('[data-publish]'))
+        await until(page, `(${tag}) === 'button'`)
+      }
       const inspect = async kind => {
         await motion('[data-inspect-panel]', () => page.key('i'), true)
         if (kind === 'component') await reopen('[data-inspect-panel]', () => page.key('i'))
         await page.press(...await center('[data-publish]'))
         await page.hover(...await center('[data-review]'))
+        // Figma's keys: the pointer alone outlines, and Alt measures.
+        await until(page, '!!document.querySelector("[data-inspect-other]")')
+        if (await page.run('!!document.querySelector("[data-guide]")')) fail(mode + ' measured without Alt')
+        await page.mouse('mouseMoved', ...await center('[data-review]'), { button: 'none', modifiers: 1 })
         await until(page, `document.querySelector('[data-inspect-panel]')?.innerText.includes('--color-brand') && [...document.querySelectorAll('[data-guide]')].some(e => e.innerText === '12 px')`)
         if (mode === 'desktop') {
           if (await page.run(`[...document.querySelectorAll('[data-inspect-panel] section:last-child > div')].some(el => el.firstChild?.textContent === 'Border')`)) fail('phantom border')
@@ -161,7 +207,10 @@ export default function Timeline() {
           const rect = document.querySelector('[data-inspect-panel]').getBoundingClientRect()
           return rect.left === 0 && rect.right === innerWidth && rect.bottom <= document.querySelector('[data-layers]').getBoundingClientRect().bottom
         })()`)) fail('Inspect overlaps phone controls')
+        await page.mouse('mouseMoved', ...await center('[data-review]'), { button: 'none', modifiers: 1 })
+        await until(page, '!!document.querySelector("[data-guide]")')
         await shot('inspect-' + kind)
+        await figmaKeys(kind)
         const left = await page.run(`document.querySelector('[data-inspect-panel]').getBoundingClientRect().left < innerWidth / 2`)
         await motion('[data-inspect-panel]', () => page.key('Escape'), false, phone ? '0px 100%' : left ? '-32px' : '32px')
       }
@@ -209,7 +258,7 @@ export default function Timeline() {
         await motion('[data-inspect-panel]', () => page.key('i'), true)
         await page.press(he ? 60 : 1290, 450)
         await until(page, '!!document.querySelector("[data-inspect-panel][data-at-start]")')
-        await motion('[data-inspect-panel]', () => page.key('Escape'), false, he ? '32px' : '-32px')
+        await motion('[data-inspect-panel]', () => page.key('i'), false, he ? '32px' : '-32px')
       } else {
         await page.run(`Object.assign(document.querySelector('[data-release]').style, { position: 'relative', zIndex: 50 })`)
       }
@@ -244,7 +293,16 @@ export default function Timeline() {
           await motion('[data-inspect-panel]', () => page.key('i'), true)
           await page.press(...await center('[data-publish]'))
           await until(page, 'document.querySelector("[data-inspect-panel][data-above]")?.getBoundingClientRect().top === 0')
-          await motion('[data-inspect-panel]', () => page.key('Escape'), false, '0px -100%')
+          await motion('[data-inspect-panel]', () => page.key('i'), false, '0px -100%')
+          // A finger has no Alt: what it picks shows its distances at once.
+          await page.run(`document.querySelector('[data-publish]').style.translate = ''`)
+          await page.key('i')
+          await until(page, 'document.querySelector("[data-inspect-panel]:not([inert])")?.getAnimations().length === 0')
+          await page.touch('touchStart', [await center('[data-publish]')])
+          await page.touch('touchEnd', [])
+          await until(page, '!!document.querySelector("[data-guide]")')
+          await page.key('i')
+          await until(page, '!document.querySelector("[data-inspect-panel]")')
         }
         continue
       }
@@ -254,7 +312,11 @@ export default function Timeline() {
         await until(page, '!!document.querySelector("[data-pop] [data-shoot=shortcuts]")')
         if (await page.run('!!document.querySelector("[data-pop] [data-act^=share]")')) fail('share on component')
         await shot('menu')
-        await click('[data-shoot="more"]')
+        await click('[data-pop] [data-shoot=shortcuts]')
+        await until(page, '[...document.querySelectorAll("kbd")].some(k => k.textContent === "I / Shift D")')
+        await shot('shortcuts')
+        await page.key('Escape')
+        await until(page, '!document.querySelector("[data-settings-ui] kbd")')
       }
       await inspect('component')
       await page.key('c')

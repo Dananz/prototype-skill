@@ -204,7 +204,7 @@ async function openPage(url, { width = 1440, height = 900, phone = false, errors
     const enter = async () => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) }, sessionId) }
     // Real fingers (Input.dispatchTouchEvent): touchStart, touchMove or touchEnd, with [x, y] per finger.
     // One key, as the keyboard sends it: key('ArrowDown'), key('b'), key('F10', ['Shift']).
-    const KEYS = { Enter: 13, Escape: 27, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, F10: 121 }
+    const KEYS = { Tab: 9, Alt: 18, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, F10: 121 }
     const key = async (name, mods = []) => {
       const one = name.length === 1, modifiers = (mods.includes('Alt') ? 1 : 0) | (mods.includes('Control') ? 2 : 0) | (mods.includes('Meta') ? 4 : 0) | (mods.includes('Shift') ? 8 : 0)
       const code = one ? `Key${name.toUpperCase()}` : name, vk = one ? name.toUpperCase().charCodeAt(0) : KEYS[name]
