@@ -47,8 +47,10 @@ export function Bar({ screens, i, go, step, store, api, root, full, back, wide, 
         className={`${card} pointer-events-auto mx-auto flex flex-col p-1.5 shadow-[0_18px_40px_-12px_rgba(0,0,0,.5)] transition-[border-radius] duration-[230ms] ease-out motion-reduce:transition-none ${row && talk.open ? 'rounded-[20px]' : 'rounded-[24px]'} ${wide ? 'max-w-[540px]' : 'max-w-[440px]'}`}>
         {row && <Panel here={here} wide={wide} list={list} />}
         {wide && <div className="flex h-9 shrink-0 items-center gap-1 ps-3 pe-1">
-          <p className="min-w-0 flex-1 truncate text-[13px]">
-            <bdi dir="ltr" className="text-zinc-400 tabular-nums">#{cur.n}</bdi> <bdi className="font-semibold">{cur.name}</bdi> <Level level={cur.v.level} />
+          <p className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+            <bdi dir="ltr" className="shrink-0 text-zinc-400 tabular-nums">#{cur.n}</bdi>
+            <bdi className="min-w-0 truncate font-semibold">{cur.name}</bdi>
+            <Level level={cur.v.level} />
           </p>
           <div className="grid shrink-0 items-center justify-items-end [&>*]:[grid-area:1/1]">
           {fullOn.mounted && f && (

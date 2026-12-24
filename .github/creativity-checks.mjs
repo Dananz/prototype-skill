@@ -57,7 +57,7 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
   proto(['level', 'kestrel', '5'])
   for (const [action, target, letter] of [['bolder', 3, 'D'], ['closer', 1, 'E']]) {
     const phone = action === 'closer'
-    const page = await openPage(local + 'kestrel/B?tree=1', { classic: false, phone, width: phone ? 390 : 1440 })
+    const page = await openPage(local + 'kestrel/B?tree=1&theme=light', { classic: false, phone, width: phone ? 390 : 1440, height: phone ? 844 : 900 })
     try {
       const button = phone ? '[data-act=phone-decide]' : '[data-act="vm:kestrel:B"]'
       for (const selector of [button, `[data-step=${action}]`]) {
@@ -65,6 +65,13 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
         await page.run(`document.querySelector('${selector}').click()`)
       }
       await until(page, 'document.body.innerText.includes("Requested a new version")')
+      await until(page, '!document.body.innerText.includes("Requested a new version")')
+      await wait(350)
+      await page.run(`document.querySelector('${button}').click()`)
+      await until(page, `document.querySelector('[data-step=${action}]:disabled')?.textContent.includes('Requested')`)
+      await wait(500)
+      await page.screenshot(join(keepShots, 'pending-' + action + '.png'))
+      assert(await page.run(`document.body.innerText.includes('Delete one there to cancel it.')`), 'missing cancellation hint')
     } finally { page.close() }
     const inbox = proto(['inbox', '--ask'])
     const batch = (await (await fetch(local + '__proto/status')).json()).inbox.batches.find(b => b.comments.some(c => c.action === action))
@@ -86,12 +93,14 @@ export async function creativityChecks({ proto, app, project, local, openPage, f
       await until(page, `document.querySelector('[data-step=${action}]:disabled')`)
     } finally { page.close() }
   }
-  await roundTrip({ project, app, openPage, until })
+  const longName = 'By team with upcoming milestones, project leads and owners'
+  writeFileSync(join(app, 'src/protos/kestrel/meta.ts'), read('meta.ts').replace('By team', longName))
+  await roundTrip({ project, app, openPage, until, keepShots })
   console.log('creativity: desktop, phone, dark, Hebrew, both requests, retry, defaults and bounds passed')
 }
 
 // A real link on this machine only, with its own owner, config and file token store.
-async function roundTrip({ project, app, openPage, until }) {
+async function roundTrip({ project, app, openPage, until, keepShots }) {
   const home = join(project, '.test-home')
   mkdirSync(home, { recursive: true })
   const env = { ...process.env, HOME: home, PROTO_SHARE_TOKEN_STORE: 'file', PROTO_SHARE_TOOLS: process.env.PROTO_SHARE_TOOLS || join(homedir(), '.prototypes/share-tools') }
@@ -109,7 +118,16 @@ async function roundTrip({ project, app, openPage, until }) {
     const expected = { B: 2, C: 5 }
     assert.deepEqual(levels(await (await fetch(url)).text()), expected)
     const page = await openPage(url)
-    try { await until(page, `document.querySelector('[data-level="2"]')?.textContent.includes('Rearranged')`) }
+    try {
+      await until(page, `document.querySelector('[data-viewer-bar] p [data-level="2"]')?.textContent.includes('Rearranged')`)
+      await new Promise(resolve => setTimeout(resolve, 900))
+      await page.screenshot(join(keepShots, 'viewer-long.png'))
+      assert(await page.run(`(() => {
+        const badge = document.querySelector('[data-viewer-bar] p [data-level="2"]')
+        const name = badge.previousElementSibling
+        return name.scrollWidth > name.clientWidth && badge.getBoundingClientRect().right <= badge.parentElement.getBoundingClientRect().right + 1
+      })()`), 'long name should truncate before the level badge')
+    }
     finally { page.close() }
     const file = join(home, 'kestrel.html')
     cli('share', 'file', 'kestrel/2', '--out', file)

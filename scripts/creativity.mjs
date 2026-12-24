@@ -32,13 +32,17 @@ export function levelsFor(project, meta, added, flags, die) {
   const requested = flags.level, plan = flags.spread === undefined ? null : String(flags.spread).split(',').map(Number)
   if (requested !== undefined && !/^[1-5]$/.test(requested)) die('--level takes one number from 1 to 5')
   if (plan && (plan.length !== choices.length || !plan.every(valid))) die('--spread takes one level (1 to 5) per alternative, in order, excluding Current')
-  if (flags['new-product']) return { newProduct: true }
-  if (!ids.length || (meta.newProduct && !flags.existing)) return {}
+  const explicit = requested !== undefined || plan !== null
+  if (flags['new-product']) {
+    if (explicit || flags.existing) die('--new-product cannot be combined with --level, --spread or --existing')
+    return { newProduct: true }
+  }
+  if (!ids.length || (meta.newProduct && !flags.existing && !explicit)) return {}
   const apps = appsOf(project)
   const app = typeof flags.app === 'string' ? relative(project, resolve(project, flags.app)).split(sep).join('/') : meta.designApp ?? (apps.length === 1 ? apps[0] : null)
   if (app?.startsWith('..')) die('--app must be in the project')
   // A framework dependency alone says nothing about whether there is a design to follow.
-  const known = flags.existing || flags.kit || flags.current || meta.levels || ids.length !== choices.length
+  const known = explicit || flags.existing || flags.kit || flags.current || meta.levels || ids.length !== choices.length
   if (!known && (app === null || !hasDesign(project, app, apps))) return {}
   const fixed = requested !== undefined ? Number(requested) : valid(meta.defaultLevel) ? meta.defaultLevel : projectDefault(project)
   const range = plan ?? spread(choices.length, flags.ask ?? meta.ask)
@@ -97,7 +101,8 @@ function inspect(source, level, { colors, fonts, match }) {
   // A named default export is the screen itself, not a component it created.
   const local = new Set([...text.matchAll(/\b(?:function\s+([A-Z]\w*)\s*\(|const\s+([A-Z]\w*)\s*=\s*(?:\([^)]*\)|\w+)\s*=>)/g)]
     .map(m => m[1] ?? m[2]).filter(name => new RegExp(`<${name}(?:\\s|/|>)`).test(text)))
-  if (/<select\b/.test(text) && !local.has('Select') && !local.has('Dropdown')) local.add('Dropdown')
+  // A native control only suggests a rebuild if the product has its own equivalent.
+  if (/<select\b/.test(text) && !local.has('Select') && match('Dropdown')) local.add('Dropdown')
   for (const name of local) {
     const hit = match(name)
     if (hit) warnings.add(`${name} may rebuild ${hit.name} (${hit.file ?? 'catalog'}). Check proto system find ${name}`)

@@ -59,6 +59,7 @@
 //   proto level <slug> [1..5|off]   show or save the default for future variants. Add /<number> to set just that variant.
 //   proto level --project-default [1..5|off] --yes   only with the user's approval
 //   proto level <slug>/<number> --request <batch>/<n>   make the Closer or Bolder copy
+//   proto level <slug>/<copy> --discard   remove an untouched Closer or Bolder copy
 //   proto polish <slug>/<variant> [--use <id> | --request <batch>/<n>]
 //   proto polish <slug>/<copy> --discard   remove an untouched polish copy (declined, or nothing to change)
 //   proto sketch <slug>/<variant> --request <batch>/<n>   copy a variant for the layout the user sketched in the page;
@@ -3314,7 +3315,7 @@ function skillCmd() {
 }
 
 function level() {
-  if (flags.request !== undefined) return derived('level')
+  if (flags.request !== undefined || flags.discard) return derived('level')
   const dir = sessionDir(), project = projectRoot()
   need(dir)
   const projectWide = flags['project-default'] === true
@@ -3509,7 +3510,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
     ref = locked(dir, () => {
       const meta = readMeta(dir, slug)
       const from = meta?.polishFrom?.[copy]
-      if (!from) throw new Error(`${slug}/${copy} is not a polish copy (proto polish) or sketch copy (proto sketch)`)
+      if (!from) throw new Error(`${slug}/${copy} is not a polish copy (proto polish) or sketch copy (proto sketch) or creativity copy (proto level)`)
       if (meta.picked === copy) throw new Error(`${slug}/${copy} is picked; pick another variant first`)
       const ext = extensionOf(copy), sourceExt = extensionOf(from)
       if (!ext) throw new Error(`no variant ${slug}/${copy}`)

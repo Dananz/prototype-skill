@@ -3,7 +3,8 @@
 Use the scale for an existing product. Read [the design system](design-system.md) first. For a new
 product with nothing to follow, skip the scale. If a starter project looks like an existing app,
 pass `--new-product` to `proto add`. For an existing app known only from references, pass
-`--existing`. Name the app in a monorepo with `--app apps/web`.
+`--existing`. An explicit `--level` or `--spread` also enables the scale even if the app was
+not detected. Name the app in a monorepo with `--app apps/web` to check its tokens and controls.
 
 | Level | What to design |
 | --- | --- |
@@ -41,6 +42,7 @@ For a `closer` or `bolder` action in the inbox, run
 one level down or up, and prints its file and level. A retry returns that copy. Change **only
 the copy** to meet the new level. Compare it with the product, check the interaction, and shoot
 the result. Reply with the new number and `--until <slug>/<copy>`, then run `proto done <slug>/<copy>`.
+If the user cancels before you edit the copy, remove it with `proto level <slug>/<copy> --discard`.
 
 `proto done` warns about likely drift in the variant file, including literal colors and fonts
 outside the tokens, locally rebuilt controls and unmarked additions. Check warnings against the

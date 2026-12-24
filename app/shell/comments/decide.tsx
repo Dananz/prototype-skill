@@ -192,6 +192,8 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
   )
 
   const level = subject.level
+  const stepPending = pending('closer') || pending('bolder')
+  const cancelHint = <p className="px-2 py-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>
   const steps = level && <div className="mt-2 grid grid-cols-2 gap-2">
     {(['closer', 'bolder'] as const).map(action => {
       const next = level + (action === 'closer' ? -1 : 1)
@@ -203,6 +205,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
         <span className="ps-[22px] text-[11px] font-normal text-zinc-600 dark:text-zinc-400">{waiting ? t('Requested') : levelLabel(next)}</span>
       </button>
     })}
+    {stepPending && <div className="col-span-2">{cancelHint}</div>}
   </div>
 
   const extras = <div className="mt-2 border-t border-black/[.06] pt-1.5 dark:border-white/10">
@@ -231,7 +234,7 @@ export function Decide({ subject, sheet = false, onDone, onComment, rows, lead, 
       className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-start text-[13px] hover:bg-zinc-900/[.04] disabled:text-zinc-400 dark:hover:bg-white/[.06]">
       <Icon name="text" className="size-4" /><span className="flex-1">{t('Decision brief')}</span>
     </button>
-    {(['try-it', 'copy-options', 'unslop', 'sketch'] as const).some(pending) && <p className="px-2 pb-1 text-xs text-zinc-500">{t('Requests wait in Comments. Delete one there to cancel it.')}</p>}
+    {!stepPending && (['try-it', 'copy-options', 'unslop', 'sketch'] as const).some(pending) && cancelHint}
   </div>
 
   // The choices: a menu down the side of a wide page, three quiet buttons across a phone's sheet.
