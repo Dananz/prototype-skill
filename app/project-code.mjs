@@ -146,9 +146,19 @@ async function loads(server, file, isProject) {
       await env.transformRequest(url)
       for (const m of (await env.moduleGraph.getModuleByUrl(url))?.importedModules ?? []) if (m.file && isProject(m.file) && !/\.(?:css|scss|less|svg|png|jpe?g|webp|json)$/.test(m.file)) todo.push(m.file)
     } catch (e) {
-      const text = String(e?.message || e), pkg = text.match(/Failed to resolve import "([^"]+)"/)?.[1]
-      if (pkg && !/^[./~]|^@\//.test(pkg)) missing.add(pkg.split('/').slice(0, pkg.startsWith('@') ? 2 : 1).join('/'))
-      problems.push({ file: slash(f), why: pkg ? `can't find ${pkg}` : text.split('\n')[0].slice(0, 200), ...(pkg ? { missing: pkg } : {}) })
+      // The compiler stops at a file's first import it can't find; every one is wanted, in one go.
+      const lost = []
+      for (const id of new Set(importsOf(readFileSync(f, 'utf8')))) {
+        const hit = await env.pluginContainer.resolveId(id, f).catch(() => null)
+        if (!hit) lost.push(id)
+        else if (isProject(hit.id) && CODE.test(bare(hit.id))) todo.push(hit.id.split('?')[0])
+      }
+      for (const id of lost) {
+        const pkg = /^[./~#]|^@\//.test(id) ? null : id.split('/').slice(0, id.startsWith('@') ? 2 : 1).join('/')
+        if (pkg) missing.add(pkg)
+        problems.push({ file: slash(f), why: `can't find ${id}` })
+      }
+      if (!lost.length) problems.push({ file: slash(f), why: String(e?.message || e).split('\n')[0].slice(0, 200) })
     }
   }
   return { ok: !problems.length, files, problems, missing: [...missing] }

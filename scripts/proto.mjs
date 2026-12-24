@@ -9,6 +9,7 @@
 //             [--next]   the first parent's next versions: a pick among them is built into it
 //             [--kit[=<name>]] [--current <screen>]   on the project's design kit: its theme, parts and
 //             packages, and with --current that screen's saved Current as A (with its references)
+//             [--app <folder>]   the app of a monorepo it is for: its tokens in theme.css
 //             [--design <id> [--flow "<name>"]]   a new screen of that design (its options; #1 stands in until a pick)
 //   proto design <slug>/<number> [--title "…"] [--id <id>]   that pick becomes screen 1 of a new design (a set of
 //             linked screens with one look); proto design <id>: its flows, screens, picks and <Go to> links;
@@ -71,6 +72,14 @@
 //   proto kit save <slug> [--sources <file,…>] [--kit=<name>]   the session's theme.css and that prototype's
 //             parts, packages and screen, kept for the next session (--sources: the files they came from)
 //   proto kit screen <name> <slug>[/<letter>] [--sources <file,…>]   a Current that matches its reference
+//   proto system [--app <folder>]   the product's design system: what its DESIGN.md says, the tokens its code has,
+//             where the two differ (the code wins) and the components prototypes can use, with their imports
+//   proto system find <element>   that element in the catalog, else in the code (only that element is searched)
+//   proto system add <Name> --file <path> --use "…" [--props "…"] [--export <name>]   test the import here and list it;
+//             --copied [--why "…"]: a copy written to the place it names, for one that can't be imported
+//   proto system theme [--sources <a.css,…>]   the product's tokens in src/theme.css, without restyling the page
+//   proto system share [--yes]   what would go into the repository's DESIGN.md; --yes writes it (only when the user
+//             agrees; never committed) | proto system drop <Name>   take a component out of the local list
 //   proto plan <slug>   each placeholder shows its direction's one-line plan from .proto/briefs/<slug>.json
 //   proto fonts [--hebrew]   the title-and-body pairings (references/fonts.json) and the faces never used for a title
 //   proto share setup [--name <owner>] [--plan-checked] [--account <id>]   the maintainer's: deploys the share host
@@ -139,6 +148,8 @@ import { scheduleSkillUpdate, skillUpdateCached } from './self-update.mjs'
 import { legacySessions, locked as lockApp, longPath, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
 import { importSession, untold } from './import.mjs'
+import { appsOf, tokenFiles } from './code-design.mjs'
+import * as system from './system.mjs'
 
 const SKILL = dirname(dirname(fileURLToPath(import.meta.url)))
 // The languages the page speaks (app/shell/i18n.ts). --lang sets the session's: the language the
@@ -167,7 +178,7 @@ const flags = {}
 const args = []
 // Flags that are only on or off never take the next word, so `add --from-picks mix` or
 // `pick --off hero` still reads the slug as the slug.
-const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet'])
+const SWITCHES = new Set(['from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet', 'copied'])
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) { args.push(a); continue }
@@ -499,6 +510,11 @@ async function update(dir) {
   if (deps) install(dir)
 }
 
+function patchPackages(dir, list) {
+  const file = join(dir, 'package.json'), pkg = readJson(file, {})
+  pkg.dependencies = { ...pkg.dependencies, ...Object.fromEntries(list) }
+  writeJson(file, pkg)
+}
 function install(dir) {
   const t = Date.now()
   if (!installApp(dir)) die('installing the prototype app failed (see above)')
@@ -597,7 +613,9 @@ async function up() {
   if (url !== localUrl) console.log(`local ${localUrl}`)
   console.log(`dir ${dir}`)
   console.log(`stack ${s.stack}`)
+  for (const line of system.carryKits(project)) console.log(line)
   for (const name of kitNames()) console.log(kitLine(name, project))
+  for (const line of system.designLines(project)) console.log(line)
   for (const line of imageTools()) console.log(line)
   printListener(dir)
 }
@@ -642,9 +660,33 @@ async function importLegacy(dir, project) {
 // After `proto add` writes a prototype: the running server lists it now, whether or not its file
 // watcher reported the new folder (app/server.mjs, /rescan).
 async function add() {
+  await appTheme()
   const slug = addFiles()
   const s = readSession(sessionDir())
   if (s?.port && slug) await fetch(`http://127.0.0.1:${s.port}/__proto/rescan`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug }), signal: AbortSignal.timeout(3000) }).catch(() => {})
+}
+// The product's tokens in theme.css before its first prototype needs them: while the theme is still the
+// template's, or for the app --app names. On a kit the theme is the kit's.
+async function appTheme() {
+  const dir = sessionDir(), project = projectRoot()
+  if (!existsSync(sessionFile(dir)) || !args[0] || flags.kit || flags.current) return
+  const app = typeof flags.app === 'string' ? slash(relative(project, resolve(project, flags.app))).replace(/^\.$/, '') : null
+  if (app !== null && (app.startsWith('..') || !existsSync(join(project, app)))) die(`--app: no folder ${flags.app} in the project`)
+  if (app === null && readFileSync(join(dir, 'src', 'theme.css'), 'utf8') !== readFileSync(join(APP, 'src', 'theme.css'), 'utf8')) return
+  const apps = app === null ? appsOf(project) : [app]
+  if (apps.length > 1) return console.log(`this project has several apps (${apps.join(', ')}): name the one this is for with --app, and its tokens come along`)
+  const files = tokenFiles(project, apps[0])
+  if (!files.some(f => f.endsWith('.css'))) return
+  const t = await system.writeTheme({ project, app: apps[0], dir, files, check: compiles })
+  if (t.scope) flags.theme = t.scope
+  if (t.ok || app !== null) console.log(system.themeSaid(t).join('\n'))
+}
+// Whether the page's stylesheet still compiles with theme.css as it is now; yes when no server runs to ask.
+async function compiles() {
+  const s = readSession(sessionDir())
+  if (!s?.port || !alive(s.pid)) return true
+  await sleep(150) // the server hears of the change first
+  try { return (await fetch(`http://127.0.0.1:${s.port}/shell/shell.css?t=${Date.now()}`, { headers: { accept: 'text/css' }, signal: AbortSignal.timeout(20_000) })).ok } catch { return true }
 }
 function addFiles() {
   const dir = sessionDir()
@@ -776,6 +818,7 @@ function addFiles() {
     if (flags.current && fresh.includes('A')) fresh.splice(fresh.indexOf('A'), 1)
     if (readFileSync(join(dir, 'src', 'theme.css'), 'utf8').includes(`[data-proto-theme="kit:${design.name}"]`)) set.theme = `kit:${design.name}`
   }
+  if (!set.theme && flags.theme) set.theme = flags.theme
   // A conversation whose old app had a look of its own (scripts/import.mjs) keeps it on new prototypes.
   if (!set.theme && !existsSync(metaFile) && sessionsOf(dir)[sid]?.theme) set.theme = sessionsOf(dir)[sid].theme
   // meta.ts goes last, so the page sees the prototype with all its variants at once. It is read
@@ -806,6 +849,7 @@ function addFiles() {
   console.log(`${pdir}: ${Object.keys(meta.variants).map(id => `${id}.${kit.ext}`).join(' ') || 'no variants'}`)
   console.log(`brief ${join(dir, '.proto', 'briefs', `${slug}.json`)}`)
   if (kit.slot && typeof meta.from === 'string' && meta.from.includes('/') && !meta.slot && !meta.referenceOnly) console.log(`assignment needed: if these variants replace part of ${meta.from}, wrap that element in <Slot> and connect ${slug} with --from ${meta.from} --slot <id> before presenting them. Use --reference-only only for a separate design that uses the parent as a reference.`)
+  if (isNew) for (const line of system.designLines(projectRoot())) console.log(line)
   if (flags.fonts) { console.log(''); fonts(!!flags.hebrew || s.lang === 'he') }
   // Last, where a long chained output can't bury it: agents held the link back until the build was over.
   if (s.url) {
@@ -2099,6 +2143,7 @@ function handoff() {
     `${code(`proto shoot ${route} --ref ${ref()} --as built`)}, read ${t.proto}-${t.variant}-vs-built.png and fix until the overlay shows no double edges`,
     ...states.map(x => `${x.name || x.id}, built: screenshot it to ${ref(x.id)}, then ${code(`proto shoot ${route}/${x.id} --ref ${ref(x.id)} --as built`)}`),
     'Tick each line above once the build has it, or say why it doesn\'t apply',
+    ...[system.syncLine(projectRoot())].filter(Boolean),
   ])
   console.log(out.join('\n'))
 }
@@ -2906,6 +2951,7 @@ function kitLine(name, project) {
 
 function kitStatus() {
   const project = projectRoot(), names = kitNames()
+  for (const line of system.carryKits(project)) console.log(line)
   if (!names.length) {
     console.log('no design kit in this project yet. Once Current matches its reference: proto kit save <slug> --sources <the files its tokens and chrome came from>')
     return
@@ -2916,7 +2962,7 @@ function kitStatus() {
     const d = drift(k.sources, project), later = commitsSince(project, k.commit)
     const screens = Object.entries(k.screens || {})
     console.log(`kit ${name} · ${k.stack} · ${k.kind === 'phone' ? `phone${k.screen ? ` ${k.screen.join('x')}` : ''}` : 'web'} · saved ${k.savedAt.slice(0, 16).replace('T', ' ')} from ${k.from}`)
-    console.log(`  read first: ${tilde(join(kitDir(name), 'design-system.md'))}`)
+    console.log(`  read first: proto system (${tilde(system.localDoc(project, system.appOfKit(project, k)))})`)
     const pk = Object.entries(k.packages || {})
     console.log(`  has: theme.css${k.parts.length ? `, ${k.parts.join(', ')}` : ''}${pk.length ? `, packages ${pk.map(([p, v]) => `${p}@${v}`).join(' ')}` : ''}`)
     if (k.style?.length) console.log(`  image style: ${k.style.join(', ')} (in ${tilde(join(kitDir(name), 'style'))})`)
@@ -2928,40 +2974,6 @@ function kitStatus() {
     }
     console.log(`  start on it: proto add <slug> --title "…" --variants "A:Current,B:…" ${kitFlag(name)}${screens.length ? ' [--current <screen>]' : ''}`)
   }
-}
-
-// The kit's design-system.md as first written: what can be read off the files, and the headings
-// the agent fills in for the next session. Never rewritten once it exists.
-function kitDoc(k, kd) {
-  const exported = k.parts.flatMap(f => {
-    const p = join(kd, 'parts', f)
-    if (!statSync(p).isFile()) return [`- ${f}/`]
-    const names = [...readFileSync(p, 'utf8').matchAll(/export\s+(?:default\s+)?(?:async\s+)?(?:function|const|class)\s+(\w+)/g)].map(m => m[1])
-    return [`- ${f}${names.length ? `: ${names.join(', ')}` : ''}`]
-  })
-  return [
-    `# Design kit: ${k.name}`, '',
-    'Read this before prototyping on this project. `proto kit` says whether the app has moved on since it was saved.', '',
-    '## The product', '',
-    `- Platform and frame: ${k.kind === 'phone' ? `phone, screen ${k.screen ? k.screen.join('x') : '393x852'} pt` : 'web'}`,
-    '- What it is, its language and direction:', '',
-    '## Where the look comes from', '',
-    ...(Object.keys(k.sources).length ? Object.keys(k.sources).map(r => `- \`${r}\``) : ['- (no project files tracked: name them with --sources)']), '',
-    '## Tokens (theme.css)', '',
-    '- The colors, type and radii worth knowing by name:',
-    '- Values that are invented, not from the source:', '',
-    '## Chrome (parts)', '',
-    ...(exported.length ? exported : ['- (none)']),
-    '- What each one is for, and what it does not cover yet:', '',
-    '## Icons, fonts and assets', '',
-    ...(Object.keys(k.packages).length ? Object.entries(k.packages).map(([p, v]) => `- \`${p}@${v}\``) : []),
-    '- Where fonts and images are imported from, and any stand-ins:', '',
-    '## Image style', '',
-    ...(k.style?.length ? k.style.map(f => `- \`style/${f}\``) : []),
-    '- The guide and anchor every generated image follows (references/images.md), or the project images it takes its style from:', '',
-    '## Traps', '',
-    '- What took rounds to match, and why, so the next session gets it right the first time:', '',
-  ].join('\n')
 }
 
 /** `proto kit save <slug>`: the session's theme and that prototype's shared files, as the kit. */
@@ -2995,14 +3007,15 @@ function kitSave() {
     parts, packages, sources: sourcesOf(texts, project), screens: was?.screens || {},
   }
   const style = keepStyle(dir, slug, kd, meta)
+  if (was?.carried) k.carried = was.carried
   if (style.length) k.style = [...new Set([...(was?.style || []), ...style])].sort()
   else if (was?.style) k.style = was.style
   writeJson(join(kd, 'kit.json'), k)
-  const doc = join(kd, 'design-system.md'), first = !existsSync(doc)
-  if (first) writeFileSync(doc, kitDoc(k, kd))
+  for (const line of system.carryKits(project)) console.log(line)
+  const doc = system.kitNotes(project, name, k)
   console.log(`${was ? 'updated' : 'saved'} kit ${name}: theme.css${parts.length ? `, ${parts.join(', ')}` : ''}${Object.keys(packages).length ? `, packages ${Object.keys(packages).join(' ')}` : ''}`)
   console.log(`tracking ${plural(Object.keys(k.sources).length, 'source')}${Object.keys(k.sources).length ? `: ${Object.keys(k.sources).join(', ')}` : ' (name them with --sources, or the kit can\'t tell when it is out of date)'}`)
-  console.log(`${first ? 'fill in' : 'bring up to date'}: ${tilde(doc)}`)
+  console.log(`write down what the code can't show, in ${tilde(doc)}: the product, what each token is for, values that were invented, what the parts cover, what took rounds to match`)
 }
 
 // The picked direction's asset style guide and anchor (src/assets/style/<slug>-<letter>.md and
@@ -3020,7 +3033,7 @@ function keepStyle(dir, slug, kd, meta) {
   if (!files.length) return []
   mkdirSync(join(kd, 'style'), { recursive: true })
   for (const f of files) cpSync(join(from, f), join(kd, 'style', f))
-  console.log(`kept ${slug}/${meta.picked}'s image style: ${files.join(', ')} (in ${tilde(join(kd, 'style'))}; name them in design-system.md)`)
+  console.log(`kept ${slug}/${meta.picked}'s image style: ${files.join(', ')} (in ${tilde(join(kd, 'style'))}; name them in DESIGN.md: proto system)`)
   return files
 }
 
@@ -3083,8 +3096,7 @@ function useKit(dir, pdir, slug, { name, k, kd }, a) {
   const pkgFile = join(dir, 'package.json'), pkg = readJson(pkgFile, {})
   const want = Object.entries(k.packages || {}).filter(([p]) => !pkg.dependencies?.[p] && !pkg.devDependencies?.[p])
   if (want.length) {
-    pkg.dependencies = { ...pkg.dependencies, ...Object.fromEntries(want) }
-    writeJson(pkgFile, pkg)
+    patchPackages(dir, want)
     install(dir)
   }
   const style = (k.style || []).filter(f => existsSync(join(kd, 'style', f)))
@@ -3449,6 +3461,22 @@ const commands = {
   stack: () => { const d = detectStack(projectRoot()); console.log(`${d.stack} (${d.why})`) },
   fonts,
   kit: () => !args[0] ? kitStatus() : args[0] === 'save' ? kitSave() : args[0] === 'screen' ? kitScreen() : die(`proto kit ${args[0]}? It is proto kit, proto kit save or proto kit screen`),
+  system: () => {
+    const dir = sessionDir(), session = readSession(dir)
+    if (session) beat(dir)
+    return system.main(args, flags, {
+      project: projectRoot(), dir, session, die, compiles, lock: fn => session ? locked(dir, fn) : fn(),
+      // Packages a component needs, at the versions its project asks for: only ever into the prototype app.
+      addPackages: want => {
+        const pkg = readJson(join(dir, 'package.json'), {}), fresh = Object.entries(want).filter(([p]) => !pkg.dependencies?.[p] && !pkg.devDependencies?.[p])
+        if (!fresh.length) return false
+        console.log(`adding to the prototype app: ${fresh.map(([p, v]) => `${p}@${v}`).join(' ')}`)
+        patchPackages(dir, fresh)
+        install(dir)
+        return true
+      },
+    })
+  },
   // setup, stop, signin, signout, admin and where are about the host and this Mac, not a session: they run
   // from any folder.
   share: () => import('./share.mjs').then(m => {
