@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync,
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runsElsewhere } from '../app/project-code.mjs'
+import { planned } from './components.mjs'
 import { mergeThemes } from '../app/theme-merge.mjs'
 import { aboutComponent, appOfFile, appsOf, codeTokens, filesOf, findComponents, namesFor, themeCss, tokenFiles } from './code-design.mjs'
 import { conflicts, docComponents, entryText, frontMatter, keyOf, kitSection, mergeCatalog, splitForShare, withEntries, withoutEntry, KIT_NOTES } from './design-md.mjs'
@@ -46,7 +47,9 @@ export function designOf(project, app) {
   const paths = sharedPaths.map(path => ({ path, shared: true, canonical: canonical.has(path), base: dirname(path) }))
   if (existsSync(localDoc(project, app))) paths.push({ path: localDoc(project, app), shared: false, canonical: false, base: join(project, app) })
   const docs = paths.map(d => { const text = read(d.path) ?? ''; return { ...d, text, label: slash(relative(project, d.path)), components: docComponents(text, { base: d.base, project }) } })
-  return { app, docs, components: mergeCatalog(docs.map(d => ({ where: d.shared ? 'shared' : 'local', components: d.components }))) }
+  const sources = docs.map(d => ({ where: d.shared ? 'shared' : 'local', components: d.components }))
+  const catalog = mergeCatalog(sources), picks = planned(project, app, catalog)
+  return { app, docs, components: picks.length ? mergeCatalog([...sources, { where: 'local', components: picks }]) : catalog }
 }
 
 // The entries teammates don't have yet: not planned (its code is only here), and in no shared document.
@@ -68,7 +71,7 @@ function writeLocal(project, app, change) {
 
 /** Lists a component in the app's local document, or changes the facts it has there. A prototype's own
  *  goes in as { status: 'planned', file, from }, and as 'existing' with its real file once it is built. */
-export const record = (project, app, entry) => writeLocal(project, app, was => withEntries(was, [entry], { base: join(project, app), project }))
+export const record = (project, app, ...entries) => writeLocal(project, app, was => withEntries(was, entries, { base: join(project, app), project }))
 /** Takes a component out of the local document; false when it isn't in it. */
 export function forget(project, app, name) {
   const file = localDoc(project, app), next = withoutEntry(read(file) ?? '', name)
@@ -137,6 +140,7 @@ function componentLines(e, where) {
   return [
     `  ${e.name}${e.status === 'planned' ? ' (planned: a prototype\'s, not built yet)' : ''}${e.use ? `: ${e.use}` : ''}`,
     how ? `    ${how}` : e.how === 'copied' ? `    copied from ${e.file}${e.why ? ` (${e.why})` : ''}; the copy isn't on this machine: make it again from that file` : `    ${e.file ?? 'no file recorded'}`,
+    e.from && `    from ${e.from}`,
     e.how === 'copied' && how && `    a copy of ${e.file}${e.why ? ` (${e.why})` : ''}`,
     e.props && `    props: ${e.props}`,
   ].filter(Boolean)
@@ -158,9 +162,9 @@ function offer(project, design, many = false) {
 /** For proto up and proto add: what is known, in a line per app; nothing for a project with no UI. */
 export function designLines(project) {
   const apps = appsOf(project), pkg = json(join(project, 'package.json')), many = apps.length > 1
-  const known = apps.map(app => designOf(project, app)).filter(d => d.docs.length)
+  const known = apps.map(app => designOf(project, app)).filter(d => d.docs.length || d.components.length)
   const flag = app => many ? ` --app ${app}` : ''
-  const out = known.map(d => `design system${many || d.app ? ` of ${appName(d.app)}` : ''}: ${d.docs.map(x => x.label).join(' + ')}, ${d.components.length ? `components ${d.components.slice(0, 12).map(e => e.name).join(', ')}${d.components.length > 12 ? ` +${d.components.length - 12}` : ''}` : 'no components listed yet'}. Read it first: proto system${flag(d.app)}`)
+  const out = known.map(d => `design system${many || d.app ? ` of ${appName(d.app)}` : ''}: ${d.docs.map(x => x.label).join(' + ') || 'local picks'}, ${d.components.length ? `components ${d.components.slice(0, 12).map(e => e.name).join(', ')}${d.components.length > 12 ? ` +${d.components.length - 12}` : ''}` : 'no components listed yet'}. Read it first: proto system${flag(d.app)}`)
   const hasCode = apps[0] || Object.keys({ ...pkg?.dependencies, ...pkg?.devDependencies }).length || ['ios', 'android', 'App', 'Sources', 'lib', 'src'].some(d => existsSync(join(project, d)))
   if (hasCode) out.push(`before you build any element this product may already have (a dropdown, a button, a dialog): proto system find <element>${many ? ` --app <${apps.join('|')}>` : ''} (references/design-system.md)`)
   return out
@@ -277,7 +281,11 @@ export async function main(args, flags, ctx) {
       console.log(`build one faithful copy from its source (same look, states and props, sample data in place of the server) in\n  ${copyAt}\nthen record it: proto system add ${given} --file ${file}${apps.length > 1 ? ` --app ${app}` : ''} --use "…" --copied`)
       return
     } else entry.how = 'imported'
-    ctx.lock(() => record(project, app, entry))
+    ctx.lock(() => {
+      const prior = designOf(project, app).components.find(e => keyOf(e.name) === keyOf(given))
+      if (prior?.file === file && prior.from) entry.from = prior.from
+      record(project, app, entry)
+    })
     const e = designOf(project, app).components.find(c => keyOf(c.name) === keyOf(given)) ?? entry
     console.log(`added ${given} to ${slash(relative(project, localDoc(project, app)))}\n  ${importLine(e, { project, app }) ?? file}`)
     if (test.untested) console.log(`  not tested: ${test.untested}`)
@@ -349,7 +357,11 @@ export async function main(args, flags, ctx) {
     }
     writeFileSync(at, next)
     if (!text) return console.log(`wrote ${label}, not committed`)
-    const keep = docComponents(text, opts).filter(e => e.status === 'planned' || e.copy).map(e => e.status === 'planned' ? e : { name: e.name, copy: e.copy })
+    const sharedNames = new Set(mine.map(e => keyOf(e.name)))
+    const keep = docComponents(text, opts)
+      .filter(e => !target || sharedNames.has(keyOf(e.name)))
+      .filter(e => e.status === 'planned' || e.copy || e.from)
+      .map(e => e.status === 'planned' ? e : { name: e.name, copy: e.copy, from: e.from })
     ctx.lock(() => {
       cpSync(file, join(localDir(project, app), 'before-share.md'))
       // What wasn't shared stays: a kit's notes, planned components, where copies are, and with a
@@ -364,9 +376,10 @@ export async function main(args, flags, ctx) {
 }
 
 /** For the end of a build: the components teammates don't have yet, as one line, or null. */
-export function syncLine(project) {
+export function syncLine(project, app) {
   const apps = appsOf(project), many = apps.length > 1
-  const waiting = apps.map(app => designOf(project, app)).filter(d => unshared(d).length)
+  if (app !== undefined && !docIn(join(project, app))) return offer(project, designOf(project, app), many)
+  const waiting = (app === undefined ? apps : [app]).map(a => designOf(project, a)).filter(d => unshared(d).length)
   if (!waiting.length) return null
   const cmds = waiting.map(d => `proto system share${many && d.app ? ` --app ${d.app}` : ''}`)
   return `Offer the user once to put ${waiting.map(d => `${plural(unshared(d).length, 'component')} (${unshared(d).map(e => e.name).join(', ')})${d.app ? ` of ${d.app}` : ''}`).join(' and ')} in the repository's DESIGN.md: \`${cmds.join(' && ')}\` shows the change, \`--yes\` writes it after they agree`

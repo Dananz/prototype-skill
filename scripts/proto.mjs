@@ -34,6 +34,8 @@
 //   proto perf <slug>/<letter>[/<state>] [--drag <css>] [--click <css>] [--size <w>x<h>] [--dpr 2] [--hz <n>] [--seconds 3]
 //             frames per second at rest (or while dragging that element), how busy the main and GPU
 //             threads are, and the design's slowest functions; run it on anything that animates
+//   proto component <slug>/<letter> <Name> --file parts.tsx [--use "…"] [--app <folder>]   reuse this export when picked; --off removes it
+//   proto built <slug>/<letter> [Name=src/ui/Name.tsx …] [--app <folder>]   finish a verified Build and register its real components
 //   proto handoff <slug>/<letter>   a checklist of what that variant has, for building it into the codebase
 //   proto handoff --design <id> [--screens a,b]   building a design's screens (or the ones named), their links as navigation
 //   proto brief <slug>   the decision brief: the ask, the pick and why, the other directions, the changes
@@ -149,6 +151,7 @@ import { legacySessions, locked as lockApp, longPath, ownerOf, PROJECT_DIR, proj
 import { mergeThemes, resolveTheme } from '../app/theme-merge.mjs'
 import { importSession, untold } from './import.mjs'
 import { appsOf, tokenFiles } from './code-design.mjs'
+import { builtEntries, componentApp, declarations, declare } from './components.mjs'
 import * as system from './system.mjs'
 
 const SKILL = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -1122,6 +1125,35 @@ function pick() {
     const pending = assignmentNeeded(dir, slug, id) || buildUpNeeded(dir, slug, id)
     if (pending) console.log(pending)
   }
+}
+
+// Declarations follow the pick in meta.ts. A Build is recorded only after its real files are known.
+function components() {
+  const dir = sessionDir(), project = projectRoot(), [route, ...argsForRoute] = args
+  need(dir)
+  if (!/^[a-z0-9][a-z0-9-]*\/[A-Z]{1,2}$/.test(route)) die(`usage: proto ${cmd} <slug>/<letter> …`)
+  const { proto, variant } = target(dir, route), folder = join(dir, 'src', 'protos', proto), file = join(folder, 'meta.ts')
+  try {
+    const app = locked(dir, () => {
+      const text = readFileSync(file, 'utf8'), meta = JSON.parse(text.replace(/^[\s\S]*?export default\s*/, '').replace(/;?\s*$/, ''))
+      const rows = declarations(meta, variant), app = componentApp(project, flags.app, rows)
+      if (cmd === 'component') {
+        if (argsForRoute.length !== 1) throw Error('give one component name')
+        meta.components ??= {}
+        meta.components[variant] = declare(folder, app, rows, argsForRoute[0], flags)
+      } else {
+        const entries = builtEntries(project, app, route, rows, argsForRoute, system.designOf(project, app).components)
+        if (entries.length) system.record(project, app, ...entries)
+        meta.built = [...new Set([...(meta.built ?? []), variant])]
+      }
+      writeWhole(file, withMeta(text, meta), scratchOf(dir))
+      return app
+    })
+    if (cmd === 'component') return console.log(`${route}: ${argsForRoute[0]} ${flags.off ? 'removed' : 'available when picked, unless the catalog already has one'}`)
+    console.log(`built ${route}${argsForRoute.length ? ': ' + argsForRoute.join(', ') : ''}`)
+    const offer = system.syncLine(project, app)
+    if (offer) console.log(offer)
+  } catch (e) { die(e.message) }
 }
 
 // ---------- favorites ----------
@@ -2143,7 +2175,7 @@ function handoff() {
     `${code(`proto shoot ${route} --ref ${ref()} --as built`)}, read ${t.proto}-${t.variant}-vs-built.png and fix until the overlay shows no double edges`,
     ...states.map(x => `${x.name || x.id}, built: screenshot it to ${ref(x.id)}, then ${code(`proto shoot ${route}/${x.id} --ref ${ref(x.id)} --as built`)}`),
     'Tick each line above once the build has it, or say why it doesn\'t apply',
-    ...[system.syncLine(projectRoot())].filter(Boolean),
+    `After verification, run ${code(`proto built ${route}${declarations(meta, t.variant).map(e => ` ${e.name}=<project-file>`).join('')}`)} with the real paths of all new components. Omit components already in the product. Offer any DESIGN.md sync it prints`,
   ])
   console.log(out.join('\n'))
 }
@@ -2233,7 +2265,6 @@ const ACTIONS = {
   pick: 'done: marked in the page and now the working variant; a reply is only a note',
   unpick: 'done: the pick is off in the page; a reply is only a note',
   'more-variants': 'new variants in this prototype (the route is the prototype; count says how many): continue its letters with proto add <slug> --variants "…", each a new direction, different from the existing variants and from each other',
-  build: 'build this variant into the codebase',
   'try-it': 'add useHints for this variant only: useful demo values, steps and scenarios; preserve the working design; reply --done after checking it',
   unslop: 'run the selected polish skill on a new variant: read references/polish.md for the queued workflow',
   sketch: 'build a new variant from the layout the user sketched: read references/sketch.md, then run proto sketch <slug>/<letter> --request <batch>/<n>',
@@ -2248,7 +2279,7 @@ const ACTIONS = {
   'build-screen': 'a <Go to="<slug>"> link on this variant leads to a screen not built yet (the text names the slug): add it to the same design and flow with proto add <slug> --design <id> --variants "…" (its first option stands in until a pick), written on the design\'s shared parts, then reply --done naming it',
   'map-note': 'a note from the map about a link line or a whole flow of a design (the text says which): change the screens, links or flow the way it asks, then reply --done saying what changed',
   'add-link': 'a link drawn on the map from this screen to another (the text names the target slug): put <Go to="<slug>"> on the element the text names, else on the one it most likely belongs on, in this variant, then reply --done naming the element',
-  'build-design': 'build these screens of the design into the codebase, its links as real navigation: run proto handoff --design <id> --screens <slugs> (the text names them) for the checklist, build each screen from its route, and say which screens are still open explorations',
+  'build-design': 'build these screens of the design into the codebase, its links as real navigation: run proto handoff --design <id> --screens <slugs> (the text names them) for the checklist, build each screen from its route, finish each verified screen with proto built <slug>/<letter> and its real component files, and say which screens are still open explorations',
   intake: 'the answers to your questions: plan the directions from them (a question left to you is yours to decide; say what you picked), then reply --done',
 }
 const FAILED = {
@@ -2374,7 +2405,7 @@ function actionText(dir, c) {
     return `marked in the page and now the working variant; ${c.buildUp}${c.note ? '. Handle the note too' : ''}` + suffix
   }
   if (c.action === 'pick' && c.note && !c.done) return 'marked in the page and now the working variant; handle the note, then reply --done' + suffix
-  if (c.action === 'build' && c.picked) return 'picked in the page and now the working variant; build this variant into the codebase' + suffix
+  if (c.action === 'build') return `${c.picked ? 'picked in the page and now the working variant; ' : ''}build this variant into the codebase following references/build.md: proto handoff ${c.route}, then after verification proto built ${c.route} with the real files${c.components?.length ? ' for ' + c.components.join(', ') : ''}` + suffix
   // New variants from one variant nest under it, as their own prototype; never new letters beside it.
   if (c.action === 'more') return `new variants from this one, nested under it: proto add <new slug> --from ${c.route} --next --title "…" --variants "A:…,B:…"` + suffix
   return (ACTIONS[c.action] || '') + suffix
@@ -3452,6 +3483,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
 }
 
 const commands = {
+  component: components, built: components,
   up, add, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(!!flags.quiet), ls,
   stop: async () => { await stop(); console.log('stopped (files kept; proto up restarts it on the same link)') },
   // --project is the project's folder on every command, so the whole app is --all.
