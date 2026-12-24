@@ -70,6 +70,9 @@ export default function A() { return <main className="app min-h-full p-8"><Selec
   const page = await openPage(`${local}realparts/A`)
   try { check('dev', await page.run(LOOK), true) } finally { page.close() }
 
+  const picked = proto(['shoot', 'realparts/A', '--size', '900x600', '--click', '[data-real]', '--click', '[role=option]:nth-of-type(2)'])
+  assert(!picked.includes('nothing matches'), `an option in a popup on <body> can be clicked: ${picked}`)
+
   const file = join(project, 'realparts.html')
   proto(['share', 'file', 'realparts/1', '--out', file, '--yes'])
   const shared = await openPage(pathToFileURL(file).href)

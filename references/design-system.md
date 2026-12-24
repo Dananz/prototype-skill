@@ -29,6 +29,8 @@ monorepo); `proto system theme [--sources <file.css>]` does it any time, and aga
 Use them by name (`bg-brand`, `rounded-control`), and put the class it prints (`app`) on a design's
 root for the product's own font, text and element styles.
 
+When the brief goes through `proto plan`, list the product's own title face under `"brandFonts"`.
+
 Never `@import` the product's global stylesheet yourself: its `body`, `button` and Tailwind values
 restyle the page around the designs. Tailwind 3 names (`tailwind.config`) and native themes are not
 read into the theme: copy the values you need into `@theme`, with their source in a comment.
@@ -46,7 +48,8 @@ For each element a design needs, before writing any markup for it:
    It loads the component in the prototype app, adds packages the project declares but hasn't
    installed, and prints the import line. `--use` says when to pick it; `--props` replaces the props it read.
 3. Use that import in the variant, with sample data, and check with `proto shoot <route> --click "<css>"`
-   that it looks and opens right. Style it only through its own props.
+   that it looks and opens right (`--click` also reaches a popup it opens on `<body>`; for a phone's open
+   popup add `--size 390x844`). Style it only through its own props.
 4. Nothing found: build the element in the product's own look.
 
 Add only what the design uses. Don't fill the catalog by scanning the project.

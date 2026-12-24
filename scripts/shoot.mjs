@@ -325,7 +325,7 @@ try {
   const sleep = ms => new Promise(r => setTimeout(r, ms))
   const inPage = sessionId => expression => send('Runtime.evaluate', { expression, returnByValue: true }, sessionId).then(r => r.result?.value)
   // A --click reaches inside the stage, and the copy picker's list of a line's options.
-  const clickIn = sel => `(() => { const el = document.querySelector('[data-layers]').querySelector(${JSON.stringify(sel)}) ?? document.querySelector('[data-copy-list]')?.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el })()`
+  const clickIn = sel => `(() => { const el = window.__protoPortals.findIn(document.querySelector('[data-layers]'), ${JSON.stringify(sel)}) ?? document.querySelector('[data-copy-list]')?.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el })()`
   // Smart post-click settle: waits two frames, then until non-looping transitions/animations finish (capped at 400 ms).
   const settleClick = sessionId => send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
     const frame = () => new Promise(r => requestAnimationFrame(r)), end = performance.now() + 400

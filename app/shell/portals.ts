@@ -40,10 +40,18 @@ export function animationsOf(host: HTMLElement): Animation[] {
   return out.length ? [...own, ...out] : own
 }
 
+/** An element of a design by its selector: in its host, else in what it opened on <body> (a product's own
+ *  Select opens its options there), the last opened first. A selector that isn't one finds nothing. */
+export function findIn(host: Element, sel: string): HTMLElement | null {
+  const opened = () => [...host.ownerDocument.body.children].filter(c => portaled(c)).reverse()
+  const at = (r: Element) => r.matches(sel) ? r : r.querySelector(sel)
+  try { return (host.querySelector(sel) ?? opened().map(at).find(Boolean) ?? null) as HTMLElement | null } catch { return null }
+}
+
 // A design in a device view's frame (view/frame.ts) is another window's, with its own shell root and
 // box: what is a portal there is that page's to say. Each page offers its two answers on its window.
-type Portals = { portaled: typeof portaled; animationsOf: typeof animationsOf }
-;(window as unknown as { __protoPortals: Portals }).__protoPortals = { portaled, animationsOf }
+type Portals = { portaled: typeof portaled; animationsOf: typeof animationsOf; findIn: typeof findIn }
+;(window as unknown as { __protoPortals: Portals }).__protoPortals = { portaled, animationsOf, findIn }
 function theirs(n: Node | null) {
   const d = n?.ownerDocument
   if (!d || d === document) return null

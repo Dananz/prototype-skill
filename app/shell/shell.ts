@@ -31,7 +31,7 @@ import { createMotion } from './motion/index'
 import { motion } from './motion/registry'
 import type { Action } from './comments/types'
 import { tabIcon } from './favicon'
-import { setShellRoot, uiBox } from './portals'
+import { findIn, setShellRoot, uiBox } from './portals'
 import { observePreviewDrawers } from './preview-drawers'
 import { installTips } from './tip'
 import { installHotspots } from './hotspots'
@@ -192,12 +192,12 @@ function press(el: Element) {
   el.dispatchEvent(new MouseEvent('mouseup', o))
   el.dispatchEvent(new MouseEvent('click', o))
 }
-/** Clicks each selector inside the host; returns the first one that matched nothing. */
+/** Clicks each selector inside the host, or in a popup it opened on <body>; returns the first one that matched nothing. */
 async function replay(host: HTMLElement, steps: string[], alive: () => boolean, each?: (el: Element) => Promise<void>) {
   if (!await until(() => host.firstElementChild, 3000)) return steps[0] ?? null
   await frame(); await frame()
   for (const sel of steps) {
-    const el = await until(() => host.querySelector(sel), 1500)
+    const el = await until(() => findIn(host, sel), 1500)
     if (!alive()) return null
     if (!el) return sel
     if (each) await each(el)
