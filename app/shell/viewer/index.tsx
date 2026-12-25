@@ -408,7 +408,7 @@ function Viewer({ protos, newer, designs }: { protos: Proto[]; newer: Flag; desi
             {full && <Full screen={cur} phone={proto.kind === 'phone' ? proto.screen : null} device={device} dark={dark} closing={closing} onClosed={closed}
               report={(z, fit) => setShown(s => (s.z === z && s.fit === fit ? s : { z, fit }))} row={row} setReach={setReach} />}
           </>
-          : <Phone screens={screens} i={i} go={go} step={step} root={root} row={row} />}
+          : <Phone key={proto.id} screens={screens} i={i} go={go} step={step} root={root} row={row} screen={proto.kind === 'phone' ? proto.screen : null} />}
       </div>
       <Bar screens={screens} i={i} go={go} step={step} store={store} api={api} root={root} back={back} wide={wide} row={row} here={here} barRef={bar}
         full={full && !closing ? { device, set: patch, shown: shown.z, phone: proto.kind === 'phone', menu, setMenu } : null} />

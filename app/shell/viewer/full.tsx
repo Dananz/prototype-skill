@@ -29,7 +29,7 @@ const PAD = 24 // the desk around the device at Fit
 
 // The owner's phone (shell.ts PHONE, its bezel and island in shell.css), and a tablet in the same
 // materials: a dark bezel, the thin metal edge, the shadow.
-const PHONE = 'proto-phone shrink-0 border-[10px] bg-white text-zinc-900 dark:bg-black dark:text-white'
+export const PHONE = 'proto-phone shrink-0 border-[10px] bg-white text-zinc-900 dark:bg-black dark:text-white'
 const TABLET = 'relative shrink-0 rounded-[36px] border-[14px] border-[#09090b] bg-white shadow-[0_0_0_1px_#66666b,0_0_0_3px_#303034,0_0_0_4px_#77777c,0_0_0_5px_#29292c,0_18px_36px_-12px_rgb(0_0_0/.4)] dark:bg-black'
 const SHEET = 'relative shrink-0 overflow-hidden rounded-[10px] bg-white shadow-[0_18px_44px_-18px_rgb(0_0_0/.35)] ring-1 ring-black/[.08] dark:bg-zinc-950 dark:ring-white/[.12]'
 const BEZEL: Record<Size, number> = { phone: 10, tablet: 14, desktop: 0 }

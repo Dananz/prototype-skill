@@ -8,7 +8,8 @@ this Mac). It opens in a read-only viewer, a desk of the shared designs with zoo
 view. Publish only when the user asks for a link.
 
 Viewers can switch designs with the left and right arrow keys or the named design list, on the
-desk, in full view and on a phone. Arrows follow the interface's reading direction and leave
+desk, in full view and on a phone. On a phone, a phone prototype is drawn in
+its phone at its own `--screen` size, zoomed to fit, as in the session. Arrows follow the interface's reading direction and leave
 text fields and the design's own controls alone. Each screen has its own address, `#/<prototype>/<variant>`
 after the link (`https://<id>.prtype.dev/#/checkout/B`): the address bar always names the screen in
 view, so it can be copied and sent, and opening it starts on that screen, full size on a wide screen. The header's language button offers English,
