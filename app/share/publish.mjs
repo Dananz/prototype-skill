@@ -36,13 +36,18 @@ export const titleOf = (scope, protos, session) => {
 }
 export const describe = scope => scope.protos.map(p => `${p.id} (${p.variants.length} variant${p.variants.length === 1 ? '' : 's'})`).join(', ')
 
-/** What the review found, for a person to read: blocks stop the share, notes need their yes. */
+/**
+ * What the review found, for a person to read: blocks stop the share. notes need the yes of whoever
+ * runs `proto share`; the page's own press is that yes, and it says what it needs to from found (each
+ * note with its code) once the link is made.
+ */
 export function reviewOf(built) {
   const { block, warn } = built.review
   return {
     sizeMiB: Math.round(built.gzBytes / MiB * 10) / 10,
     block: block.map(b => ({ message: b.message, ...(b.where ? { where: b.where } : {}) })),
     notes: [...warn.map(w => w.message), ...built.warnings],
+    found: [...warn.map(w => ({ code: w.code, message: w.message, ...(w.where ? { where: w.where } : {}) })), ...built.warnings.map(message => ({ code: 'build', message }))],
   }
 }
 
@@ -162,6 +167,7 @@ async function built({ sessionDir, scope, info, yes, notes = [] }) {
   try { b = await buildShare({ sessionDir, scope, info }) } catch (e) { src.drop(); throw e }
   const review = reviewOf(b)
   review.notes.push(...notes)
+  review.found.push(...notes.map(message => ({ code: 'session', message })))
   const stop = review.block.length ? { ok: false, blocked: true, review } : review.notes.length && !yes ? { ok: false, needsYes: true, review } : null
   if (stop) src.drop()
   return { b, review, stop, src }

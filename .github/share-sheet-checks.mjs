@@ -165,19 +165,19 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   await waitFor(page, '[...document.querySelectorAll("[data-link-strip-item] [data-link-preview] canvas")].filter(c=>c.classList.contains("opacity-100")&&c.width).length===2', 'strip: not every picked variant is pictured', 60_000)
   await shot(page, 'sheet-new-desktop-light')
 
-  // 3. Create link: the review (when there is something to say), then the link with Copy, Open and its QR.
+  // 3. Create link: one press, then the link with Copy, Open and its QR, and what may go wrong for its viewers.
   await click(page, '[data-link-create]')
-  await waitFor(page, '!!document.querySelector("[data-link-url]") || !!document.querySelector("[data-link-anyway]") || !!document.querySelector("[data-link-error]")', 'create: nothing came back', 300_000)
-  if (await page.run('!!document.querySelector("[data-link-anyway]")')) {
-    await shot(page, 'sheet-review-desktop-light')
+  await waitFor(page, '!!document.querySelector("[data-link-url]") || !!document.querySelector("[data-link-review]") || !!document.querySelector("[data-link-error]")', 'create: nothing came back', 300_000)
+  assert(await page.run('document.querySelector("[data-link-trouble]")?.textContent.includes("/fonts/Smoke-Regular.woff2")'), 'create: the font that will not load is not said with the link')
+  {
     // Ask Claude to fix this: the owner's words and the findings reach the inbox as a share-fix
-    // request on the variant the link opens on; the box says it was sent and Create link anyway stays.
+    // request on the variant the link opens on; the box says it was sent and the link stays.
     const inNew = () => existsSync(join(inboxDir, 'new')) ? readdirSync(join(inboxDir, 'new')).filter(b => !batchesBefore.has(b) && !b.startsWith('.')) : []
     const had = new Set(inNew())
     await click(page, '[data-link-ask]')
     await waitFor(page, '!!document.querySelector("[data-link-ask-box] textarea")', 'ask: no box for the words')
     await type(page, '[data-link-ask-box] textarea', 'Use a hosted font, not uploaded files')
-    await shot(page, 'sheet-review-ask-desktop-light')
+    await shot(page, 'sheet-made-ask-desktop-light')
     await click(page, '[data-link-ask-send]')
     await waitFor(page, '!!document.querySelector("[data-link-asked]")', `ask: not sent (${await page.run('document.querySelector("[data-link-ask-box] [role=alert]")?.textContent||""')})`)
     const fix = await until(() => inNew().find(b => !had.has(b)), 15_000)
@@ -185,9 +185,8 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
     const c = JSON.parse(readFileSync(join(inboxDir, 'new', fix, 'batch.json'), 'utf8')).comments[0]
     assert(c.action === 'share-fix' && c.route === 'share-link/A' && c.text.includes('Use a hosted font') && c.text.includes('The share review found:\n- '), `ask: the batch is ${JSON.stringify(c).slice(0, 300)}`)
     rmSync(join(inboxDir, 'new', fix), { recursive: true, force: true })
-    await shot(page, 'sheet-review-asked-desktop-light')
-    await click(page, '[data-link-anyway]')
-  } else console.log('share sheet: no review on this share, so Ask Claude to fix this was not checked')
+    await shot(page, 'sheet-made-asked-desktop-light')
+  }
   await waitFor(page, '!!document.querySelector("[data-link-url]")', `create: no link (${await page.run('document.querySelector("[data-link-error]")?.textContent||""')})`, 300_000)
   const link = await page.run('document.querySelector("[data-link-url]").value')
   assert(/^http:\/\/127\.0\.0\.1:\d+\/s\/\w+\/$|^http:\/\/\w+\.localhost:\d+\/$/.test(link), `create: the link is ${link}`)
@@ -231,8 +230,6 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   await waitFor(page, `!!document.querySelector('[data-link-row="${id}"] [data-link-changed]')`, 'Your links: Changed since shared is not shown after an edit')
   await shot(page, 'sheet-links-desktop-light')
   await click(page, `[data-link-row="${id}"] [data-link-update]`)
-  await waitFor(page, `!!document.querySelector('[data-link-row="${id}"] [data-link-anyway]') || (document.querySelector('[data-link-row="${id}"]')?.dataset.version==='2')`, 'update: nothing came back', 300_000)
-  await click(page, `[data-link-row="${id}"] [data-link-anyway]`)
   await waitFor(page, `document.querySelector('[data-link-row="${id}"]')?.dataset.version==='2' && !document.querySelector('[data-link-row="${id}"] [data-link-changed]')`, 'update: the row is not at v2', 300_000)
   assert(JSON.parse(readFileSync(sharesFile, 'utf8')).find(s => s.id === id)?.version === 2, 'update: shares.json is not at v2')
 

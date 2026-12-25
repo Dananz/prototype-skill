@@ -161,15 +161,20 @@ A share is reviewed before anything leaves:
 
 - **Blocked** (exit 1): something that looks like a secret (a key or token), or a path on this Mac.
   Remove it from the prototype and share again.
-- **Warnings** (exit 2, "Run again with --yes to publish"): code copied from the project, a
+- **Warnings** (`proto share` exits 2, "Run again with --yes to publish"): code copied from the project, a
   Current variant (real screens), URLs the page loads from elsewhere (or from `localhost` and the
   tailnet, which won't load for viewers), a share over 5 MiB. Read them to the user; run again
   with `--yes` only on their word.
 
-In the page, the review box (blocked or warnings) also offers **Ask Claude to fix this**: the user
+In the page, the user's own press is that yes, so only a block stops it. Once the link is made, the
+page says viewers can read its code (when it holds the project's own) and what may go wrong for them
+(something that won't load, a heavy page, a build warning); real screens go unsaid, as the sheet
+pictures them. An update says only what may go wrong.
+
+A block, and a note about what may go wrong, also offers **Ask Claude to fix this**: the user
 writes what to change, and it reaches `proto inbox` as an `action: share-fix` request with the
 findings quoted. Fix the prototype (never the review), check it with `proto share file`, reply
-`--done`; the user makes the link again.
+`--done`; the user makes the link again, or updates the one already made.
 
 A local host that is down is started again. An online host is never started: if it doesn't answer
 `/_health` within 5 s the command says so. A host that needs a newer skill says
