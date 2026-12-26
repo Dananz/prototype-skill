@@ -8,4 +8,6 @@ Where the brief leaves an axis free, do **not** spend that freedom on AI default
 
 Put each direction's complete plan directly in `<session-dir>/.proto/briefs/<slug>.json` (`{ facts, script, directions: { A: { name, concept, display, body, surface, ink, accent, signature }, … } }`) and run `proto plan <slug>`. Make sure each direction takes **one real aesthetic risk** from the subject's world and varies structure, alignment (left, centered, or justified when appropriate), and interaction—not just color. (No separate `<slug>-<letter>.md` wireframe files needed.)
 
+**Review the plan before writing the brief file or any code.** For each direction, ask what you would design for a similar brief about the same subject. If the concept, display face or palette is the first one you would reach for there too, replace that part with a choice only this brief leads to. Keep anything the brief, the brand or an existing design system fixes. A replacement must still help people do the page's main job, not just look different.
+
 Pick the risk first and use this list for calibration. Avoiding these defaults alone can still leave a generic plan.
