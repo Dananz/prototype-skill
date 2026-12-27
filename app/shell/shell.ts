@@ -143,6 +143,7 @@ type Status = { lastEdit: number; edits?: Record<string, number>; keep: boolean;
   conversations?: Record<string, string> }
 
 const PHONE = 'proto-phone shrink-0 border-[10px] bg-white text-zinc-900 dark:bg-black dark:text-white'
+const CARD_CLS = 'absolute z-30 w-[17.5rem] max-w-[calc(100vw-1rem)] space-y-1 rounded-3xl bg-white/95 p-1.5 text-[14px] text-zinc-900 shadow-xl shadow-black/15 ring-1 ring-black/[.08] backdrop-blur dark:bg-zinc-800/95 dark:text-white dark:shadow-black/20 dark:ring-white/10'
 // The phone scale: Fit (0) or a percentage. The menu offers these in a row and a slider for
 // anything between, which lands on one of them within two points.
 const SCALES = [0, 50, 75, 100]
@@ -655,7 +656,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         <div data-comments class="pointer-events-none absolute inset-0 z-[16] has-[[data-composer]]:z-[25]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px);bottom:${stageInset}"></div>
         <div data-island-host class="pointer-events-none absolute inset-0 z-[17]" style="inset-inline-start:var(--strip-w,0px);inset-inline-end:var(--hw,0px)"></div>
         <div data-strip data-tip-side hidden class="absolute start-3 top-3 z-[20]"></div>
-        <div data-zoom-pill hidden class="absolute bottom-4 z-[21]" style="inset-inline-end:calc(var(--hw,0px) + 1rem)"></div>
+        <div data-zoom-pill hidden class="absolute bottom-4 z-[21] text-xs" style="inset-inline-end:calc(var(--hw,0px) + 1rem)">
+          <button type="button" data-zoom-toggle aria-expanded="false" aria-controls="zoom-options" class="relative z-40 flex h-11 w-[4.5rem] items-center justify-center gap-1 rounded-full bg-white font-medium text-zinc-600 shadow-xl shadow-black/15 ring-1 ring-black/[.08] hover:text-zinc-900 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-white/10 dark:hover:text-white">
+            <span data-zoom-pct dir="ltr" class="tabular-nums"></span>${ic('caret-up', 'size-3 opacity-70 transition-transform motion-reduce:transition-none')}
+          </button>
+          <div data-zoom-more id="zoom-options" role="group" aria-label="${t('Zoom')}" hidden class="${CARD_CLS} end-0 bottom-full mb-2"></div>
+        </div>
         <div data-motion-dock class="absolute start-0 z-[18]" style="inset-inline-end:var(--hw,0px);bottom:var(--pill-h,0px)"></div>
         <div data-copy-bar class="absolute start-0 z-[14]" style="inset-inline-end:var(--hw,0px);bottom:calc(var(--pill-h,0px) + var(--dock-h,0px))"></div>
         <div data-copy-sheet class="pointer-events-none absolute inset-0 z-[19] overflow-hidden" style="inset-inline-end:var(--hw,0px);bottom:var(--pill-h,0px)"></div>
@@ -888,29 +894,60 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // On a wide desk the gallery fills the window, under the bar, the strip, the sidebar and the island; it
   // is told the clear part of it (the stage), which it keeps its cards to.
   const deskMq = matchMedia('(min-width: 1024px)')
-  // The zoom pill (tree mode, a wide page): its zoom only, and on hover the layouts, Fit and −/+. It
-  // drives the layout's zoom. The gallery has nothing to zoom: no pill over it.
+  deskMq.addEventListener('change', () => { if (treeOn && !framed) render() })
   /** The tree's sidebar is on screen, so the open variant's states sit at its foot instead of in the strip. */
   const dockHome = () => st.side && wide()
   const zoomPillOn = () => !catalogId() && treeOn && !framed && deskMq.matches && !st.focus && st.place.view === 'variant' && !chosenHere()
-  let zoomKey = ''
+  // Keep the percentage under the pointer as the card opens. Hover previews it, clicking the
+  // percentage holds it open for repeated adjustments, including on a touch screen.
+  const zoomPill = root.querySelector<HTMLElement>('[data-zoom-pill]')!
+  const zoomToggle = zoomPill.querySelector<HTMLButtonElement>('[data-zoom-toggle]')!
+  const zoomMore = zoomPill.querySelector<HTMLElement>('[data-zoom-more]')!
+  const zoomPct = zoomToggle.querySelector<HTMLElement>('[data-zoom-pct]')!
+  let zoomKey = '', zoomLeave = 0
+  function showZoom(mode: 'hover' | 'held' | 'closed') {
+    clearTimeout(zoomLeave)
+    zoomMore.hidden = mode === 'closed'
+    zoomPill.toggleAttribute('data-held', mode === 'held')
+    zoomToggle.setAttribute('aria-expanded', String(!zoomMore.hidden))
+  }
+  function closeZoom() {
+    if (!zoomMore.hidden) showZoom('closed')
+  }
+  function escapeZoom(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || zoomMore.hidden) return false
+    e.preventDefault()
+    if (zoomMore.contains(document.activeElement)) zoomToggle.focus()
+    closeZoom()
+    return true
+  }
+  zoomPill.addEventListener('pointerenter', e => {
+    clearTimeout(zoomLeave)
+    if (zoomMore.hidden && e.pointerType === 'mouse' && !e.buttons) showZoom('hover')
+  })
+  zoomPill.addEventListener('pointerleave', () => {
+    if (!zoomPill.hasAttribute('data-held')) zoomLeave = window.setTimeout(closeZoom, 250)
+  })
+  zoomToggle.addEventListener('click', () => showZoom(zoomPill.hasAttribute('data-held') ? 'closed' : 'held'))
+  zoomMore.addEventListener('pointerdown', () => showZoom('held'))
+  zoomMore.addEventListener('focusin', () => showZoom('held'))
+  zoomPill.addEventListener('focusout', e => { if (e.relatedTarget && !zoomPill.contains(e.relatedTarget as Node)) closeZoom() })
+  listen(document, 'pointerdown', e => { if (!zoomMore.hidden && !zoomPill.contains(e.target as Node)) closeZoom() }, true)
+  frameClicks.add(closeZoom)
   function paintZoom() {
-    const el = root.querySelector<HTMLElement>('[data-zoom-pill]')
-    if (!el) return
-    const on = zoomPillOn()
-    el.hidden = !on
-    if (!on) { el.innerHTML = ''; zoomKey = ''; return }
-    const inScreen = st.place.view === 'variant', pct = pillPct()
-    const key = JSON.stringify([inScreen, viewOk(), shownSize(), st.view.land, document.documentElement.lang])
-    if (key === zoomKey && el.firstElementChild) { el.querySelector('[data-zoom-pct]')!.textContent = pct; return }
-    zoomKey = key
-    const btn = 'grid size-8 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-900/5 aria-pressed:bg-zinc-900/[.07] aria-pressed:text-zinc-900 dark:text-zinc-300 dark:hover:bg-white/10 dark:aria-pressed:bg-white/10 dark:aria-pressed:text-white'
-    const sizes = inScreen && viewOk() ? ORDER.map(z => { const land = z !== 'desktop' && st.view.land, d = dims(z, land); return `<button type="button" data-act="size:${z}" data-shoot="pill-size-${z}" aria-pressed="${shownSize() === z}" aria-label="${SIZES[z].name}" title="${SIZES[z].name} · ${d.w} × ${d.h}" class="${btn}">${ic(sizeIcon(z, land))}</button>` }).join('') + '<span class="mx-1 h-5 w-px shrink-0 bg-black/[.08] dark:bg-white/10"></span>' : ''
-    // The comments island's height, corners and shadow, and it widens with the island's easing (its
-    // buttons pop in after one another: shell.css).
-    el.innerHTML = `<div class="group flex items-center rounded-full bg-white p-1.5 text-[12px] text-zinc-900 shadow-[0_18px_44px_-14px_rgb(0_0_0/.35)] ring-1 ring-black/[.08] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/10">
-      <div data-zoom-more class="flex max-w-0 items-center gap-0.5 overflow-hidden opacity-0 transition-[max-width,opacity] duration-200 ease-in group-hover:max-w-[40rem] group-hover:opacity-100 group-hover:duration-500 group-hover:ease-[cubic-bezier(.2,.9,.25,1.1)] group-focus-within:max-w-[40rem] group-focus-within:opacity-100 group-focus-within:duration-500 group-focus-within:ease-[cubic-bezier(.2,.9,.25,1.1)] motion-reduce:transition-none">${sizes}<button type="button" data-act="zoom:fit" data-zoom-fit aria-label="${t('Center the design')}" title="${t('Center the design')} · 0" class="${btn}">${ic('center')}</button><button type="button" data-act="zoom:out" data-zoom-step="out" aria-label="${t('Zoom out')}" title="${t('Zoom out')} (-)" class="${btn}">${ic('zoom-out', 'size-3.5')}</button><button type="button" data-act="zoom:in" data-zoom-step="in" aria-label="${t('Zoom in')}" title="${t('Zoom in')} (+)" class="${btn}">${ic('zoom-in', 'size-3.5')}</button></div>
-      <span data-zoom-pct class="grid h-8 min-w-12 place-items-center px-2 tabular-nums text-zinc-500 dark:text-zinc-400">${pct}</span></div>`
+    const p = cur()
+    zoomPill.hidden = !zoomPillOn() || !p
+    if (zoomPill.hidden || !p) {
+      if (zoomKey) { closeZoom(); zoomMore.replaceChildren(); zoomKey = '' }
+      return
+    }
+    const key = JSON.stringify([p.id, p.kind, viewOk(), frameOn(), shownSize(), st.view.land, document.documentElement.lang])
+    if (key !== zoomKey) {
+      zoomKey = key
+      const active = zoomMore.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act : null
+      zoomMore.innerHTML = layoutRows(p, true) + scaleSlider('pill')
+      if (active) (zoomMore.querySelector<HTMLElement>(`[data-act="${active}"]`) ?? zoomToggle).focus({ preventScroll: true })
+    }
   }
   // An exploration's own page (/slug) in tree mode is the gallery, that exploration's card open.
   let widenedAt = ''
@@ -1122,13 +1159,25 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const scaleRange = () => (frameOn() ? [ZOOM_MIN, ZOOM_MAX] : [SCALE_MIN, SCALE_MAX])
   const rangeAt = (v: number) => { const [lo, hi] = scaleRange(); return ((v - lo) / (hi - lo)) * 100 }
   const scaleLabel = () => (scaleNow() ? `${Math.round(scaleNow())}%` : t('Fit'))
-  // The zoom pill says the size the device view really is, fitted too (view/index.tsx tells it).
+  // The percentage and slider follow the actual fitted size. Fit itself stays selected.
   let viewPct = 0
-  const pillPct = () => (!scaleNow() && frameOn() && viewPct ? `${viewPct}%` : scaleLabel())
+  function zoomValue() {
+    return Math.round(scaleNow() || (frameOn() ? viewPct : scaleShown(null)) || 50)
+  }
+  function syncZoom() {
+    if (zoomPill.hidden) return
+    const value = zoomValue()
+    if (zoomPct.textContent !== `${value}%`) zoomPct.textContent = `${value}%`
+    zoomToggle.setAttribute('aria-label', `${viewOk() ? t('Layout and zoom') : t('Zoom')}, ${value}%`)
+    const range = zoomMore.querySelector<HTMLInputElement>('[data-scale-range]')
+    if (range && range.valueAsNumber !== value) {
+      range.value = String(value)
+      range.style.setProperty('--p', `${rangeAt(value)}%`)
+    }
+  }
   addEventListener('proto:view-zoom', e => {
     viewPct = (e as CustomEvent<number>).detail
-    const el = root.querySelector('[data-zoom-pct]')
-    if (el) el.textContent = pillPct()
+    syncZoom()
   })
   function setScale(v: number) {
     // Fit chosen here also puts a device that was dragged away back in the middle.
@@ -1511,6 +1560,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       inner.style.left = inner.style.top = framed ? '0' : ''
     }
     if (layer) fitBox(layer.el)
+    if (!zoomPill.hidden && cur()?.kind === 'phone' && !st.scale) syncZoom()
   }
   // A phone prototype's placard: its own small root, one per frame on the page.
   const placardRoots = new WeakMap<HTMLElement, Root>()
@@ -1536,6 +1586,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     remember('proto-phone-turn', JSON.stringify(phoneTurned))
     st.scale = 0
     pickPhoneDevice(phoneChoice)
+    syncScale()
     const label = phoneLand(proto) ? t('Turn upright') : t('Turn on its side')
     for (const b of root.querySelectorAll<HTMLElement>('[data-phone-turn]')) { b.setAttribute('aria-label', label); b.title = label }
   }
@@ -1796,10 +1847,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const from = many ? Math.min(Math.max(0, at - 2), vs.length - 5) : 0
     const shown = many ? vs.slice(from, from + 5) : vs
     const phones = p?.kind === 'phone' && view !== 'session'
-    const scaleStep = (d: number, icon: string, label: string) => `<button data-act="scalestep:${d}" aria-label="${label}" title="${label}" class="grid size-10 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white">${ic(icon)}</button>`
-    const sc = scaleNow(), [scLo, scHi] = scaleRange()
+    const sc = scaleNow()
     const scaleMenu = `<div class="space-y-1.5 p-2"><div class="flex gap-0.5 rounded-lg bg-zinc-900/[.04] p-0.5 dark:bg-white/[.06]">${SCALES.map(s => `<button data-act="scale:${s}" data-scale-seg="${s}" aria-pressed="${sc === s}" class="${segCls(sc === s)}">${s ? s + '%' : t('Fit')}</button>`).join('')}</div>
-      <div class="flex items-center">${scaleStep(-5, 'minus', t('Smaller'))}<input data-scale-range type="range" min="${scLo}" max="${scHi}" step="1" value="${sc || 50}" aria-label="${frameOn() ? t('Zoom') : t('Phone scale')}" class="${RANGE} ${sc ? '' : 'opacity-40'}" style="--p:${rangeAt(sc || 50)}%">${scaleStep(5, 'plus', t('Bigger'))}</div></div>`
+      ${scaleSlider('bar')}</div>`
 
     // Back to Fit, in the middle, in one click: the zoom and wherever the design was dragged, undone (Mod+0).
     // It is the end of the layout button, one control with it.
@@ -2295,7 +2345,6 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // anything in it folds it back. Turning it around halfway plays the running animation back from where it is.
   // The card follows the page's light or dark, like the bar it opens from.
   const DARK_SEG = (on: boolean) => `h-9 min-w-0 flex-1 rounded-full text-xs font-medium tabular-nums ${on ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-black/[.06] dark:ring-0' : 'text-zinc-600 hover:bg-zinc-900/5 dark:text-white/70 dark:hover:bg-white/10'}`
-  const CARD_CLS = 'absolute z-30 w-[17.5rem] max-w-[calc(100vw-1rem)] space-y-1 rounded-3xl bg-white/95 p-1.5 text-[14px] text-zinc-900 shadow-xl shadow-black/15 ring-1 ring-black/[.08] backdrop-blur dark:bg-zinc-800/95 dark:text-white dark:shadow-black/20 dark:ring-white/10'
   const menuRow = (o: { act: string; shoot: string; icon: string; label: string; detail?: string; on?: boolean; tint?: string }) =>
     `<button data-act="${o.act}" data-shoot="${o.shoot}" aria-pressed="${!!o.on}" class="flex h-11 w-full items-center gap-2 rounded-[18px] px-3 text-start hover:bg-zinc-900/5 active:bg-zinc-900/5 dark:hover:bg-white/10 dark:active:bg-white/10 ${o.on ? 'bg-zinc-900/[.05] dark:bg-white/[.08]' : ''}">
       <span class="grid size-6 shrink-0 place-items-center rounded-full ${o.on ? 'bg-proto-primary text-proto-primary-fg' : o.tint ?? 'text-zinc-600 dark:text-white/70'}">${ic(o.icon, 'size-[18px]')}</span>
@@ -2306,6 +2355,34 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const menuSegs = (label: string, segs: string, after = '') =>
     `<div class="flex items-center gap-1 ps-3"><span class="w-14 shrink-0 text-xs text-zinc-500 dark:text-white/50">${label}</span><div class="flex min-w-0 flex-1 gap-0.5 rounded-full bg-zinc-900/[.05] p-0.5 dark:bg-white/[.06]">${segs}</div>${after}</div>`
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+  function scaleSlider(where: 'bar' | 'pill') {
+    const inPill = where === 'pill'
+    const [lo, hi] = scaleRange(), sc = scaleNow()
+    const step = (up: boolean) => {
+      const d = (up ? 1 : -1) * (inPill ? 10 : 5)
+      const label = inPill ? (up ? t('Zoom in') : t('Zoom out')) : (up ? t('Bigger') : t('Smaller'))
+      const icon = inPill ? (up ? 'zoom-in' : 'zoom-out') : (up ? 'plus' : 'minus')
+      return `<button data-act="scalestep:${d}" aria-label="${label}" title="${label}" class="grid size-10 shrink-0 place-items-center ${inPill ? 'rounded-full dark:text-zinc-300' : 'rounded-lg'} text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:hover:bg-white/10 dark:hover:text-white">${ic(icon)}</button>`
+    }
+    return `<div class="flex items-center">${step(false)}<input data-scale-range type="range" min="${lo}" max="${hi}" step="1" value="${sc || 50}" aria-label="${frameOn() ? t('Zoom') : t('Phone scale')}" class="${RANGE} ${sc || inPill ? '' : 'opacity-40'}" style="--p:${rangeAt(sc || 50)}%">${step(true)}</div>`
+  }
+  // Both the mobile menu and desktop zoom pill use these same layout, scale and rotation controls.
+  function layoutRows(p: Proto, desktop = false) {
+    const layout = viewOk() ? menuSegs(t('Layout'), ORDER.map(s => {
+      const selected = shownSize() === s, land = s !== 'desktop' && st.view.land, d = dims(s, land)
+      const title = desktop ? `title="${SIZES[s].name} · ${d.w} × ${d.h}"` : ''
+      return `<button data-act="size:${s}:card" data-shoot="${desktop ? 'pill-' : ''}size-${s}" aria-label="${SIZES[s].name}" ${title} aria-pressed="${selected}" class="grid place-items-center ${DARK_SEG(selected)}">${ic(sizeIcon(s, land), 'size-[18px]')}</button>`
+    }).join(''), viewOn() && st.view.size !== 'desktop' ? `<button data-act="turn" data-shoot="turn" aria-label="${st.view.land ? t('Turn upright') : t('Turn on its side')}" class="grid size-10 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white">${ic('rotate', 'size-5')}</button>` : '') : ''
+    // A phone prototype turns upright or on its side here too: on a phone the placard above it is hidden.
+    const phoneTurn = p.kind === 'phone' && !frameOn() && st.place.view !== 'session'
+      ? `<button data-act="turn" data-shoot="phone-turn" data-phone-turn aria-label="${phoneLand(p) ? t('Turn upright') : t('Turn on its side')}" title="${phoneLand(p) ? t('Turn upright') : t('Turn on its side')}" class="grid size-10 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white">${ic('phone-rotate', 'size-5')}</button>` : ''
+    const segs = SCALES.map(s => `<button data-act="scale:${s}" data-scale-seg="${s}" data-dark aria-pressed="${scaleNow() === s}" class="${DARK_SEG(scaleNow() === s)}">${s ? s + '%' : t('Fit')}</button>`).join('')
+    // With the phone's turn beside it, the row drops its word so the sizes keep their room.
+    const scale = phoneTurn
+      ? `<div class="flex items-center gap-1 ps-1"><div role="group" aria-label="${t('Scale')}" class="flex min-w-0 flex-1 gap-0.5 rounded-full bg-zinc-900/[.05] p-0.5 dark:bg-white/[.06]">${segs}</div>${phoneTurn}</div>`
+      : p.kind === 'phone' || frameOn() ? menuSegs(frameOn() ? t('Zoom') : t('Scale'), segs) : ''
+    return layout + scale
+  }
   // The pill's layout button opens the same card with its layout and zoom only.
   let cardKind: 'menu' | 'layout' = 'menu'
   function cardHtml() {
@@ -2331,18 +2408,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       canReplay() ? menuTool({ act: 'replay', shoot: 'replay', icon: 'replay', label: t('Replay') }) : '',
       st.place.view === 'variant' ? menuTool({ act: 'focus', shoot: 'focus', icon: 'grow', label: t('Focus mode') }) : '',
     ].join('')
-    const layout = viewOk() ? menuSegs(t('Layout'), ORDER.map(s => `<button data-act="size:${s}:card" data-shoot="size-${s}" aria-label="${SIZES[s].name}" aria-pressed="${shownSize() === s}" class="grid place-items-center ${DARK_SEG(shownSize() === s)}">${ic(sizeIcon(s, s === 'tablet' && st.view.land), 'size-[18px]')}</button>`).join(''),
-      viewOn() && st.view.size !== 'desktop' ? `<button data-act="turn" data-shoot="turn" aria-label="${st.view.land ? t('Turn upright') : t('Turn on its side')}" class="grid size-10 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white">${ic('rotate', 'size-5')}</button>` : '') : ''
-    // A phone prototype turns upright or on its side here too: on a phone the placard above it is hidden.
-    const phoneTurn = p.kind === 'phone' && !frameOn() && st.place.view !== 'session'
-      ? `<button data-act="turn" data-shoot="phone-turn" data-phone-turn aria-label="${phoneLand(p) ? t('Turn upright') : t('Turn on its side')}" title="${phoneLand(p) ? t('Turn upright') : t('Turn on its side')}" class="grid size-10 shrink-0 place-items-center rounded-full text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-white/70 dark:hover:bg-white/10 dark:hover:text-white">${ic('phone-rotate', 'size-5')}</button>` : ''
-    const segs = SCALES.map(s => `<button data-act="scale:${s}" data-scale-seg="${s}" data-dark aria-pressed="${scaleNow() === s}" class="${DARK_SEG(scaleNow() === s)}">${s ? s + '%' : t('Fit')}</button>`).join('')
-    // With the phone's turn beside it, the row drops its word so the sizes keep their room.
-    const scale = phoneTurn
-      ? `<div class="flex items-center gap-1 ps-1"><div role="group" aria-label="${t('Scale')}" class="flex min-w-0 flex-1 gap-0.5 rounded-full bg-zinc-900/[.05] p-0.5 dark:bg-white/[.06]">${segs}</div>${phoneTurn}</div>`
-      : p.kind === 'phone' || frameOn() ? menuSegs(frameOn() ? t('Zoom') : t('Scale'), segs) : ''
+    const controls = layoutRows(p)
     return `<div data-scale-backdrop class="fixed inset-0 z-20"></div>
-      <div data-card data-menu-card role="dialog" aria-label="${cardKind === 'layout' ? t('Layout') : t('Menu')}" class="${CARD_CLS}" style="transform-origin:0 0">${rows ? `<div class="space-y-px">${rows}</div>` : ''}${rows && (tools || layout || scale) ? MENU_LINE : ''}${tools ? `<div class="flex gap-1">${tools}</div>` : ''}${layout}${scale}</div>`
+      <div data-card data-menu-card role="dialog" aria-label="${cardKind === 'layout' ? t('Layout') : t('Menu')}" class="${CARD_CLS}" style="transform-origin:0 0">${rows ? `<div class="space-y-px">${rows}</div>` : ''}${rows && (tools || controls) ? MENU_LINE : ''}${tools ? `<div class="flex gap-1">${tools}</div>` : ''}${controls}</div>`
   }
   let card: { el: HTMLElement; phase: 'enter' | 'open' | 'exit'; anims: Animation[] } | null = null
   /** The menu's button: white while its card is open (dark on the light bar). */
@@ -2370,8 +2438,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     for (const l of root.querySelectorAll('[data-scale-label]')) l.textContent = scaleLabel()
     const sc = scaleNow()
     for (const b of root.querySelectorAll<HTMLElement>('[data-scale-seg]')) { const on = Number(b.dataset.scaleSeg) === sc; b.setAttribute('aria-pressed', String(on)); b.className = b.hasAttribute('data-dark') ? DARK_SEG(on) : segCls(on) }
+    syncZoom()
     for (const r of root.querySelectorAll<HTMLInputElement>('[data-scale-range]')) {
-      if (r === except) continue
+      if (r === except || zoomMore.contains(r)) continue
       r.value = String(sc || 50)
       r.style.setProperty('--p', `${rangeAt(sc || 50)}%`)
       r.classList.toggle('opacity-40', !sc)
@@ -2821,13 +2890,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       case 'turn': return viewOn() ? patchView({ land: !st.view.land, zoom: 0 }) : turnPhone()
       case 'center': return setScale(0)
       case 'replay': return replayDesign()
-      // The zoom pill: the chosen layout's zoom.
-      case 'zoom': {
-        if (arg === 'fit') return setScale(0)
-        // From Fit, a step goes from the size it really is.
-        { const [lo, hi] = scaleRange(); return setScale(Math.min(hi, Math.max(lo, Math.round(((scaleNow() || (frameOn() && viewPct) || 50) + (arg === 'in' ? 10 : -10)) / 5) * 5))) }
+      case 'scalestep': {
+        const [lo, hi] = scaleRange()
+        const from = zoomPill.hidden ? scaleNow() || 50 : zoomValue()
+        return setScale(Math.min(hi, Math.max(lo, Math.round((from + Number(arg)) / 5) * 5)))
       }
-      case 'scalestep': { const [lo, hi] = scaleRange(); return setScale(Math.min(hi, Math.max(lo, Math.round(((scaleNow() || 50) + Number(arg)) / 5) * 5))) }
       case 'theme': return setTheme(arg === 'dark')
       case 'focus': if (st.place.view !== 'variant') return; st.focus = true; st.open = null; dock.hold = performance.now() + 1600; edge.hover = {}; render(); return fit()
       case 'focus-comments': focusComments = !focusComments; return render()
@@ -2965,7 +3032,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const input = e.target as HTMLInputElement
     // The slider repaints only what shows its value: rebuilding the bar would end the drag.
     if (input.matches('[data-scale-range]')) {
-      const v = Number(input.value), at = SCALES.find(s => s && Math.abs(s - v) <= 2) ?? v
+      // Only a drag snaps to nearby presets. Arrow keys must be able to step away from 50, 75 and 100.
+      const v = Number(input.value), at = input.matches(':active') ? SCALES.find(s => s && Math.abs(s - v) <= 2) ?? v : v
       input.value = String(at)
       input.style.setProperty('--p', `${rangeAt(at)}%`)
       input.classList.remove('opacity-40')
@@ -3022,7 +3090,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const t = e.target as Element
     if (settingsOpen || shareOpen || linkOpen) return
     if (inspectKey(e)) return
-    if (resetViewKey(e)) return
+    if (escapeZoom(e) || resetViewKey(e)) return
     if ((e.metaKey || e.ctrlKey) && e.key === '\\') { e.preventDefault(); return act('side', (wide() ? st.side : treeOn && !framed ? st.tree : st.drawer) ? '0' : '1', '') }
     // ⌘K is Jump's unless the design took it (its own palette, a field that uses it).
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && treeOn && !framed && !e.defaultPrevented && !t.closest?.('[data-mount] input, [data-mount] textarea, [data-mount] [contenteditable]')) { e.preventDefault(); return openJump() }
@@ -3313,8 +3381,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   let scaleSettle = 0, gScale = 1, gFrom = 0
   const scaleShown = (t: EventTarget | null) => {
     if (st.scale) return st.scale
-    const phone = (t as Element | null)?.closest?.('[data-phone]') ?? layers.querySelector('[data-phone]')
-    return phone ? Math.round(Number(getComputedStyle(phone).zoom || 1) * 100) : 50
+    const phone = (t as Element | null)?.closest?.<HTMLElement>('[data-phone]') ?? layer?.el.querySelector<HTMLElement>('[data-phone]')
+    return phone ? Math.round(Number(phone.style.zoom || 1) * 100) : 50
   }
   function scaleAt(to: number, x: number, y: number, t: EventTarget | null) {
     const v = Math.round(Math.min(SCALE_MAX, Math.max(SCALE_MIN, to))), was = scaleShown(t)
@@ -3333,8 +3401,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       sc.scrollLeft = (left + px) * k - px - (rtl ? sc.scrollWidth - sc.clientWidth : 0)
       sc.scrollTop = (sc.scrollTop + py) * k - py
     }
-    const pct = root.querySelector('[data-zoom-pct]')
-    if (pct) pct.textContent = scaleLabel()
+    syncZoom()
     clearTimeout(scaleSettle)
     scaleSettle = window.setTimeout(render, 200)
   }
@@ -3640,7 +3707,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function viewKey(e: KeyboardEvent) {
     if (settingsOpen || shareOpen || linkOpen) return
     if (inspectKey(e)) return
-    if (resetViewKey(e)) return
+    if (escapeZoom(e) || resetViewKey(e)) return
     const t = e.target as Element
     if (e.metaKey || e.ctrlKey || e.altKey || t.closest?.('input, textarea, select, [contenteditable]')) return
     if (isC(e) && !e.shiftKey && commentHost()) { e.preventDefault(); toggleComment() }
