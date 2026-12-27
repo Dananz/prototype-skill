@@ -20,7 +20,7 @@ const SKIP = /(?:^|\/)(?:node_modules|dist|build|out|coverage|vendor|Pods|\.[^/]
 
 /** The project's files (git's, new ones included, ignored ones not), as paths from its root. */
 export function filesOf(project, globs = []) {
-  const git = spawnSync('git', ['-C', project, 'ls-files', '-co', '--exclude-standard', '-z', '--', ...globs], { encoding: 'utf8', maxBuffer: 64 * 2 ** 20 })
+  const git = spawnSync('git', ['-C', project, 'ls-files', '-co', '--exclude-standard', '-z', '--', ...globs], { windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 2 ** 20 })
   if (git.status === 0) return [...new Set(git.stdout.split('\0').filter(f => f && !SKIP.test(f)))]
   const exts = new Set(globs.map(g => extname(g))), out = []
   const walk = d => { for (const e of readdirSync(join(project, d), { withFileTypes: true })) { const f = d ? `${d}/${e.name}` : e.name; if (SKIP.test(`${f}/`)) continue; if (e.isDirectory()) walk(f); else if (!globs.length || exts.has(extname(f)) || globs.includes(f)) out.push(f) } }
@@ -429,7 +429,7 @@ export function findComponents(project, app, word, limit = 6) {
   const hits = new Map(filesOf(project, exts).filter(mine).map(f => [f, score(nameOf(f))]).filter(([, s]) => s))
   const words = names.filter(n => n.length > 3)
   if (words.length) {
-    const grep = spawnSync('git', ['-C', project, 'grep', '-liE', '--untracked', `(function|const|class|struct|fun) +(\\w*(${words.join('|')}))\\b`, '--', ...exts], { encoding: 'utf8' })
+    const grep = spawnSync('git', ['-C', project, 'grep', '-liE', '--untracked', `(function|const|class|struct|fun) +(\\w*(${words.join('|')}))\\b`, '--', ...exts], { windowsHide: true, encoding: 'utf8' })
     for (const f of (grep.stdout || '').split('\n').filter(f => f && !SKIP.test(f) && mine(f))) {
       if (hits.has(f)) continue
       const best = Math.max(0, ...aboutComponent(join(project, f)).exports.map(e => score(flat(e.name))))
@@ -439,7 +439,7 @@ export function findComponents(project, app, word, limit = 6) {
   return [...hits].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length).slice(0, limit).map(([file]) => {
     const about = aboutComponent(join(project, file)), main = [...about.exports].sort((a, b) => score(flat(b.name)) - score(flat(a.name)))[0]
     if (!main) return null
-    const uses = spawnSync('git', ['-C', project, 'grep', '-lw', main.name, '--', ...exts], { encoding: 'utf8' }).stdout?.split('\n').filter(f => f && f !== file).length ?? 0
+    const uses = spawnSync('git', ['-C', project, 'grep', '-lw', main.name, '--', ...exts], { windowsHide: true, encoding: 'utf8' }).stdout?.split('\n').filter(f => f && f !== file).length ?? 0
     return { file, name: main.name, default: !!main.default, exports: about.exports.map(e => e.name), props: about.props, uses }
   }).filter(Boolean)
 }

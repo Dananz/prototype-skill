@@ -180,7 +180,7 @@ test('a future checkedAt timestamp is treated as due', () => {
 // The update, the cleanup, the Chrome daemon and the server run detached, so on Windows they have no
 // console: a command they start without windowsHide opens a terminal window on the person's screen.
 test('commands started in the background never open a console window on Windows', () => {
-  for (const file of ['scripts/self-update.mjs', 'scripts/proto.mjs', 'scripts/chrome.mjs', 'app/server.mjs', 'app/share/build.mjs', 'app/share/routes.mjs']) {
+  for (const file of ['scripts/self-update.mjs', 'scripts/proto.mjs', 'scripts/chrome.mjs', 'scripts/code-design.mjs', 'app/server.mjs', 'app/share/build.mjs', 'app/share/routes.mjs']) {
     const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     const calls = [...src.matchAll(/\b(?:spawn|spawnSync|execFile)\(/g)].map(m => {
       let end = m.index + m[0].length
