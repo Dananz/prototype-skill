@@ -176,3 +176,18 @@ test('a future checkedAt timestamp is treated as due', () => {
   writeFileSync(s.stateFile, JSON.stringify({ [s.skill]: { checkedAt: now + 3600_000 } }) + '\n')
   assert.deepEqual(skillUpdateCached(s.skill, { ...opts(s), now }), { lines: [], due: true })
 })
+
+// The update, the cleanup, the Chrome daemon and the server run detached, so on Windows they have no
+// console: a command they start without windowsHide opens a terminal window on the person's screen.
+test('commands started in the background never open a console window on Windows', () => {
+  for (const file of ['scripts/self-update.mjs', 'scripts/proto.mjs', 'scripts/chrome.mjs', 'app/server.mjs', 'app/share/build.mjs', 'app/share/routes.mjs']) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    const calls = [...src.matchAll(/\b(?:spawn|spawnSync|execFile)\(/g)].map(m => {
+      let end = m.index + m[0].length
+      for (let depth = 1; depth && end < src.length; end++) depth += src[end] === '(' ? 1 : src[end] === ')' ? -1 : 0
+      return src.slice(m.index, end)
+    })
+    assert.ok(calls.length, `${file} starts no command: drop it from this list`)
+    for (const call of calls) assert.match(call, /windowsHide: true/, `${file}: ${call}`)
+  }
+})

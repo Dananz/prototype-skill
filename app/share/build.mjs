@@ -47,7 +47,7 @@ async function lock(path) {
 /** Runs a command and resolves with its exit code and the last of what it printed. */
 function run(cmd, args, options) {
   return new Promise((ok, no) => {
-    const child = spawn(cmd, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(cmd, args, { ...options, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     const keep = d => { out = (out + d).slice(-8000) }
     child.stdout.on('data', keep)

@@ -237,7 +237,7 @@ function writeWhole(f, text, scratch = dirname(f)) {
 const writeJson = (f, v, scratch) => writeWhole(f, JSON.stringify(v, null, 2) + '\n', scratch)
 const tilde = p => p.replace(homedir(), '~')
 const WIN = process.platform === 'win32'
-const run = (bin, a, opts = {}) => spawnSync(bin, a, { encoding: 'utf8', ...opts })
+const run = (bin, a, opts = {}) => spawnSync(bin, a, { encoding: 'utf8', windowsHide: true, ...opts })
 // npm and pnpm are .cmd scripts on Windows, which Node only starts through a shell.
 const runCli = (bin, a, opts = {}) => WIN ? run([bin, ...a].join(' '), [], { ...opts, shell: true }) : run(bin, a, opts)
 const hasCache = new Map()
@@ -422,7 +422,7 @@ async function localPort(s) {
 }
 function execAsync(bin, args, timeout = 8000) {
   return new Promise(ok => {
-    execFile(bin, args, { encoding: 'utf8', timeout }, (err, stdout) => {
+    execFile(bin, args, { encoding: 'utf8', timeout, windowsHide: true }, (err, stdout) => {
       ok({ status: err ? (err.code ?? 1) : 0, stdout: stdout || '' })
     })
   })

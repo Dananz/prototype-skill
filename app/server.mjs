@@ -877,7 +877,7 @@ export function prototypeServer(session) {
     try { write({ stoppedAt: new Date().toISOString(), stopReason: reason, pid: null }) } catch {}
     const exit = () => process.exit(0)
     setTimeout(exit, 3000)
-    if (tport) execFile('tailscale', ['serve', `--https=${tport}`, 'off'], exit)
+    if (tport) execFile('tailscale', ['serve', `--https=${tport}`, 'off'], { windowsHide: true }, exit)
     else exit()
   }
   return {
