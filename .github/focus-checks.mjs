@@ -69,15 +69,53 @@ export async function focusChecks({ proto, app, local, openPage, fail }) {
     // home has a state), and nothing it had before is lost: the tree's rows keep the variant's menu.
     await page.run(`history.pushState(null, '', '/fhome/B'); dispatchEvent(new PopStateEvent('popstate'))`)
     await until(page, `!!document.querySelector('[data-tree-dock] [data-act="tool:fhome:B:all"]') && !document.querySelector('[data-strip] [data-shoot="strip-states"]')`, 'with the sidebar open, home B\'s states panel should be at the sidebar\'s foot, not in the strip')
-    // The layouts moved to the zoom pill (bottom corner), which shows the zoom and on hover the rest.
-    for (const sh of ['pill-size-desktop', 'pill-size-tablet', 'pill-size-phone']) assert(await page.run(`!!document.querySelector('[data-zoom-pill] [data-shoot="${sh}"]')`), `the zoom pill should hold ${sh}`)
+    // The desktop pill opens the phone's layout and zoom rows over a stationary percentage.
+    const toggle = '[data-zoom-toggle]', panel = '[data-zoom-more]'
+    const box = sel => page.run(`document.querySelector('${sel}').getBoundingClientRect().toJSON()`)
+    const opened = `document.querySelector('${toggle}').getAttribute('aria-expanded') === 'true' && !!document.querySelector('${panel}').offsetWidth`
+    const pressZoom = async sel => {
+      const r = await box(`${panel} ${sel}`)
+      await page.press(r.x + r.width / 2, r.y + r.height / 2)
+    }
     assert(await page.run(`!document.querySelector('[data-strip] [data-shoot^="strip-size-"]')`), 'the strip should no longer hold the layouts')
-    assert(await page.run(`/^\\d+%$/.test(document.querySelector('[data-zoom-pct]')?.textContent ?? '') && getComputedStyle(document.querySelector('[data-zoom-more]')).opacity === '0'`), 'the zoom pill should show only its zoom until hovered')
-    // A layout chosen and fitted, the pill says the size it really is (as the stage's caption does), not "Fit".
-    await page.run(`document.querySelector('[data-zoom-pill] [data-shoot="pill-size-phone"]').click()`)
-    await until(page, `(() => { const p = document.querySelector('[data-zoom-pct]')?.textContent, c = document.querySelector('[data-view-stage]')?.textContent.match(/· (\\d+)%/)?.[1]; return !!c && p === c + '%' })()`, 'with the phone fitted, the pill should show its real zoom')
-    await page.run(`document.querySelector('[data-zoom-pill] [data-shoot="pill-size-phone"]').click()`)
+    assert(await page.run(`/^\\d+%$/.test(document.querySelector('[data-zoom-pct]')?.textContent ?? '') && document.querySelector('${panel}').hidden`), 'only the zoom toggle should be available at rest')
+    const b = await box(toggle), x = b.x + b.width / 2, y = b.y + b.height / 2
+    await page.hover(x, y)
+    await until(page, opened, 'hover should show the zoom controls')
+    await wait(200)
+    const m = await box(panel)
+    for (const [dx, dy] of [[x, b.bottom + 8], [x, (m.bottom + b.top) / 2], [m.left - 8, m.top + 20]]) {
+      await page.hover(dx, dy)
+      await wait(350)
+      assert(await page.run(opened), 'a small overshoot or the gap above the button closed the controls')
+    }
+    await page.hover(500, 450)
+    await wait(80)
+    assert(await page.run(opened), 'a brief excursion should not collapse the card')
+    await page.hover(m.left + 70, m.top + 20)
+    await wait(300)
+    assert(await page.run(opened), 'a quick return should cancel the pending close')
+    await page.hover(500, 450)
+    await until(page, `document.querySelector('${panel}').hidden`, 'leaving the controls should close a hover preview')
+    await page.press(x, y)
+    await page.hover(500, 450)
+    await wait(350)
+    assert(await page.run(opened), 'a click should keep the controls open')
+    for (const sh of ['pill-size-desktop', 'pill-size-tablet', 'pill-size-phone']) assert(await page.run(`!!document.querySelector('${panel} [data-shoot="${sh}"]')`), `the zoom pill should hold ${sh}`)
+    assert(await page.run(`[...document.querySelectorAll('${panel} [data-scale-seg]')].map(b => b.dataset.scaleSeg).join() === '0,50,75,100'`), 'the zoom pill should offer the phone presets')
+    await pressZoom('[data-shoot="pill-size-phone"]')
+    // The caption puts the percentage in a separate span from the size and device name.
+    await until(page, `(() => { const p = document.querySelector('[data-zoom-pct]')?.textContent, c = document.querySelector('[data-view-line]')?.innerText.match(/\\d+%/)?.[0]; return !!c && p === c })()`, 'with the phone fitted, the pill should show its real zoom')
+    await pressZoom('[data-scale-seg="75"]')
+    await until(page, `document.querySelector('[data-zoom-pct]').textContent === '75%' && document.querySelector('${panel} [data-scale-range]').value === '75' && document.querySelector('[data-view-line]').textContent.includes('75%')`, 'the preset, slider and design should agree')
+    await page.key('Escape')
+    assert(await page.run(`document.querySelector('${panel}').hidden && document.activeElement.matches('${toggle}') && !!document.querySelector('[data-view-line]')`), 'Escape should return to the toggle without leaving the phone layout')
+    await page.enter()
+    await until(page, opened, 'Enter should open the zoom controls')
+    await wait(200)
+    await pressZoom('[data-shoot="pill-size-phone"]')
     await until(page, `document.querySelector('[data-zoom-pill] [data-shoot="pill-size-phone"]').getAttribute('aria-pressed') === 'false'`, 'the phone layout should toggle off again')
+    await page.key('Escape')
     for (const sh of ['strip-move', 'strip-comment']) assert(await page.run(`!!document.querySelector('[data-strip] [data-shoot="${sh}"]:not([disabled])')`), `the strip should have ${sh}`)
     // The dock folds to one line and stays folded; with the sidebar hidden the strip's grid button holds the same list.
     await page.run(`document.querySelector('[data-tree-dock-head]').click()`)
@@ -95,8 +133,9 @@ export async function focusChecks({ proto, app, local, openPage, fail }) {
     await page.run(`document.querySelector('[data-act="side:1"]').click()`)
     await until(page, `!!document.querySelector('[data-tree-dock]') && !document.querySelector('[data-strip] [data-shoot="strip-states"]')`, 'with the sidebar back, the states should return to its foot')
     await page.run(`history.pushState(null, '', '/fhome/B'); dispatchEvent(new PopStateEvent('popstate'))`)
-    await until(page, `!!document.querySelector('[data-tree-row="opt:fhome/B"] [data-act="vm:fhome:B"]')`, 'a tree option row should have its ⋯')
-    await page.run(`document.querySelector('[data-tree-row="opt:fhome/B"] [data-act="vm:fhome:B"]').click()`)
+    // A picked screen holds the winner's menu on its own row.
+    await until(page, `!!document.querySelector('[data-tree-row="screen:fhome"] [data-act="vm:fhome:B"]')`, 'the picked screen should have its variant menu')
+    await page.run(`document.querySelector('[data-tree-row="screen:fhome"] [data-act="vm:fhome:B"]').click()`)
     await until(page, `[...document.querySelectorAll('[data-pop], [role=menu]')].some(m => /Favorite|Share link/.test(m.textContent))`, 'the ⋯ should open the variant\'s menu (favorite, tools, share)')
     await page.run(`dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     // Over the gallery the strip stays, the screen's tools off, and there is nothing to zoom.
