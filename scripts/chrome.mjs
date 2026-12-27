@@ -17,7 +17,7 @@ export function findChrome() {
   const found = paths.find(p => existsSync(p))
   if (found) return found
   for (const bin of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge']) {
-    const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8' })
+    const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8', windowsHide: true })
     if (r.status === 0) return r.stdout.split(/\r?\n/)[0].trim()
   }
   console.error('No Chrome, Chromium or Edge found. Install Chrome, or set CHROME to a Chromium browser\'s executable.')
@@ -46,7 +46,7 @@ export function stopChrome(chrome) {
   if (chrome.stopped) return
   chrome.stopped = true
   live.delete(chrome)
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(chrome.pid), '/T', '/F'])
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(chrome.pid), '/T', '/F'], { windowsHide: true })
   else try { process.kill(-chrome.pid, 'SIGKILL') } catch { /* already gone */ }
   chrome.kill('SIGKILL')
   chrome.stderr?.destroy()
@@ -193,7 +193,7 @@ export function stopWarmChrome(sessionDir) {
     try { process.kill(cur.daemonPid, 'SIGTERM') } catch {}
   }
   if (cur.pid && alive(cur.pid)) {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(cur.pid), '/T', '/F'])
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(cur.pid), '/T', '/F'], { windowsHide: true })
     else try { process.kill(-cur.pid, 'SIGKILL') } catch { try { process.kill(cur.pid, 'SIGKILL') } catch {} }
   }
   if (cur.profile && inTemp(cur.profile)) removeProfile(cur.profile)

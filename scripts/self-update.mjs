@@ -15,7 +15,7 @@ const REPO = 'https://github.com/Dananz/prototype-skill'
 
 const readJson = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return fallback } }
 const real = p => { try { return realpathSync(p) } catch { return p } }
-const git = (args, opts = {}) => spawnSync('git', args, { encoding: 'utf8', timeout: 30_000, ...opts })
+const git = (args, opts = {}) => spawnSync('git', args, { encoding: 'utf8', timeout: 30_000, windowsHide: true, ...opts })
 const out = r => r.status === 0 ? r.stdout.trim() : null
 const short = sha => sha?.slice(0, 7)
 const isFresh = (at, now) => typeof at === 'number' && now >= at && now - at < CHECK_HOURS * 3600_000

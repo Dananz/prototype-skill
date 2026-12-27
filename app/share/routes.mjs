@@ -31,7 +31,7 @@ export function syncFirst(root, session, skill = process.env.PROTO_SKILL, { time
   const args = [join(skill, 'scripts', 'proto.mjs'), 'share', '--sync-only', '--project', session.project, '--session', String(session.id)]
   return new Promise(done => {
     let out = '', over = false
-    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PROTO_NO_GC: '1' } })
+    const child = spawn(process.execPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PROTO_NO_GC: '1' } })
     // A sync that hangs must not hold the sheet's publish forever.
     const timer = setTimeout(() => { over = true; child.kill('SIGKILL') }, timeout)
     child.stdout.on('data', d => { out += d })
@@ -54,7 +54,7 @@ export function forkHere(input, session, skill = process.env.PROTO_SKILL, { time
   const args = [join(skill, 'scripts', 'proto.mjs'), 'fork', input, '--yes', '--json', '--project', session.project, '--session', String(session.id)]
   return new Promise((done, no) => {
     let out = '', err = ''
-    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PROTO_NO_GC: '1' } })
+    const child = spawn(process.execPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PROTO_NO_GC: '1' } })
     const timer = setTimeout(() => child.kill('SIGKILL'), timeout)
     child.stdout.on('data', d => { out += d })
     child.stderr.on('data', d => { err += d })
