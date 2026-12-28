@@ -234,8 +234,9 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
     onDone?.()
   }
   const extra = `${row} [overflow-wrap:anywhere] ${sheet ? 'min-h-11!' : ''}`
+  const paired = !sheet || !!tiles
   const more = { id: 'more' as const, icon: 'more', label: t('More like this'), what: t('{agent} makes new versions in this direction', { agent }) }
-  const build = { id: 'build' as const, icon: 'code', label: tiles ? t('Build in the app') : t('Build it'), what: t('{agent} puts this design into the real code', { agent }) }
+  const build = { id: 'build' as const, icon: 'code', label: paired ? t('Build in the app') : t('Build it'), what: t('{agent} puts this design into the real code', { agent }) }
   const sketchRow = (
     <button role={sheet ? undefined : 'menuitem'} data-request-extra="sketch" disabled={busy} onClick={openSketch}
       title={t('Move, resize, copy, hide and recolor this variant’s parts by hand, then have {agent} build it as a new variant', { agent })}
@@ -264,7 +265,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   </div>
 
   const direct = <>
-    {[more, build].map(a => <button key={a.id} role={sheet ? undefined : 'menuitem'} data-request-extra={a.id}
+    {(paired ? [more] : [more, build]).map(a => <button key={a.id} role={sheet ? undefined : 'menuitem'} data-request-extra={a.id}
       onClick={() => startAsk(a.id)}
       disabled={busy || reason.adding} className={extra}>
       <Icon name={a.icon} /><span className="flex-1">{a.label}</span>
@@ -348,18 +349,29 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   const pickTitle = picked ? t('Picked. Choose it again to take the pick back') : t('Mark this design as the one, now')
   const solid = 'bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200'
   const tileAction = 'flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl px-2 py-2 text-[15px] font-semibold leading-tight transition-colors disabled:opacity-60 [overflow-wrap:anywhere] [@media(max-width:359px)]:gap-1 [@media(max-width:359px)]:px-1 [@media(max-width:359px)]:text-sm'
-  const pickLayout = tiles ? tileAction : `flex w-full items-center justify-center gap-2 font-semibold transition-colors disabled:opacity-60 ${sheet ? 'min-h-[52px] rounded-2xl text-base' : 'min-h-9 rounded-[10px] text-[13px] [@media(pointer:coarse)]:min-h-11'}`
+  const actionLayout = tiles ? tileAction : `flex w-full items-center justify-center gap-2 font-semibold transition-colors disabled:opacity-60 ${sheet ? 'min-h-[52px] rounded-2xl text-base' : 'min-h-9 rounded-[10px] text-[13px] [@media(pointer:coarse)]:min-h-11'}`
   const pickTone = picked
     ? 'bg-emerald-500/12 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300'
-    : tiles ? 'bg-zinc-100 text-zinc-900 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700' : solid
+    : paired ? 'bg-zinc-100 text-zinc-900 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700' : solid
   const pick = (
     <button role={sheet ? undefined : 'menuitem'} data-send={!sheet || undefined} data-tile={tiles ? 'pick' : undefined} data-undo-pick={picked || undefined}
       onClick={() => send(picked ? 'unpick' : 'pick', picked || sheet ? undefined : reason.read())}
       disabled={busy || reason.adding || field.adding} title={pickTitle} aria-pressed={sheet ? picked : undefined}
-      className={`${pickLayout} ${pickTone}`}>
+      className={`${actionLayout} ${pickTone}`}>
       <Icon name={picked ? 'picked' : 'pick'} className={sheet ? 'size-5' : 'size-4'} />
       {busy ? t('Sending…') : picked ? (sheet ? t('Picked. Tap to undo') : t('Undo pick')) : t('Pick {v}', { v })}
+      {!sheet && !picked && <kbd dir="ltr" aria-hidden data-shortcut={sendKeyLabel()} className="hidden whitespace-nowrap after:content-[attr(data-shortcut)] font-sans text-[11px] font-medium text-zinc-600 group-focus-within/reason:block dark:text-zinc-300 [@media(pointer:coarse)]:hidden!" />}
     </button>
+  )
+  const actions = (
+    <div data-command-strip={sheet ? undefined : ''} className="grid grid-cols-2 gap-2">
+      {pick}
+      <button role={sheet ? undefined : 'menuitem'} data-tile={tiles ? 'build' : undefined} data-request-extra="build"
+        onClick={() => startAsk('build')} disabled={busy || field.adding || reason.adding} title={build.what}
+        className={`${actionLayout} ${solid}`}>
+        <Icon name={build.icon} className={sheet ? 'size-5' : 'size-4'} />{build.label}
+      </button>
+    </div>
   )
   const addReason = !picked && <button data-tile="note" data-pick-note onClick={() => startAsk('pick')} disabled={busy || field.adding}
     className="mx-auto flex min-h-11 items-center px-3 text-[13px] font-medium text-sky-700 disabled:opacity-50 dark:text-sky-400">{t('Add a reason')}</button>
@@ -418,14 +430,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
             <button data-tile="comment" onClick={() => { tiles.onComment(); onDone?.() }} aria-label={t('Comment on this')} className={head}><Icon name="chat-text" className="size-5" /></button>
             <button data-tile="share" onClick={() => { tiles.onShare(); onDone?.() }} aria-label={t('Share screenshots')} className={head}><Icon name="share" className="size-5" /></button>
           </div>
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
-            {pick}
-            <button data-tile="build" data-request-extra="build" onClick={() => startAsk('build')}
-              disabled={busy || field.adding} title={build.what}
-              className={`${tileAction} ${solid}`}>
-              <Icon name={build.icon} className="size-5" />{build.label}
-            </button>
-          </div>
+          <div className="mt-2.5">{actions}</div>
           {addReason}
           <div className="mt-2">{cards(mainTools, true)}</div>
           <div className="mt-1 flex flex-wrap justify-between">
@@ -463,10 +468,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
           <Commands items={commands.lead} onDone={onDone} />
         </div>}
         <div className="group/reason">
-          <div className="relative">
-            {pick}
-            {!picked && <kbd dir="ltr" aria-hidden className="pointer-events-none absolute end-2 top-1/2 hidden -translate-y-1/2 font-sans text-[11px] font-medium text-white/70 group-focus-within/reason:block dark:text-zinc-900/70 [@media(pointer:coarse)]:hidden!">{sendKeyLabel()}</kbd>}
-          </div>
+          {actions}
           {!picked && <div className="mt-1 rounded-lg bg-zinc-900/[.035] focus-within:ring-1 focus-within:ring-proto-primary-ring dark:bg-white/[.05]">
             <div {...reason.props} data-pick-note dir={rtl && reason.empty ? 'rtl' : 'auto'} contentEditable={!busy} aria-disabled={busy || undefined}
               aria-label={t('Note for {action}', { action: NOTE.pick.title(v) })} data-placeholder={NOTE.pick.hint}
