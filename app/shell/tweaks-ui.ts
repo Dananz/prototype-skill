@@ -90,6 +90,11 @@ function Stepper({ field, labelId, onChange }: { field: Extract<Tweak, { kind: '
 
 function Field({ field, onChange, onReset, onActive, markers, onMarker }: { field: Tweak } & Omit<TweakControlsProps, 'fields'>) {
   const labelId = useId(), noteId = useId()
+  // A second press resets a switch. Reserve the dot's space even on wrapped labels.
+  // Preview switches show their local state without adding to the design change count.
+  const toggle = field.kind === 'toggle'
+  const showDot = toggle ? differsFromDefault(field) : isChanged(field)
+  const dotPosition = toggle ? 'absolute end-0 top-1/2 -translate-y-1/2' : 'ms-1.5 inline-block'
   const shown = markers?.get(field.id)
   const markerAction = shown ? t('Hide dot on design') : t('Show dot on design')
   const marker = shown === undefined ? null : h('button', {
@@ -141,13 +146,12 @@ function Field({ field, onChange, onReset, onActive, markers, onMarker }: { fiel
   return h('section', { 'data-tweak': field.id, className: 'min-w-0', onFocusCapture: field.kind === 'select' ? () => onActive?.(field.id) : undefined, onPointerDownCapture: field.kind === 'select' ? () => onActive?.(field.id) : undefined, onClickCapture: field.kind === 'select' ? () => onActive?.(field.id) : undefined },
     h('div', { className: 'mb-2 flex min-h-7 items-center justify-between gap-2' },
       h('div', { className: 'flex min-w-0 items-center gap-0.5' }, marker,
-        h('h3', { id: labelId, dir: 'auto', className: 'min-w-0 break-words text-xs font-medium' }, field.label,
-          isChanged(field) ? h('span', { 'aria-label': t('Changed'), title: t('Changed'), className: 'ms-1.5 inline-block size-1.5 rounded-full bg-sky-500' }) : null)),
+        h('h3', { id: labelId, dir: 'auto', className: `min-w-0 break-words text-xs font-medium ${toggle ? 'relative pe-3' : ''}` }, field.label,
+          showDot ? h('span', { 'aria-label': t('Changed'), title: t('Changed'), className: `${dotPosition} size-1.5 rounded-full bg-sky-500` }) : null)),
       h('div', { className: 'flex shrink-0 items-center gap-2' },
         stepped(field) ? h('span', { dir: 'ltr', 'data-tweak-count': field.id, className: 'text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500' }, `${field.options.indexOf(field.value) + 1}/${field.options.length}`) : null,
-        field.kind === 'toggle' ? control : null,
-        differsFromDefault(field) ? h('button', { type: 'button', 'data-tweak-reset': field.id, 'aria-label': t('Reset {name}', { name: field.label }), title: t('Reset {name}', { name: field.label }), onClick: () => onReset(field.id), className: 'grid size-7 place-items-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800' }, icon('replay', 'size-3')) : null)),
-    field.kind !== 'toggle' ? control : null,
+        toggle ? control : differsFromDefault(field) ? h('button', { type: 'button', 'data-tweak-reset': field.id, 'aria-label': t('Reset {name}', { name: field.label }), title: t('Reset {name}', { name: field.label }), onClick: () => onReset(field.id), className: 'grid size-7 place-items-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800' }, icon('replay', 'size-3')) : null)),
+    !toggle ? control : null,
     field.note ? h('p', { id: noteId, dir: 'auto', className: `mt-1 ${note}` }, field.note) : null)
 }
 
