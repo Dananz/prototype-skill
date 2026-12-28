@@ -107,6 +107,7 @@ export async function editSentChecks({ proto, app, openPage, fail, shots }) {
   try {
     await run('sending', `
       for (const k of Object.keys(localStorage)) if (/^proto-comments-/.test(k)) localStorage.removeItem(k)
+      if (!await until(() => (q('[data-view] iframe')?.contentDocument ?? document).querySelector('[data-mount] [data-shoot=only]'))) return 'the design never mounted'
       const why = await sendOne('First words')
       if (why) return why
       if (!await pencil('First words')) return 'a comment marked Sent has no Edit in its menu: ' + (row('First words')?.textContent ?? 'no row')
@@ -179,14 +180,14 @@ export async function editSentChecks({ proto, app, openPage, fail, shots }) {
       const reply = await until(() => row('Raced words')?.querySelector('[data-shoot=comment-answer]'))
       if (!reply) return 'no Reply on the answered comment'
       reply.click()
-      const box = await until(() => row('Raced words')?.querySelector('[data-shoot=comment-answer-box] [contenteditable]'))
+      const box = await until(() => document.querySelector('[data-shoot=focus-thread] [data-shoot=comment-answer-box] [contenteditable]'))
       if (!box) return 'Reply opened no box'
       box.focus(); box.textContent = 'Follow one'
       box.dispatchEvent(new Event('input', { bubbles: true }))
-      const go = await until(() => row('Raced words')?.querySelector('[data-shoot=comment-answer-send]:not([disabled])'))
+      const go = await until(() => document.querySelector('[data-shoot=focus-thread] [data-shoot=comment-answer-send]:not([disabled])'))
       if (!go) return 'typing offered no Send'
       go.click()
-      const turn = () => row('Raced words')?.querySelector('[data-shoot=comment-turn] [data-shoot=edit-sent]')
+      const turn = () => document.querySelector('[data-shoot=focus-thread] [data-shoot=comment-turn] [data-shoot=edit-sent]')
       if (!await until(() => shown(turn()))) return 'a follow-up waiting for the agent has no pencil in view'
       turn().click()
       if (!await until(() => q('[data-composer] [role=textbox]')?.textContent.includes('Follow one'))) return 'the follow-up pencil did not open its words'
@@ -199,12 +200,14 @@ export async function editSentChecks({ proto, app, openPage, fail, shots }) {
     proto(['inbox'])
     if (!phone) {
       await run('from a pin', `
+        q('[data-shoot=thread-back]')?.click()
+        await until(() => !q('[data-shoot=focus-thread]'))
         const why = await sendOne('Pin words')
         if (why) return why
         await openList()
         if (!await pencil('Pin words')) return "no Edit in the pin comment's menu"
         await closeMenu()
-        row('Pin words').querySelector('button').click()
+        row('Pin words').querySelector('[data-shoot=locate-comment]').click()
         const edit = await until(() => q('[data-comment-ui] [data-shoot=edit-sent]:not([data-comment] *)') || [...document.querySelectorAll('[data-shoot=edit-sent]')].find(b => !b.closest('[data-comment]')))
         if (!edit) return 'the card on the pin offers no Edit'
         edit.click()

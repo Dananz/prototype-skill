@@ -89,7 +89,9 @@ export type TweakNote = { id: string; label: string; value: string | boolean; wa
 
 export type Action = 'pick' | 'unpick' | 'more' | 'closer' | 'bolder' | 'more-variants' | 'build' | 'copy' | 'try-it' | 'copy-options' | 'unslop' | 'sketch' | 'share-fix' | 'share-repair' | 'build-screen' | 'map-note' | 'add-link' | 'build-design' | 'option' | 'more-options' | 'to-prototype' | 'ask-options'
 
+export type Quote = { author: string; text: string }
 export type Item = Draft & {
+  quote?: Quote
   id: string
   proto: string
   variant: string
@@ -194,7 +196,9 @@ export type State = {
   card: { proto: string; title: string } | null
   held: Held | null
   /** Reply composers belong to the root thread, across row status and disclosure changes. */
-  replies: Record<string, { open: boolean; note: Note; busy: boolean; error: string }>
+  threadId?: string
+  unreadThreads?: ReadonlySet<string>
+  replies: Record<string, { note: Note; busy: boolean; error: string; quote?: Quote }>
   mode: Mode
   active: string | null
   /** Bumped to make a composer that can't take a click say so (it shakes). */

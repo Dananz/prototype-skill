@@ -137,9 +137,10 @@ function Settings(p: Props) {
       h('p', { className: muted }, langChoice === 'auto' ? t('Follows the language you talk to the agent in, now {name}.', { name: LANG_NAMES[sessionLang()] }) : t('Always {name} in this browser.', { name: LANG_NAMES[langChoice] }))))
     : category === 'feedback' ? h('div', { className: 'space-y-5 pb-6' }, toggle('live', t('Send each comment as you add it'), t('Send new comments immediately. Turn off to collect drafts and send them together.'), p.live, p.onLive),
       toggle('enter-sends', t('Enter sends'), t('Enter alone sends what you typed. Shift Enter starts a new line.'), enter, on => enterSends.set(on)),
-      // The classic layout, from before the island: the comments docked as the side panel's tab.
+      // Row style and panel placement are independent preferences.
       h('div', { className: 'space-y-3 border-t border-black/[.06] pt-5 dark:border-white/10' },
         h('p', { className: 'text-[11px] font-medium uppercase tracking-wide text-zinc-400' }, t('Legacy')),
+        toggle('classic-comments', t('Classic comments'), t('Show compact rows with inline replies instead of chat bubbles.'), !!island.classicComments, on => islandPrefs.set({ classicComments: on })),
         toggle('docked', t('Docked comments panel'), rtl ? t('Comments docked on the left, with a Comment button in the top bar. Wide screens only.') : t('Comments docked on the right, with a Comment button in the top bar. Wide screens only.'), !!island.docked, on => islandPrefs.set({ docked: on }))),
       // The comments island (comments/island.tsx): where it rests on a wide screen, and which news grows it.
       island.docked ? null : h('div', { 'data-setting-island': '', className: 'space-y-3 border-t border-black/[.06] pt-5 dark:border-white/10' },

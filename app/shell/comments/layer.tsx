@@ -300,13 +300,15 @@ function ReadCard({ row, box, canEdit }: { row: { item: Item; state: ReturnType<
   if (!box) return null
   const { item, state, reply } = row
   return (
-    <div ref={el} className="pointer-events-auto absolute z-30 w-[min(15rem,calc(100%-1rem))] rounded-xl border border-black/10 bg-white p-2 text-[11px] leading-4 shadow-xl shadow-black/15 dark:border-white/10 dark:bg-zinc-900" style={{ left: at?.left ?? box.x, top: at?.top ?? box.y + box.h + 10, visibility: at ? 'visible' : 'hidden' }}>
+    <div ref={el} className="pointer-events-auto absolute z-30 max-h-[min(50dvh,24rem)] overflow-y-auto [overflow-wrap:anywhere] w-[min(15rem,calc(100%-1rem))] rounded-xl border border-black/10 bg-white p-2 text-[11px] leading-4 shadow-xl shadow-black/15 dark:border-white/10 dark:bg-zinc-900" style={{ left: at?.left ?? box.x, top: at?.top ?? box.y + box.h + 10, visibility: at ? 'visible' : 'hidden' }}>
       <div className="flex items-center gap-1.5 text-[10px]">
         <PinDot n={item.n} done={state === 'done'} size="sm" whole={item.target?.whole} />
         <span dir="auto" className="min-w-0 flex-1 truncate font-medium text-zinc-500">{item.target?.whole ? t('Whole variant') : t('Comment')}</span>
         <span className={`shrink-0 ${STATE[state].cls}`}>{state === 'seen' ? t('{agent} is on it', { agent }) : STATE[state].label}</span>
       </div>
-      <Body c={item} className="mt-1 block text-zinc-800 dark:text-zinc-200" />
+      <button data-shoot="return-note" className="mt-1 flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-proto-primary-soft-fg hover:bg-zinc-500/10"
+        onClick={() => { act.close(); act.openIsland(true) }}><Icon name="left" />{t('Back to comment')}</button>
+      <Body c={item} className="mt-1 block whitespace-pre-wrap text-zinc-800 dark:text-zinc-200" />
       {reply && <span className="mt-1.5 block"><Reply text={reply.text} by={reply.by} small /></span>}
       {canEdit && <button data-shoot="edit-sent" onClick={() => act.edit(item.id)} className="mt-1 inline-flex h-6 items-center gap-1 rounded-md px-1 text-[11px] font-medium text-proto-primary-soft-fg hover:bg-zinc-900/5 dark:hover:bg-white/10"><Icon name="share-pencil" className="size-3" />{t('Edit')}</button>}
     </div>

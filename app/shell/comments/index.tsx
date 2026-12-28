@@ -106,7 +106,21 @@ export function createComments(host: Host, sessionId: string) {
       if ((s.on || s.kept) && !(p && p.proto === s.proto && p.variant === s.variant)) sketch.stop()
       act.setPlace(p)
     },
-    setInbox(inbox: Inbox | undefined) { store.set({ inbox }) },
+    setInbox(inbox: Inbox | undefined) {
+      const { items, inbox: previous, threadId, unreadThreads } = store.get()
+      const unread = new Set(unreadThreads)
+      // A first snapshot is history. Later snapshots may include several new
+      // answers at once, even if the island only has room for one notification.
+      if (previous && inbox) for (const item of items) {
+        const id = item.re?.id ?? item.id
+        if (!item.sent || threadId === id) continue
+        const reply = progress(item, inbox).reply
+        if (!reply) continue
+        const old = progress(item, previous).reply
+        if (old?.at !== reply.at || old?.text !== reply.text) unread.add(id)
+      }
+      store.set({ inbox, unreadThreads: unread })
+    },
     /** The "From links" tray, as the server's `proto:shares` sends it (links.tsx). */
     setLinks(tray: LinkTray) { if (tray && Array.isArray(tray.comments)) store.set({ links: tray }) },
     /** Asks the server for the tray now and on every return to the page; the page that owns the session calls it once. */
@@ -136,6 +150,7 @@ export function createComments(host: Host, sessionId: string) {
     escape(): boolean {
       if (sketch.escape()) return true
       const s = store.get()
+      if (s.threadId && s.mode.kind === 'idle') { store.set({ threadId: undefined }); return true }
       if (s.sheet) { act.openSheet(false); return true }
       if (s.island && s.mode.kind === 'idle') { act.openIsland(false); return true }
       if (s.mode.kind === 'tag' || (s.mode.kind === 'time' && s.mode.tagging)) { act.tagDone(null); return true }

@@ -7,7 +7,7 @@ import { climb, describe, designStorage, find, inFrame, region, reveal, openerOf
 import { ACTION, plain } from './ui'
 import type { Ctx, Host } from './ctx'
 import { progress, threadOf, type Store } from './store'
-import type { Action, Chosen, Draft, Item, Note, Place, Seg, Target, Time, Source, Shot } from './types'
+import type { Action, Chosen, Draft, Item, Note, Quote, Place, Seg, Target, Time, Source, Shot } from './types'
 import { noteSays, shotsOf } from './types'
 import { inScope, routeOf } from './types'
 import type { State } from './types'
@@ -25,6 +25,12 @@ const picturesOf = (d: Draft) => shotsOf(d).map((s, k) => ({ dataUrl: s.src, nam
 const uid = () => Math.random().toString(36).slice(2, 9)
 const hasWords = (d: Draft) => d.body.some(s => typeof s !== 'string' || s.trim()) || d.tags.length > 0 || shotsOf(d).length > 0
 
+// Quote on the wire as plain text. Keep it separate locally so editing the new
+// message never rewrites the quoted words, and the next quote cannot nest it.
+const withQuote = (text: string, quote?: Quote) => quote
+  ? '> ' + [quote.author, quote.text].join('\n').replaceAll('\n', '\n> ') + '\n\n' + text
+  : text
+
 export function createActions(store: Store, host: Host) {
   const get = store.get, set = store.set
   const here = (i: Pick<Item, 'proto' | 'variant' | 'state'>) => { if (host.visible?.(i)) return true; const p = get().place; return !!p && i.proto === p.proto && i.variant === p.variant && (i.state ?? '') === (p.state ?? '') }
@@ -37,8 +43,8 @@ export function createActions(store: Store, host: Host) {
   // Sent from the prototype the page was on when it began: a continuation after navigating on must not
   // widen to what the new page holds (in the session lobby, which holds every prototype's comments).
   const drafts = (scope: string | null) => get().items.filter(i => !i.sent && inScope(scope, i.proto))
-  async function sendIn(scope: string | null) {
-    const todo = drafts(scope)
+  async function sendIn(scope: string | null, only?: string) {
+    const todo = drafts(scope).filter(item => !only || item.id === only)
     if (!todo.length || get().sending) return
     const phone = get().place?.phone ?? false
     const batch: CommentBatch = {
@@ -85,7 +91,7 @@ export function createActions(store: Store, host: Host) {
     drafts: () => drafts(get().scope),
 
     /** The prototype the page is on, or null in the session lobby. */
-    setScope(scope: string | null) { if (get().scope !== scope) set({ scope }) },
+    setScope(scope: string | null) { if (get().scope !== scope) set({ scope, threadId: undefined }) },
     setCard(card: State['card']) { const was = get().card; if (was?.proto !== card?.proto || was?.title !== card?.title) set({ card }) },
 
     /** The page moved (or stopped being somewhere comments can go). */
@@ -201,7 +207,7 @@ export function createActions(store: Store, host: Host) {
     },
     wholeFocus(on: boolean) { if (get().wholeFocus !== on) set({ wholeFocus: on }) },
     /** Puts the focus in the whole-variant box (the shell has opened the panel or the sheet around it). */
-    askWhole() { set({ focusAsk: true }) },
+    askWhole() { set({ focusAsk: true, threadId: undefined }) },
     askDone() { if (get().focusAsk) set({ focusAsk: false }) },
     /** A comment on a moment or a range of the motion, written in the motion dock. */
     beginTime(time: Time) { opening++; set({ mode: { kind: 'time', time }, active: null }) },
@@ -214,7 +220,13 @@ export function createActions(store: Store, host: Host) {
     tagTaken() { set({ pendingTag: null }) },
     /** Opens a sent comment the agent has not taken in the composer, the way a draft opens. */
     edit(id: string) { act.open(id, false, true) },
-    open(id: string, reference = true, edit = false) {
+    locate(id: string) {
+      const item = get().items.find(i => i.id === id)
+      if (!item?.target || item.time) return act.open(id)
+      act.openIsland(false)
+      act.open(id, false, false, true)
+    },
+    open(id: string, reference = true, edit = false, locate = false) {
       const found = get().items.find(x => x.id === id)
       if (!found) return
       const i = get().place?.compare && found.target ? { ...found, target: { ...found.target, source: { proto: found.proto, variant: found.variant, ...(found.state ? { state: found.state } : {}) } } } : found
@@ -223,7 +235,7 @@ export function createActions(store: Store, host: Host) {
       // A comment on the design shows on the layout it was written on: its device view, or none.
       if (i.target || i.time) host.setView?.(i.target?.view ?? null)
       // An element in a closed menu, tab or popup is shown first: what opens it is pressed.
-      const mode = () => ({ active: id, mode: i.sent && !edit ? { kind: 'idle' as const } : i.time ? { kind: 'time' as const, time: i.time, id } : i.target ? { kind: 'compose' as const, target: i.target, id } : { kind: 'idle' as const } })
+      const mode = () => ({ active: id, mode: locate || (i.sent && !edit) ? { kind: 'idle' as const } : i.time ? { kind: 'time' as const, time: i.time, id } : i.target ? { kind: 'compose' as const, target: i.target, id } : { kind: 'idle' as const } })
       const show = async () => {
         if (!i.target) return
         // The destination and its iframe can finish mounting after navigation. A later selection
@@ -304,7 +316,7 @@ export function createActions(store: Store, host: Host) {
       if (!i?.sent) return
       const next = { ...i, ...d }
       const srcs = (x: Draft) => shotsOf(x).map(s => s.src).join()
-      await host.edit(i.sent.batch, i.sent.i, { text: plain(next), tags: next.tags, ...(srcs(i) === srcs(next) ? {} : { images: picturesOf(next) }) })
+      await host.edit(i.sent.batch, i.sent.i, { text: withQuote(plain(next), i.quote), tags: next.tags, ...(srcs(i) === srcs(next) ? {} : { images: picturesOf(next) }) })
       opening++
       set(s => ({ items: s.items.map(x => x.id === id ? { ...x, ...d } : x), ...((s.mode.kind === 'compose' || s.mode.kind === 'tag' || s.mode.kind === 'time') && s.mode.id === id ? { mode: { kind: 'idle' as const }, active: null } : {}) }))
     },
@@ -350,11 +362,22 @@ export function createActions(store: Store, host: Host) {
       const m = s.mode
       const open = (s.active && gone.has(s.active)) || ((m.kind === 'compose' || m.kind === 'tag' || m.kind === 'time') && !!m.id && gone.has(m.id))
       for (const i of s.items) if (gone.has(i.id) && i.sent && progress(i, s.inbox).state !== 'done') void host.withdraw(i.sent.batch, i.sent.i)
-      set(x => ({ items: x.items.filter(i => !gone.has(i.id)), replies: Object.fromEntries(Object.entries(x.replies).filter(([id]) => !gone.has(id))), ...(open ? { mode: { kind: 'idle' as const }, active: null } : {}) }))
+      set(x => ({
+        threadId: x.threadId && gone.has(x.threadId) ? undefined : x.threadId,
+        unreadThreads: new Set([...x.unreadThreads ?? []].filter(id => !gone.has(id))),
+        items: x.items.filter(i => !gone.has(i.id)),
+        replies: Object.fromEntries(Object.entries(x.replies).filter(([id]) => !gone.has(id))),
+        ...(open ? { mode: { kind: 'idle' as const }, active: null } : {}),
+      }))
     },
 
     /** Every draft of the prototype on screen, as one batch. */
     send() { return sendIn(get().scope) },
+    updateDraftText(id: string, text: string) {
+      if (get().sending || !text.trim()) return
+      set(s => ({ items: s.items.map(i => i.id === id && !i.sent && i.body.every(seg => typeof seg === 'string') ? { ...i, body: [text.trim()] } : i) }))
+    },
+    sendOne(id: string) { return sendIn(get().scope, id) },
     /**
      * A decision on a variant (Pick, More like this, Build it), sent at once as a batch of its own:
      * a comment with the action and no element, the note as its words. It joins the list as already
@@ -419,10 +442,10 @@ export function createActions(store: Store, host: Host) {
      * It joins the thread as already sent, with the comment's pin number and no pin of its own.
      * Throws with the server's reason; the words are the caller's to keep.
      */
-    async followUp(id: string, note: Note) {
+    async followUp(id: string, note: Note, quote?: Quote) {
       const s = get(), root = s.items.find(i => i.id === id)
       if (!root || !noteSays(note)) return
-      const words = plain(note)
+      const words = withQuote(plain(note), quote)
       const last = threadOf(s.items, root).filter(i => i.sent).at(-1)
       if (!last?.sent) throw new Error('Send the comment first')
       const re = { batch: last.sent.batch, n: last.sent.i }
@@ -444,7 +467,7 @@ export function createActions(store: Store, host: Host) {
         }],
       })
       const item: Item = {
-        id: uid(), proto: root.proto, variant: root.variant, ...(root.state ? { state: root.state } : {}), n: root.n, body: note.body, tags: note.tags, shots: note.shots,
+        id: uid(), proto: root.proto, variant: root.variant, ...(root.state ? { state: root.state } : {}), n: root.n, quote, body: note.body, tags: note.tags, shots: note.shots,
         ...(root.target ? { target: root.target } : {}), ...(root.time ? { time: root.time } : {}),
         at: Date.now(), sent: { batch: sent.id, i: 1 }, re: { id: root.id, batch: re.batch, i: re.n },
       }
@@ -464,8 +487,8 @@ export function createActions(store: Store, host: Host) {
       }
     },
     clearError() { set({ error: '' }) },
-    openSheet(open: boolean) { set({ sheet: open }) },
-    openIsland(open: boolean) { if (get().island !== open) set({ island: open }) },
+    openSheet(open: boolean) { set({ sheet: open, ...(!open && { threadId: undefined }) }) },
+    openIsland(open: boolean) { if (get().island !== open) set({ island: open, ...(!open && { threadId: undefined }) }) },
   }
   return act
 }

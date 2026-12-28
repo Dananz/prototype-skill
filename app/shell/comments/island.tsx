@@ -14,7 +14,8 @@ import { lang, rtl, t, tn } from '../i18n'
 import { useAgentName, useCtx } from './ctx'
 import { islandPrefs, useIslandPrefs, type IslandPrefs } from './island-prefs'
 import { useEdgeDrag, type Side } from './island-drag'
-import { CommentList, Notices, PhoneReplyBox, REPLY_TAG_OWNER, useRows } from './list'
+import { CommentList, Notices, useRows } from './list'
+import { PhoneReplyBox, REPLY_TAG_OWNER, ThreadBack } from './focus-thread'
 import { linksNew } from './links'
 import { Icon, Listening, plain } from './ui'
 import { useKeyboardInsets } from './keyboard'
@@ -155,8 +156,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const card = useRef<HTMLDivElement>(null)
   const lastPanel = useRef(0)
   const cap = useRef<HTMLDivElement>(null)
-  const listScroll = useRef<HTMLDivElement>(null)
-  const [replyBox, setReplyBox] = useState<HTMLSpanElement | null>(null)
+  const [replyBox, setReplyBox] = useState<HTMLDivElement | null>(null)
   // Keep the reply mounted while the phone's picker has the stage.
   const replyPicking = phone && s.wholeTag && s.tagOwner?.startsWith(REPLY_TAG_OWNER)
   const open = (s.island && !replyPicking) || docked
@@ -166,20 +166,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const drawer = usePhoneDrawer(phone, s.island, cap, keyboardTop, kb, () => act.openIsland(false))
   const expandDrawer = drawer.expand
   useLayoutEffect(() => {
-    const list = listScroll.current
-    if (!phone || !open || !replyBox || !list) return
-    expandDrawer()
-    const revealReply = () => {
-      const view = list.getBoundingClientRect(), box = replyBox.getBoundingClientRect()
-      // Scroll within the comments, leaving the page and the keyboard's viewport in place.
-      if (box.top < view.top || box.height + 12 > view.height) list.scrollTop += box.top - view.top
-      else if (box.bottom + 12 > view.bottom) list.scrollTop += box.bottom + 12 - view.bottom
-    }
-    revealReply()
-    const observer = new ResizeObserver(revealReply)
-    observer.observe(list)
-    observer.observe(replyBox)
-    return () => observer.disconnect()
+    if (phone && open && replyBox) expandDrawer()
   }, [phone, open, replyBox, expandDrawer])
   useEffect(() => {
     const zone = cap.current?.closest('[data-zone]')
@@ -325,7 +312,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
         className="absolute inset-x-12 top-0 flex h-6 items-center justify-center rounded-full">
         <span aria-hidden className="h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-600" />
       </button>}
-      <h2 className="text-[13px] font-semibold">{t('Comments')}</h2>
+      {s.threadId ? <ThreadBack /> : <h2 className="text-[13px] font-semibold">{t('Comments')}</h2>}
       <Listening on={!!s.inbox?.listening} stalled={stalled > 0} className="ms-auto" />
       {fold || (!docked && <button type="button" data-shoot="island-collapse" onClick={() => act.openIsland(false)} aria-label={t('Collapse the comments')} className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-zinc-500 hover:bg-zinc-900/5 active:bg-zinc-900/10 dark:text-zinc-400 dark:hover:bg-white/10 dark:active:bg-white/15">
         <Icon name="chev" className="size-4" />
@@ -334,10 +321,10 @@ export function Island({ dock }: { dock: HTMLElement }) {
     {/* The list fades out at its own foot, so the fade never lies over what comes after it (a notice,
         the tags over the box). */}
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div ref={listScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
+      <div className="pt-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
         <PhoneReplyBox.Provider value={phone ? setReplyBox : null}><CommentList /></PhoneReplyBox.Provider>
       </div>
-      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-white to-transparent dark:from-zinc-900" />
+      <span hidden={!!s.threadId} aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-white to-transparent dark:from-zinc-900" />
     </div>
     <div className="shrink-0 space-y-2 px-2 empty:hidden"><Notices /></div>
   </>)
@@ -346,7 +333,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const list = (
     <div data-island-list className={`grid ${phone ? '' : 'transition-[grid-template-rows] duration-500 ease-[cubic-bezier(.2,.9,.25,1)]'}`} style={{ gridTemplateRows: phone || open ? '1fr' : '0fr' }} inert={!open}>
       <div className="min-h-0 overflow-hidden">
-        <div data-shoot="comments" className={`flex flex-col ${phone ? (drawer.dragging ? '' : 'transition-[height] duration-300 ease-out motion-reduce:transition-none') : 'max-h-[min(30rem,calc(100dvh-12rem))]'}`} style={phone ? { height: open ? drawer.height : 0 } : size.listH ? { height: size.listH, maxHeight: 'calc(100dvh - 9rem)' } : undefined}>{listBody()}</div>
+        <div data-shoot="comments" className={`flex flex-col ${phone ? (drawer.dragging || kb || keyboardTop ? '' : 'transition-[height] duration-300 ease-out motion-reduce:transition-none') : 'max-h-[min(30rem,calc(100dvh-12rem))]'}`} style={phone ? { height: open ? drawer.height : 0 } : size.listH || s.threadId ? { height: size.listH || 530, maxHeight: 'calc(100dvh - 9rem)' } : undefined}>{listBody()}</div>
       </div>
     </div>
   )
@@ -448,9 +435,10 @@ export function Island({ dock }: { dock: HTMLElement }) {
   // panel's tab already names it, so no title; who is listening goes under the bar.
   if (docked) return createPortal(
     <div data-island data-comment-ui="" data-docked data-shoot="comments" className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 pt-3"><CommentList /></div>
+      {s.threadId && <ThreadBack />}
+      <div className="pt-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 pt-3"><CommentList /></div>
       <div className="shrink-0 space-y-2 px-2 pb-2 empty:hidden"><Notices /></div>
-      <div className="shrink-0 border-t border-black/[.07] dark:border-white/10">
+      <div hidden={!!s.threadId} className="shrink-0 border-t border-black/[.07] dark:border-white/10">
         <RoundTray /><OptionsTray />
         {s.place || onCard ? bar : <p className="px-3 py-3 text-center text-xs text-zinc-400">{t('Open a variant to comment on it.')}</p>}
         {field.pictures}
@@ -463,17 +451,17 @@ export function Island({ dock }: { dock: HTMLElement }) {
   // sides and foot: its padding is the pill row's room (the pill draws over it, shell.ts), only
   // the foot's while folded, and none while it rides the keyboard.
   if (phone) return (<>
-    {open && <button type="button" aria-label={t('Collapse the comments')} onClick={() => act.openIsland(false)} className="pointer-events-auto absolute inset-0 bg-black/30" />}
+    {open && !s.threadId && <button type="button" aria-label={t('Collapse the comments')} onClick={() => act.openIsland(false)} className="pointer-events-auto absolute inset-0 bg-black/30" />}
     <div ref={cap} data-island data-comment-ui="" data-open={open || undefined} data-preview-drawer={!open && !replyPicking && (showNews || tray) ? '' : undefined}
       className="pointer-events-auto absolute inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-[22px] border-t border-black/10 bg-white pb-[calc(var(--pill-h,0px)-var(--isl-h,0px))] text-zinc-900 shadow-[0_-10px_30px_-18px_rgb(0_0_0/.35)] transition-[padding-bottom,bottom,border-radius] duration-300 ease-out dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 [[data-fold]_&]:pb-[max(.5rem,env(safe-area-inset-bottom))] [[data-tweaks-up]_&]:rounded-t-none [[data-tweaks-up]_&]:border-t-transparent [[data-tweaks-up]_&]:shadow-none"
-      style={{ ...(kb || phoneTyping ? { bottom: kb, paddingBottom: 4 } : {}), ...(edge ? { boxShadow: `inset 0 2px ${edge}, inset 2px 0 ${edge}, inset -2px 0 ${edge}` } : {}) }}>
+      style={{ ...(kb || phoneTyping ? { bottom: kb, paddingBottom: 4, maxHeight: `calc(100dvh - ${keyboardTop + kb}px)` } : {}), ...(edge ? { boxShadow: `inset 0 2px ${edge}, inset 2px 0 ${edge}, inset -2px 0 ${edge}` } : {}) }}>
       {list}
       {replyPicking ? (
         <div className="flex min-h-14 items-center justify-between gap-2 px-4 text-sm">
           <span className="text-zinc-600 dark:text-zinc-300">{t('Tap an element')}</span>
           <button type="button" data-shoot="comment-answer-tag-cancel" onClick={() => act.wholeTagDone(null)} className="h-10 rounded-full px-3 font-medium hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
         </div>
-      ) : <>{newsRow}<RoundTray phone /><OptionsTray phone />{bar}{field.pictures}</>}
+      ) : <div className={s.threadId ? 'hidden' : 'contents'}>{newsRow}<RoundTray phone /><OptionsTray phone />{bar}{field.pictures}</div>}
     </div>
     {field.menu}
   </>)
@@ -536,7 +524,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
               {listBody(<button type="button" data-shoot="island-fold" onClick={() => act.openIsland(false)} aria-label={t('Fold the comments')}
                 className="-me-1.5 grid size-7 shrink-0 place-items-center rounded-full text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"><Icon name="fold-right" className="size-3.5" /></button>)}
               {newsRow}
-              <div className="border-t border-black/[.06] dark:border-white/[.06]"><RoundTray /><OptionsTray />{bar}</div>
+              <div hidden={!!s.threadId} className="border-t border-black/[.06] dark:border-white/[.06]"><RoundTray /><OptionsTray />{bar}</div>
               {field.pictures}{field.menu}
               {open && !folding && edgeHandle('sideW', 'start')}
             </div>
@@ -620,10 +608,12 @@ export function Island({ dock }: { dock: HTMLElement }) {
       {open && <>{edgeHandle('listH', top ? 'bottom' : 'top')}{edgeHandle('listW', 'start')}{edgeHandle('listW', 'end')}</>}
       {chips}
       {list}
-      {newsRow}
-      <RoundTray /><OptionsTray />
-      {bar}
-      {field.pictures}{field.menu}
+      <div className={s.threadId ? 'hidden' : 'contents'}>
+        {newsRow}
+        <RoundTray /><OptionsTray />
+        {bar}
+        {field.pictures}{field.menu}
+      </div>
     </div>
   )
 }
