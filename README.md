@@ -139,6 +139,16 @@ Copy the whole repository, not just `SKILL.md`.
 
 </details>
 
+## Comparing sounds
+
+Ask Prototype to compare local audio files. Each file gets a numbered variant.
+Play, pause or jump along the waveform from the gallery, or play directly from
+the project tree. Select the circle to pick a sound. Open its name to download it.
+
+For a quick comparison in a chat that supports interactive HTML, ask for
+an inline prototype. The sounds travel with the HTML and its selection stays
+local. See the [audio guide](references/audio.md) for commands and formats.
+
 ## Comments and follow-ups
 
 Keep talking in the same conversation and everything lands in the same app:

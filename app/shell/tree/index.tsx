@@ -1,3 +1,4 @@
+import { AudioButton } from '../audio/view'
 // The project tree as the sidebar (design #1 of its prototype): designs › flows › screens, each
 // screen's options and the explorations built on them, then explorations on no screen. With
 // Conversation first on, the page's scope cuts it (this conversation, the whole project, starred);
@@ -350,6 +351,7 @@ function Tree({ api, desk }: { api: TreeApi; desk?: boolean }) {
         icon={<span className={'grid size-4 shrink-0 place-items-center rounded text-[10px] font-semibold tabular-nums ' + (n.picked ? 'bg-emerald-500 text-white' : 'bg-zinc-900/[.06] text-zinc-500 dark:bg-white/10 dark:text-zinc-400 ') + (faint ? 'opacity-60' : '')}>{num}</span>}
         label={<span className="flex min-w-0 items-center gap-1" title={n.became ? t('became {name}', { name: n.became }) : undefined}><span dir="auto" className={'truncate ' + (faint ? 'text-zinc-500' : fresh ? 'font-medium' : '')}>{n.label}</span><Level level={n.level} />{favOf(n.route!) && <Ph name="starFill" className="size-3 shrink-0 text-amber-400" />}</span>}
         end={<>{optionEnd(n)}
+          {n.audio && <AudioButton clip={{ ...n.audio, name: n.label }} small />}
           {tone === 'candidate' && recOf(n.route!.split('/')[0])?.pick === n.route!.split('/')[1] && <span data-tree-rec title={recSays(num)} className={'flex shrink-0 ' + REC}><Ph name="sparkle" className="size-3" /></span>}
           {fresh && <span data-tree-new role="img" aria-label={t('New')} className="flex h-4 shrink-0 items-center"><span className="size-1.5 rounded-full bg-amber-500" /></span>}
         </>} />

@@ -3,6 +3,8 @@
 //
 //   proto up [--name "Session name"] [--lang en|he] [--stack react|vue]   create or restart, print the URL; an existing
 //             session's copy of the app (shell, config, packages) is brought up to date first
+//   proto audio <slug> <file> … [--names '["Drop","Bell"]'] [--title "…"] [--ask "…"]
+//             [--inline output.html --lang en|he]   self-contained chat version, no server needed
 //   proto add <slug> --title "…" --variants "A:Name,B:Name" [--ask "…"] [--kind phone] [--screen 402x874]
 //             [--from <slug>/<letter>[,<slug>/<letter>…]]   built from those variants: nested under the first
 //             [--from-picks]   built from every variant the user picked in this session
@@ -140,6 +142,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assignmentNeeded, buildUpNeeded, isCurrent } from '../app/assignment.mjs'
+import { inputs as audioInputs, inlineAudio, writeSounds } from './audio.mjs'
 import { idOf, letterOf, numberOf, VARIANT_EXTENSIONS } from '../app/numbers.mjs'
 import { linksIn } from '../app/links.mjs'
 import { designFile, designIds, designOf, designText, entryOf, freeId, readDesign } from './design.mjs'
@@ -669,7 +672,7 @@ async function importLegacy(dir, project) {
 // After `proto add` writes a prototype: the running server lists it now, whether or not its file
 // watcher reported the new folder (app/server.mjs, /rescan).
 async function add() {
-  await appTheme()
+  if (cmd !== 'audio') await appTheme()
   const slug = addFiles()
   const s = readSession(sessionDir())
   if (s?.port && slug) await fetch(`http://127.0.0.1:${s.port}/__proto/rescan`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug }), signal: AbortSignal.timeout(3000) }).catch(() => {})
@@ -696,6 +699,16 @@ async function compiles() {
   if (!s?.port || !alive(s.pid)) return true
   await sleep(150) // the server hears of the change first
   try { return (await fetch(`http://127.0.0.1:${s.port}/shell/shell.css?t=${Date.now()}`, { signal: AbortSignal.timeout(20_000) })).ok } catch { return true }
+}
+async function audio() {
+  try {
+    if (flags.inline !== undefined) {
+      const clips = audioInputs(args.slice(1), flags.names)
+      return console.log(inlineAudio(clips, flags))
+    }
+    if (flags.variants || flags.kit || flags.current || flags.kind || flags.slot) die('proto audio takes files and optional --names, without a screen template')
+    await add()
+  } catch (e) { die(e.message) }
 }
 function addFiles() {
   const dir = sessionDir()
@@ -800,6 +813,18 @@ function addFiles() {
     drop.push('referenceOnly')
     slotIn = { parent, letter, id: flags.slot }
   }
+  const existing = current()
+  if (existing.audio && cmd !== 'audio' && (flags.variants || flags.current)) die('append audio files with proto audio ' + slug + ' <file> …')
+  if (cmd === 'audio') {
+    if (!existing.audio && Object.keys(existing.variants).length) die('choose a new slug for audio variants')
+    const clips = audioInputs(args.slice(1), flags.names, existing.variants)
+    writeSounds(pdir, kit.ext, clips)
+    set.audio = { ...existing.audio }
+    for (const { id, file, asset, name } of clips) {
+      set.audio[id] = { file, asset }
+      added[id] = name
+    }
+  }
   const list = String(flags.variants || '').split(',').map(x => x.trim()).filter(Boolean)
   const fresh = []
   // On the design kit: a new prototype takes its frame from it, unless told otherwise.
@@ -819,7 +844,7 @@ function addFiles() {
     const name = rest.join(':').trim() || id
     added[id] = name
   }
-  Object.assign(set, creativity.levelsFor(projectRoot(), current(), added, flags, die))
+  if (cmd !== 'audio') Object.assign(set, creativity.levelsFor(projectRoot(), current(), added, flags, die))
   for (const [id, name] of Object.entries(added)) {
     const file = join(pdir, `${id}.${kit.ext}`)
     if (!existsSync(file)) { writeFileSync(file, stubOf(stub, id, name)); fresh.push(id) }
@@ -859,9 +884,9 @@ function addFiles() {
     patchSession(dir, now => ({ building: { ...now.building, ...Object.fromEntries(fresh.map(id => [`${slug}/${id}`, at])) } }))
   }
   console.log(`${pdir}: ${Object.keys(meta.variants).map(id => `${id}.${kit.ext}`).join(' ') || 'no variants'}`)
-  console.log(`brief ${join(dir, '.proto', 'briefs', `${slug}.json`)}`)
+  if (cmd !== 'audio') console.log(`brief ${join(dir, '.proto', 'briefs', `${slug}.json`)}`)
   if (kit.slot && typeof meta.from === 'string' && meta.from.includes('/') && !meta.slot && !meta.referenceOnly) console.log(`assignment needed: if these variants replace part of ${meta.from}, wrap that element in <Slot> and connect ${slug} with --from ${meta.from} --slot <id> before presenting them. Use --reference-only only for a separate design that uses the parent as a reference.`)
-  if (isNew) for (const line of system.designLines(projectRoot())) console.log(line)
+  if (isNew && cmd !== 'audio') for (const line of system.designLines(projectRoot())) console.log(line)
   if (flags.fonts) { console.log(''); fonts(!!flags.hebrew || s.lang === 'he') }
   // Last, where a long chained output can't bury it: agents held the link back until the build was over.
   if (s.url) {
@@ -3547,7 +3572,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
 
 const commands = {
   component: components, built: components,
-  up, add, level, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(!!flags.quiet), ls,
+  up, add, audio, level, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(!!flags.quiet), ls,
   stop: async () => { await stop(); console.log('stopped (files kept; proto up restarts it on the same link)') },
   // --project is the project's folder on every command, so the whole app is --all.
   rm: () => flags.all ? removeApp(sessionDir()) : rmMine(),
@@ -3599,7 +3624,7 @@ function numbersToLetters() {
   for (const [i, a] of args.entries()) args[i] = byNumber(a)
   for (const k of ['from', 'to', 'until']) if (typeof flags[k] === 'string') flags[k] = flags[k].split(',').map(r => byNumber(r.trim())).join(',')
 }
-if (commands[cmd]) numbersToLetters()
+if (commands[cmd] && cmd !== 'audio') numbersToLetters()
 // The help is this file's opening comment, however many lines it grows to.
 if (!commands[cmd]) {
   const head = readFileSync(fileURLToPath(import.meta.url), 'utf8').split(/\r?\n/).slice(1)
