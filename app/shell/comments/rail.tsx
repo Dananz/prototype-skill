@@ -5,6 +5,7 @@ import { uiBox } from '../portals'
 import { t } from '../i18n'
 import { useCtx } from './ctx'
 import { CommentList, SendBar, useRows } from './list'
+import { ThreadBack } from './focus-thread'
 import { Icon } from './ui'
 
 const BACKDROP = '[--backdrop-opacity:0.3] [--bleed:3rem] dark:[--backdrop-opacity:0.6] fixed inset-0 z-[200] min-h-dvh bg-black opacity-[calc(var(--backdrop-opacity)*(1-var(--drawer-swipe-progress)))] transition-opacity duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:duration-0 data-ending-style:opacity-0 data-starting-style:opacity-0 data-ending-style:duration-[calc(var(--drawer-swipe-strength)*400ms)] supports-[-webkit-touch-callout:none]:absolute'
@@ -22,11 +23,12 @@ export function PhoneSheet() {
             <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             <Drawer.Content className="flex min-h-0 flex-1 flex-col px-3">
               <div className="flex items-center gap-2 pb-1 ps-1 pt-1">
-                <Drawer.Title className="text-[17px] font-semibold">{t('Comments')}</Drawer.Title>
+                {s.threadId && <ThreadBack />}
+                <Drawer.Title className={s.threadId ? 'sr-only' : 'text-[17px] font-semibold'}>{t('Comments')}</Drawer.Title>
                 <Drawer.Close aria-label={t('Close')} className="ms-auto grid size-9 place-items-center rounded-full text-zinc-500 active:bg-zinc-900/5 dark:active:bg-white/10"><Icon name="x" /></Drawer.Close>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-1"><CommentList roomy onOpen={() => act.openSheet(false)} /></div>
-              <SendBar className="-mx-3 mt-2 shrink-0 border-t border-black/[.06] px-3 pt-3 dark:border-white/10" onAdd={() => { act.openSheet(false); act.toggle() }} />
+              <div style={s.threadId ? { minHeight: '60dvh' } : undefined} className="pt-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-1"><CommentList roomy onOpen={() => act.openSheet(false)} /></div>
+              {!s.threadId && <SendBar className="-mx-3 mt-2 shrink-0 border-t border-black/[.06] px-3 pt-3 dark:border-white/10" onAdd={() => { act.openSheet(false); act.toggle() }} />}
             </Drawer.Content>
           </Drawer.Popup>
         </Drawer.Viewport>

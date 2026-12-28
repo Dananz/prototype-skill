@@ -1,5 +1,4 @@
-// A done comment's chevron follows the page: closed, it points to where the line reads on to
-// (right in English, left in Hebrew), and open it points down in both.
+// Both thread and Build back arrows follow the current reading direction.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -13,14 +12,8 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
   const helpers = `
     const until = async (f, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 50))) { const v = f(); if (v) return v } return null }
     const row = () => document.querySelector('[data-shoot=comment-row]')
-    // Where the chevron's tip sits from its middle, on screen, with every transform on it applied.
-    const points = () => {
-      const svg = row().querySelector('button[aria-expanded] > svg:last-child'), m = svg.querySelector('path').getScreenCTM()
-      const dx = m.a * 3, dy = m.b * 3
-      return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up')
-    }
   `
-  const page = await openPage(`${local}rtlchev/A?theme=dark`)
+  const page = await openPage(`${local}rtlchev/A?theme=dark`, { init: "localStorage.setItem('proto-island', JSON.stringify({listW: 370}))" })
   try {
     const added = await page.run(`(async () => {
       ${helpers}
@@ -28,7 +21,7 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'C', shiftKey: true, bubbles: true }))
       const box = await until(() => document.querySelector('[data-shoot=whole-input]'))
       if (!box) return 'no whole-variant box'
-      box.textContent = 'Chevron direction'
+      box.textContent = 'תוריד את הטקסט תשאיר רק אייקון'
       box.dispatchEvent(new Event('input', { bubbles: true }))
       ;(await until(() => document.querySelector('[data-shoot=whole-add]'))).click()
       ;(await until(() => document.querySelector('[data-shoot=send]'))).click()
@@ -39,22 +32,40 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
     for (let i = 0; i < 40 && !/proto reply (\S+)/.test(heard); i++) { heard += proto(['inbox'], { stdout: true }); await new Promise(r => setTimeout(r, 250)) }
     const batch = /proto reply (\S+)/.exec(heard)?.[1]
     if (!batch) fail(`rtl chevron: the comment never reached the inbox:\n${heard}`)
-    proto(['reply', batch, 'Done', '--done'])
+    proto(['reply', batch, 'השארתי רק את אייקון המטרה ליד מספר ההערה.', '--done', '--as', 'codex'])
 
-    for (const [lang, closed] of [['en', 'right'], ['he', 'left']]) {
+    for (const [lang, back] of [['en', 'left'], ['he', 'right']]) {
       await page.run(`location.href = '${local}rtlchev/A?theme=dark&lang=${lang}'`)
       await new Promise(r => setTimeout(r, 500))
       const seen = await page.run(`(async () => {
         ${helpers}
-        if (!await until(() => row()?.querySelector('button[aria-expanded] > svg:last-child'))) return 'no done row'
-        const was = points()
-        row().querySelector('button[aria-expanded]').click()
-        if (!await until(() => row().querySelector('button[aria-expanded=true]'))) return 'the row did not open'
-        const open = points()
-        row().querySelector('button[aria-expanded]').click()
-        return was + ',' + open
+        document.querySelector('[data-shoot=island-open][aria-expanded=false]')?.click()
+        const reply = await until(() => row()?.querySelector('[data-shoot=comment-answer]'))
+        if (!reply) return 'no done row'
+        const checkPair = root => {
+          const mine = root.querySelector('.pt-mine'), agent = root.querySelector('.pt-agent')
+          if (getComputedStyle(agent, '::before').content !== 'none') return 'unexpected connector'
+          for (const message of [mine, agent]) {
+            const bubble = message.querySelector('.pt-bubble').getBoundingClientRect()
+            const arrow = message.querySelector('[data-shoot=quote-message]')?.getBoundingClientRect()
+            if (!arrow?.width) return 'missing reply button'
+            if (message === mine && arrow.right > bubble.left) return 'expected my reply button on the left'
+            if (message === agent && arrow.left < bubble.right) return 'expected the agent reply button on the right'
+          }
+        }
+        const listError = checkPair(row())
+        if (listError) return listError + ' in the list'
+        reply.click()
+        const button = await until(() => document.querySelector('[data-shoot=thread-back]'))
+        if (!button) return 'no Back button'
+        const threadError = checkPair(document.querySelector('[data-shoot=focus-thread]'))
+        if (threadError) return threadError + ' in the thread'
+        const direction = button.querySelector('path').getScreenCTM().a > 0 ? 'left' : 'right'
+        button.click()
+        if (!await until(() => !document.querySelector('[data-shoot=focus-thread]'))) return 'Back did not close the thread'
+        return direction
       })()`)
-      if (seen !== `${closed},down`) fail(`rtl chevron: in ${lang} it should point ${closed}, then down when open; it points ${seen}`)
+      if (seen !== back) fail(`rtl chevron: in ${lang} it should point ${back}, saw ${seen}`)
     }
   } finally { page.close() }
 
@@ -77,5 +88,5 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
     } finally { phone.close() }
   }
   proto(['archive', 'rtlchev'])
-  console.log('\nOK: a done comment\'s chevron points along the line in both directions, and down when open')
+  console.log('\nOK: the Back arrows in a thread and a Build note follow the page direction')
 }

@@ -1,0 +1,77 @@
+/* The list owns its scroll position. The conversation is constrained to the
+   drawer's content area, below its grip and above the phone's safe area. */
+.pt-scroll:has(> .pt-thread) { overflow: hidden; }
+.pt-feed { transition: filter .2s, opacity .2s; }
+.pt-feed[inert] { filter: blur(10px) saturate(.24); opacity: .26; }
+.pt-conversation, .pt-thread {
+  --pt-muted: #61616c;
+  --pt-surface: #f0f0f4;
+  --pt-line: #d6d6df;
+  --pt-ink: #282831;
+  --pt-panel: rgb(252 252 254 / .76);
+  color: var(--pt-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: start;
+  cursor: auto;
+}
+.dark :is(.pt-conversation, .pt-thread) {
+  --pt-muted: #b3b3bf;
+  --pt-surface: #303036;
+  --pt-line: #474750;
+  --pt-ink: #f6f6fa;
+  --pt-panel: rgb(27 27 31 / .72);
+}
+.pt-conversation { padding: 12px 6px 8px; }
+.pt-message { display: flex; align-items: center; gap: 4px; }
+/* Keep each reply control on the inner side of its bubble in either shell language. */
+.pt-mine { justify-content: right; }
+.pt-agent { justify-content: left; }
+.pt-mine:dir(ltr) > .pt-reply, .pt-agent:dir(rtl) > .pt-reply { order: -1; }
+.pt-bubble { min-width: 0; white-space: pre-wrap; }
+.pt-agent .pt-bubble { border-radius: 16px 16px 16px 6px; background: var(--pt-surface); padding: 10px 13px; }
+.pt-author, .pt-tools, .pt-count, .pt-divider { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--pt-muted); }
+.pt-author { font-weight: 600; margin-bottom: 4px; }
+:is(.pt-author, .pt-tools) time { margin-inline-start: auto; font-variant-numeric: tabular-nums; font-weight: 400; }
+.pt-tools { flex-wrap: wrap; margin-top: 5px; gap: 3px; }
+.pt-action, .pt-count { border-radius: 20px; min-height: 32px; padding-inline: 8px; }
+.pt-action { display: grid; place-items: center; flex: none; color: var(--pt-muted, currentColor); }
+:is(.pt-action, .pt-count):hover { background: rgb(128 128 138 / .14); color: var(--pt-ink); }
+.pt-mine .pt-bubble, .pt-pair > button {
+  padding: 9px 13px; background: #464192; color: white;
+  border-radius: 16px 16px 6px 16px;
+}
+.pt-pair > button { width: fit-content; max-width: 90%; margin-left: auto; }
+.pt-pair .pt-mine + .pt-agent { margin-top: 10px; }
+.pt-pair .pt-agent .pt-bubble { flex: 1; max-width: none; }
+.pt-thread { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--pt-panel); z-index: 1; }
+.pt-stream { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pt-messages { padding: 14px 12px 20px; }
+.pt-turn + .pt-turn, .pt-turn .pt-agent { margin-top: 14px; }
+.pt-turn .pt-bubble { max-width: 86%; }
+.pt-divider { margin-bottom: 12px; gap: 10px; }
+.pt-divider::before, .pt-divider::after { content: ''; height: 1px; background: var(--pt-line); flex: 1; }
+.pt-quote { display: flex; gap: 4px; justify-content: space-between; padding-inline-start: 9px; border-inline-start: 2px solid; margin: 4px 4px 8px; font-size: 13px; white-space: pre-wrap; }
+.pt-quote > div { min-width: 0; }
+.pt-composer { position: relative; margin: 6px 10px 10px; padding: 6px; border-radius: 23px; background: var(--pt-surface); border: 1px solid var(--pt-line); }
+.pt-composer:focus-within { outline: 1.5px solid var(--proto-focus); }
+.pt-composer .pt-quote { margin: 5px 8px; max-height: min(14dvh, 100px); overflow: auto; }
+.pt-input { flex: 1; min-width: 0; min-height: 36px; max-height: min(18dvh, 120px); overflow: auto; padding: 7px 2px; white-space: pre-wrap; text-align: start; outline: none; cursor: text; }
+.pt-latest { position: absolute; inset-inline: 0; top: -42px; margin-inline: auto; width: 34px; height: 34px; background: var(--pt-surface); box-shadow: 0 2px 12px #0002; border: 1px solid var(--pt-line); }
+@media (hover: hover) and (pointer: fine) {
+  .pt-message:not(:hover):not(:focus-within) .pt-reply { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .pt-input { font-size: 16px; }
+  .pt-action, .pt-count { min-height: 36px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pt-thread { animation: pt-open .18s cubic-bezier(.22,.8,.27,1); }
+  @keyframes pt-open { from { opacity: 0; transform: translateY(10px); } }
+}
+.pt-divider.pt-new { margin-top: 16px; color: #0879a7; }
+.dark .pt-divider.pt-new { color: #7dd3fc; }
+.pt-divider.pt-new::before, .pt-divider.pt-new::after { background: currentColor; opacity: .3; }
+.pt-scroll:has(> .pt-thread) .pt-feed { pointer-events: none; }
+.pt-conversation .pt-tools { white-space: normal; }

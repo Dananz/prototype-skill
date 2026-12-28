@@ -1,6 +1,20 @@
 // Hebrew for the comments strings: the English as written in t(), then the Hebrew. Address the user in
 // masculine singular (בחר, שלח). Keep variant letters, shortcuts and placeholders ({n}) as they are.
 export default {
+  'Back to comment': 'חזרה להערה',
+  'All comments': 'כל ההערות',
+  'Thread': 'שרשור',
+  'One reply': 'תגובה אחת',
+  '{n} replies': '{n} תגובות',
+  'New reply': 'תשובה חדשה',
+  'Quote this message': 'תגובה עם ציטוט',
+  'Remove quote': 'הסרת ציטוט',
+  'You': 'אני',
+  'Latest message': 'להודעה האחרונה',
+  'Reply in thread…': 'תגובה בשרשור…',
+  'Answered': 'נענתה',
+  'In queue': 'בתור',
+  'Send this comment': 'שליחת ההערה הזו',
   'Could not send': 'לא ניתן לשלוח',
   'Asked for copy options': 'התבקשו אפשרויות נוסח',
   'Highlighted text': 'טקסט מסומן',

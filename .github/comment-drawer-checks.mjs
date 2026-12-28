@@ -135,8 +135,6 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     const ready = await page.run(`(async () => {
       ${until}
       document.querySelector('[data-news=reply]').click();
-      const row = await until(() => document.querySelector('[data-shoot=comment-row] button[aria-expanded]:not([aria-haspopup])'));
-      row?.click();
       return !!(await until(() => document.querySelector('[data-shoot=comment-answer]')))
     })()`)
     assert(ready, 'the finished thread must offer Reply')
@@ -144,6 +142,8 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     const rect = selector => page.run(`document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().toJSON()`)
     const comments = '[data-shoot=comments]'
     const half = await rect(comments)
+    await page.run(`{const list = document.querySelector('[data-shoot=comments] .overflow-y-auto'); list.scrollTop = list.scrollHeight}`)
+    await wait(100)
     if (shots) await page.screenshot(join(shots, 'thread.png'))
     const editor = '[data-shoot=comment-answer-box] [contenteditable=true]'
     const tap = async selector => {
@@ -152,11 +152,14 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
       await page.touch('touchStart', [[box.left + box.width / 2, box.top + box.height / 2]])
       await page.touch('touchEnd', [])
     }
-    await page.run(`document.addEventListener('click', function checkReplyFocus(event) {
-      if (!event.target.closest('[data-shoot=comment-answer]')) return;
-      document.documentElement.dataset.replyFocusInClick = String(document.activeElement?.matches('${editor}'));
-      document.removeEventListener('click', checkReplyFocus);
-    })`)
+    // The shell shields comment events from page listeners. Observe the
+    // drawer itself and require focus before the original tap finishes.
+    await page.run(`document.querySelector('[data-island]').addEventListener('click', event => {
+      if (!event.target.closest('[data-shoot=comment-answer]')) return
+      event.currentTarget.addEventListener('focusin', e => {
+        if (e.target.matches('${editor}')) document.documentElement.dataset.replyFocusInClick = String(event.eventPhase !== Event.NONE)
+      }, { capture: true, once: true })
+    }, { capture: true, once: true })`)
     await tap('[data-shoot=comment-answer]')
     assert(await page.run(`document.documentElement.dataset.replyFocusInClick === 'true'`), 'Reply must focus within the tap so Safari opens its keyboard')
     assert(await page.run(`(async () => { ${until}; return !!(await until(() => document.activeElement?.matches('${editor}'))) })()`), 'tapping Reply must focus its editor')
@@ -179,7 +182,7 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     }); visualViewport.dispatchEvent(new Event('resize'))`)
     await wait(450)
     const drawer = await rect('[data-island]')
-    assert(drawer.bottom <= 715 && drawer.top >= 180, 'the expanded drawer must fit in the visible viewport after the keyboard pans it')
+    assert(drawer.bottom <= 715 && drawer.top >= 180, `the expanded drawer must fit in the visible viewport after the keyboard pans it (${drawer.top} to ${drawer.bottom}, scroll ${await page.run('scrollY')})`)
     assert(await editorVisible(), 'the keyboard must leave the reply editor and actions visible')
     await page.key('Escape')
     await page.run(`delete visualViewport.height; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('resize'))`)
@@ -204,9 +207,13 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     assert(await untilPage(`document.activeElement?.matches('${editor}') && document.activeElement.querySelector('[data-tag]')?.textContent === '@Preview target'`), 'the chosen element must appear as a tag in the same focused draft')
     if (shots) await page.screenshot(join(shots, 'reply-tagged.png'))
     await wait(350)
+    await tap('[data-shoot=focus-thread] [data-shoot=comment-reply] [data-shoot=quote-message]')
+    assert(await untilPage(`document.querySelector('[data-shoot=comment-answer-box] blockquote')?.textContent.includes('הגדלתי את הרווח')`), 'quoting the agent must keep its words beside the tagged draft')
+    await wait(350)
     await tap('[data-shoot=comment-answer-send]')
     assert(await untilPage(`JSON.parse(localStorage.getItem('${commentsKey(app)}') ?? '{}').items?.some(item => item.re && item.tags?.length === 1)`), 'the follow-up must save the element tag')
+    assert(!await rect('[data-shoot=comment-answer-box] blockquote'), 'a sent quote must not carry over to the next reply')
     const inbox = proto(['inbox'], { stdout: true })
-    assert(inbox.includes('Please adjust this') && inbox.includes('Preview target'), 'the follow-up and its tag must reach the agent')
+    assert(inbox.includes('Please adjust this') && inbox.includes('Preview target') && inbox.includes('> Codex'), 'the follow-up and its tag must reach the agent')
   } finally { page.close() }
 }

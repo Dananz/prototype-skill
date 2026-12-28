@@ -1,23 +1,19 @@
-// The comments as a list, the rail's body and the phone sheet's, grouped by what needs you:
-// Ready to send (drafts, and the unfinished one), With Claude (sent, not done), and Done, which
-// folds to one line each and opens to show what Claude said. The bottom bar is Add and Send.
-// A comment and the follow-ups answering Claude about it are one row, a thread, in the section of
-// its last turn: an answer to a done comment brings it back to With Claude.
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react'
+// Each root and all its follow-ups occupy one row in the section of the last turn.
+// The thread is a sibling of the list so a status change never remounts its editor.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Conversation, FocusThread } from './focus-thread'
 import { flushSync } from 'react-dom'
 import { Menu } from '@base-ui/react/menu'
 import { uiBox } from '../portals'
 import { t, tn } from '../i18n'
 import { useAgentName, useCtx } from './ctx'
 import { isRoot, progress, threadOf, useStore, type Said } from './store'
-import type { CState, Item, Note } from './types'
-import { editable, inScope, noteSays, shotsOf } from './types'
-import { PLACEHOLDER, useTagField } from './tag-field'
+import type { CState, Item, Quote } from './types'
+import { editable, inScope, shotsOf } from './types'
 import { variantRef } from '../variants'
 import { LinksTray } from './links'
-import { aboutOf, ACTION, Body, Icon, Listening, MOD, PinDot, PRIMARY, Reply, since, spanOf, SrcTag, ViewChip, Working, PictureStrip } from './ui'
+import { aboutOf, Body, Icon, Listening, spanOf, SrcTag, ViewChip, PictureStrip } from './ui'
 import { besideWords, InlineImage } from './inline-image'
-import { isSendKey, sendKeyLabel } from './enter-sends'
 
 export function useRows() {
   const { store, act } = useCtx()
@@ -36,7 +32,7 @@ export function useRows() {
   const held = s.held && inScope(s.scope, s.held.proto) ? s.held : null
   return { s, rows, held, drafts: items.filter(i => !i.sent).length, stalled: rows.filter(r => r.stopped && (r.state === 'sent' || r.state === 'seen')).length }
 }
-type Row = ReturnType<typeof useRows>['rows'][number]
+export type Row = ReturnType<typeof useRows>['rows'][number]
 
 const Head = ({ title, n, tone = 'text-zinc-500', children }: { title: string; n: number; tone?: string; children?: ReactNode }) => (
   <h3 className={`flex items-center gap-2 px-1 pb-1.5 pt-4 text-xs font-semibold first:pt-1 ${tone}`}>{title}<span className="rounded-full bg-zinc-900/[.06] px-1.5 text-[11px] font-medium tabular-nums dark:bg-white/10">{n}</span>{children}</h3>
@@ -81,17 +77,7 @@ const More = ({ item, edit, show, size = 'size-8', className = '' }: { item: Ite
     </Menu.Root>
   )
 }
-/**
- * Changes a sent comment, while it waits for the agent to take it. It keeps its place when it can't
- * be used, fading out there, so the bubble beside it never moves as a follow-up is taken. A
- * comment's own Edit is in its menu (More).
- */
-const Edit = ({ on, onClick, className = '' }: { on: boolean; onClick: () => void; className?: string }) => <button data-shoot={on ? 'edit-sent' : undefined} inert={!on} aria-hidden={!on} onClick={e => { e.stopPropagation(); onClick() }} aria-label={t('Edit this comment')} className={`grid size-8 shrink-0 place-items-center rounded-full text-zinc-400 transition-[opacity,transform,color] duration-200 ease-out hover:text-zinc-700 active:bg-zinc-900/5 motion-reduce:transition-none dark:hover:text-zinc-200 dark:active:bg-white/10 ${on ? 'scale-100 opacity-100' : 'pointer-events-none scale-75 opacity-0'} ${className}`}><Icon name="share-pencil" className="size-4" /></button>
 const Where = ({ item, here }: { item: Item; here: boolean }) => { const { store } = useCtx(); return !item.variant || (here && !store.get().place?.compare) ? null : <span className="shrink-0 rounded bg-zinc-900/[.05] px-1 font-mono text-[10px] text-zinc-500 dark:bg-white/10">{variantRef(null, item.variant)}</span> }
-/** What a row is about: the element a comment is on, or a decision with its icon (it is on no element). */
-const About = ({ item }: { item: Item }) => item.action
-  ? <span className="inline-flex min-w-0 items-center gap-1.5"><Icon name={ACTION[item.action].icon} className="size-3.5" /><span className="truncate">{aboutOf(item)}</span></span>
-  : <span dir="auto">{aboutOf(item)}</span>
 // What a comment carries besides its words: its screenshot, how many it tags, where in the code it is.
 const Extras = ({ item }: { item: Item }) => (item.tags.length > 0 || besideWords(item.body, shotsOf(item)).length || item.target?.src) ? (
   <span className="mt-2 block min-w-0 text-[11px] text-zinc-400">
@@ -104,180 +90,52 @@ const Extras = ({ item }: { item: Item }) => (item.tags.length > 0 || besideWord
 ) : null
 
 /** A draft: a card you can open to edit, with its menu. */
-function Draft({ r, active, roomy, onOpen }: { r: Row; active: boolean; roomy: boolean; onOpen: () => void }) {
+function Draft({ r, active, onOpen }: { r: Row; active: boolean; onOpen: () => void }) {
   const { item } = r
+  const { store, act } = useCtx()
+  const { sending } = useStore(store)
+  const [text, setText] = useState<string | null>(null)
+  const pencil = useRef<HTMLButtonElement>(null)
+  const edit = () => {
+    if (item.body.some(seg => typeof seg !== 'string') || item.tags.length || shotsOf(item).length || item.time) return onOpen()
+    setText(item.body.join(''))
+  }
+  const finish = (save: boolean) => {
+    if (save && text != null) act.updateDraftText(item.id, text)
+    setText(null)
+    pencil.current?.focus({ preventScroll: true })
+  }
   return (
-    <div data-comment={item.id} data-shoot="comment-row" className={`rounded-2xl border p-3 transition ${active ? 'border-proto-primary-ring bg-proto-primary-soft' : 'border-black/[.08] bg-white hover:border-black/20 dark:border-white/10 dark:bg-zinc-900 dark:hover:border-white/25'}`}>
-      <div className="flex items-center gap-2">
-        <PinDot n={item.n} whole={item.target?.whole || !item.variant} />
-        <button onClick={onOpen} className="min-w-0 flex-1 truncate text-start text-xs font-medium text-zinc-500 dark:text-zinc-400"><span dir="auto">{aboutOf(item)}</span></button>
+    <div data-comment={item.id} data-shoot="comment-row" className={`pt-conversation ${active ? 'bg-proto-primary-soft' : ''}`}>
+      <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+        <button onClick={onOpen} className="min-w-0 flex-1 text-start font-medium"><span dir="auto">{aboutOf(item)}</span></button>
+        <bdi>#{item.n}</bdi>
         <Where item={item} here={r.here} />
+        {item.target && <button className="pt-action" data-shoot="locate-comment" onClick={() => act.locate(item.id)} aria-label={t('Show on design')}><Icon name="target" /></button>}
+        <button ref={pencil} className="pt-action" data-shoot="edit-draft" onClick={edit} aria-label={t('Edit this comment')}><Icon name="share-pencil" /></button>
+        {text === null && <button className="pt-count bg-proto-primary-soft text-proto-primary-soft-fg" data-shoot="send-one" onClick={() => void act.sendOne(item.id)} disabled={sending} aria-label={t('Send this comment')}>{t('Send')}<Icon name="send-plane" /></button>}
         <More item={item} edit={onOpen} className="-me-1" />
       </div>
-      <button onClick={onOpen} className="mt-1 block w-full text-start"><Body c={item} className={`block ${roomy ? 'text-sm leading-5' : 'text-[12.5px] leading-[18px]'}`} /><ViewChip v={item.target?.view} className="mt-1.5" /><Extras item={item} /></button>
-    </div>
-  )
-}
-
-/**
- * The rest of a thread, under the comment and Claude's reply to it: each answer the user wrote back
- * (on the start side, as theirs; the agent's replies sit on the end side) and Claude's reply to that, then Reply, which answers the last reply.
- */
-function Thread({ r, onEdit }: { r: Row; onEdit?: (id: string) => void }) {
-  return (
-    <>
-      {r.turns.slice(1).map(t => (
-        <span key={t.item.id} data-shoot="comment-turn" data-turn={t.item.sent ? `${t.item.sent.batch}/${t.item.sent.i}` : undefined} className="mt-2 block space-y-1.5">
-          <span className="flex items-center justify-start"><Body c={t.item} className="block max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ss-sm bg-proto-primary-soft px-2 py-1 text-[11px] leading-4 text-zinc-800 ring-1 ring-proto-primary-ring/40 dark:text-zinc-100" />{onEdit && <Edit on={editable(t.item, t.state)} onClick={() => onEdit(t.item.id)} />}</span>
-          {!!besideWords(t.item.body, shotsOf(t.item)).length && <PictureStrip>{besideWords(t.item.body, shotsOf(t.item)).map((p, k) => <InlineImage key={k} shot={p} n={k + 1} />)}</PictureStrip>}
-          {t.reply && <span data-shoot="comment-reply" className="block"><Reply text={t.reply.text} by={t.reply.by} small /></span>}
-        </span>
-      ))}
-      <Answer r={r} />
-    </>
-  )
-}
-
-/**
- * Reply to Claude: a small action under its last reply, opening a compact box in the row. What is
- * written goes at once as a follow-up (act.followUp), on what the comment is on; a send that fails
- * keeps the words and says why. Offered once the last turn has a reply or is done: before that
- * there is nothing to answer, and a second comment is the way to add to one still being worked on.
- */
-function Answer({ r }: { r: Row }) {
-  const agent = useAgentName()
-  const { store } = useCtx()
-  const box = useRef<HTMLSpanElement>(null)
-  const empty = { open: false, note: { body: [], tags: [] } as Note, busy: false, error: '' }
-  const { open } = useStore(store).replies[r.item.id] ?? empty
-  const update = (patch: Partial<typeof empty>) => store.set(s => s.items.some(i => i.id === r.item.id)
-    ? { replies: { ...s.replies, [r.item.id]: { ...(s.replies[r.item.id] ?? empty), ...patch } } }
-    : {})
-  const last = r.turns[r.turns.length - 1]
-  if (!last.item.sent || (!last.reply && last.state !== 'done')) return null
-  const openReply = () => {
-    // Mount first, then focus while Safari still treats this as part of the tap.
-    flushSync(() => update({ open: true }))
-    const editor = box.current?.querySelector<HTMLElement>('[contenteditable=true]')
-    if (!editor) return
-    editor.focus({ preventScroll: true })
-    getSelection()?.collapse(editor, editor.childNodes.length)
-  }
-  if (!open) return <button data-shoot="comment-answer" onClick={openReply} className="mt-1.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-800 dark:hover:bg-white/10 dark:hover:text-zinc-200"><Icon name="comment" className="size-3" />{t('Reply')}</button>
-  return <AnswerBox r={r} box={box} empty={empty} update={update} />
-}
-
-export const PhoneReplyBox = createContext<Dispatch<SetStateAction<HTMLSpanElement | null>> | null>(null)
-export const REPLY_TAG_OWNER = 'reply:'
-
-/** The open reply: what is written is kept with the thread (its words and tags), so closing the row loses nothing. */
-function AnswerBox({ r, box, empty, update }: { r: Row; box: RefObject<HTMLSpanElement | null>; empty: { open: boolean; note: Note; busy: boolean; error: string }; update: (patch: Partial<typeof empty>) => void }) {
-  const agent = useAgentName()
-  const { act, store } = useCtx()
-  const { note, busy, error } = useStore(store).replies[r.item.id] ?? empty
-  const setPhoneReply = useContext(PhoneReplyBox)
-  useLayoutEffect(() => {
-    const el = box.current
-    // A focus change is not dispatched when the focused editor is removed with its row.
-    return () => setPhoneReply?.(current => current === el ? null : current)
-  }, [box, setPhoneReply])
-  const cancel = () => { field.clear(); update({ open: false, note: empty.note, error: '' }) }
-  const send = async () => {
-    const n = field.read()
-    if (!noteSays(n) || store.get().replies[r.item.id]?.busy) return
-    update({ busy: true, error: '' })
-    try { await act.followUp(r.item.id, n); field.clear(); update(empty) }
-    catch (e) { update({ error: e instanceof Error ? e.message : t('Could not send') }) }
-    finally { update({ busy: false }) }
-  }
-  const field = useTagField({
-    owner: REPLY_TAG_OWNER + r.item.id,
-    initial: note, autoFocus: true, about: { proto: r.item.proto, variant: r.item.variant },
-    onChange: n => update({ note: n }),
-    onKey: e => {
-      if (isSendKey(e)) { e.preventDefault(); void send() }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel() }
-    },
-  })
-  return (
-    <span ref={box} data-shoot="comment-answer-box" className="mt-2 block rounded-xl border border-black/10 bg-white p-1.5 dark:border-white/15 dark:bg-zinc-900">
-      <span {...field.props} aria-label={t('Answer {agent}', { agent })} data-placeholder={t('Answer {agent}…', { agent })}
-        onFocus={() => setPhoneReply?.(box.current)}
-        onBlur={() => { field.props.onBlur(); setPhoneReply?.(current => current === box.current ? null : current) }}
-        className={`block max-h-32 w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-1.5 py-1 text-start text-zinc-900 outline-none empty:[direction:inherit] dark:text-zinc-100 ${setPhoneReply ? 'min-h-12 text-base leading-6' : 'min-h-9 text-[12.5px] leading-[18px]'} ${PLACEHOLDER}`} />
-      {field.pictures}{field.menu}
-      {error && <span role="alert" className="block px-1.5 pb-1 text-[11px] text-rose-600 dark:text-rose-400">{error}</span>}
-      <span onMouseDown={e => e.preventDefault()} className="flex items-center justify-end gap-1">
-        {field.tagElement && <button type="button" data-shoot="comment-answer-tag" aria-pressed={field.picking}
-          onClick={field.picking ? () => act.wholeTagDone(null) : field.tagElement}
-          className={`me-auto inline-flex items-center gap-1.5 rounded-lg px-2 text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10 ${setPhoneReply ? 'h-9 text-xs' : 'h-7 text-[11px]'}`}>
-          <Icon name="target" className="size-4" />{t('Tag an element')}
-        </button>}
-        <button onClick={cancel} className="h-7 rounded-lg px-2 text-[11px] font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
-        <button data-shoot="comment-answer-send" onClick={() => void send()} disabled={field.empty || busy} className={`inline-flex h-7 items-center gap-1 rounded-lg ps-2 pe-2.5 text-[11px] font-semibold disabled:opacity-40 ${PRIMARY}`}><Icon name="send" className="size-3" />{busy ? t('Sending…') : t('Send')}</button>
-      </span>
-    </span>
-  )
-}
-
-/** Sent, and not done: what Claude has, and what it said so far ("building now…"), and the thread under it. */
-function WithAgent({ r, active, roomy, onOpen, onEdit }: { r: Row; active: boolean; roomy: boolean; onOpen: () => void; onEdit: (id: string) => void }) {
-  const agent = useAgentName()
-  const { item, reply } = r
-  // Whether Claude said anything in the thread's last turn: a stopped one says so differently.
-  const said = !!r.turns[r.turns.length - 1].reply
-  return (
-    <div data-comment={item.id} data-shoot="comment-row" className={`rounded-2xl transition ${active ? 'bg-proto-primary-soft ring-1 ring-proto-primary-ring' : 'bg-proto-primary-soft/60 hover:bg-proto-primary-soft'}`}>
-      <div className="relative">
-      <button onClick={onOpen} className="flex w-full items-start gap-3 p-3 text-start">
-        <span className="mt-1">{r.stopped ? <span data-shoot="comment-stopped" className="mt-0.5 block size-2 rounded-full border border-amber-500" /> : <Working />}</span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2 pe-7 text-xs"><span className="min-w-0 truncate font-medium text-zinc-500 dark:text-zinc-400"><About item={item} /></span><Where item={item} here={r.here} /><span aria-hidden className="shrink-0 text-zinc-400 dark:text-zinc-500">·</span>{r.stopped ? <span className="shrink-0 text-amber-600 dark:text-amber-300">{said ? t('Stopped') : t('Not picked up')}</span> : <span className="shrink-0 text-proto-primary-soft-fg">{r.state === 'seen' ? t('{agent} is on it', { agent }) : t('Sent')}</span>}</span>
-          <Body c={item} className={`mt-0.5 block ${roomy ? 'text-sm leading-5' : 'text-[12.5px] leading-[18px]'}`} />
-          <ViewChip v={item.target?.view} className="mt-1.5" />
-          {besideWords(item.body, shotsOf(item)).some(p => p.pasted) && <PictureStrip className="mt-2">{besideWords(item.body, shotsOf(item)).filter(p => p.pasted).map((p, k) => <InlineImage key={k} shot={p} n={k + 1} />)}</PictureStrip>}
-          {reply && <span data-shoot="comment-reply" className="mt-2 block"><Reply text={reply.text} by={reply.by} small /></span>}
-        </span>
-      </button>
-      <More item={item} edit={editable(item, r.turns[0].state) ? () => onEdit(item.id) : undefined} size="size-7" className="absolute end-2 top-1.5" />
-      </div>
-      <div className="-mt-1 pb-3 pe-3 ps-8 empty:hidden"><Thread r={r} onEdit={onEdit} /></div>
-    </div>
-  )
-}
-
-/** Done: one line, opening to Claude's reply and the thread after it, and a way to see it on the design. */
-function DoneRow({ r, active, roomy, onShow }: { r: Row; active: boolean; roomy: boolean; onShow: () => void }) {
-  const [open, setOpen] = useState(false)
-  const { item, reply } = r
-  const when = since(reply?.at)
-  return (
-    <div data-comment={item.id} data-shoot="comment-row">
-      {/* Under the pointer the line lights up and its words come forward, so it reads as one to open. */}
-      <div className={`group flex items-center rounded-xl transition-colors duration-150 ${active ? 'bg-emerald-500/10' : 'hover:bg-zinc-900/[.04] dark:hover:bg-white/[.05]'}`}>
-        <button onClick={() => setOpen(!open)} aria-expanded={open} className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1 text-start active:bg-zinc-900/[.04] dark:active:bg-white/5 ${roomy ? 'h-11' : 'h-9'}`}>
-          <PinDot n={item.n} done whole={item.target?.whole || !item.variant} />
-          <span className={`min-w-0 flex-1 truncate text-zinc-500 transition-colors duration-150 group-hover:text-zinc-800 dark:group-hover:text-zinc-200 ${roomy ? 'text-[13.5px]' : 'text-[12.5px]'}`}>{item.action ? <span dir="auto">{aboutOf(item)}{item.body.length ? <>: <Body c={item} /></> : ''}</span> : <Body c={item} />}</span>
-          <Where item={item} here={r.here} />
-          <Icon name="right" className={`size-4 text-zinc-400 transition-[transform,color] group-hover:text-zinc-600 dark:group-hover:text-zinc-300 ${open ? 'rotate-90 rtl:-rotate-90' : ''}`} />
-        </button>
-        <More item={item} show={{ label: item.time ? t('Show {span}', { span: spanOf(item.time) }) : item.target ? t('Show on design') : t('Go to {target}', { target: item.variant || t('the prototype') }), run: onShow }} />
-      </div>
-      {open && (
-        <div className="space-y-2 pb-2 pe-1 ps-8">
-          <p className="flex items-center gap-2 text-xs text-zinc-400"><span className="min-w-0 truncate"><About item={item} /></span>{when && <span className="shrink-0">· {when}</span>}</p>
-          <ViewChip v={item.target?.view} />
-          {reply ? <Reply text={reply.text} by={reply.by} small /> : <p className="text-xs text-zinc-400">{t('Marked done, no note.')}</p>}
-          <Thread r={r} />
-        </div>
-      )}
+      {text === null ? <button onClick={edit} className="mt-1 block w-full text-start"><Body c={item} className="block whitespace-pre-wrap" /><ViewChip v={item.target?.view} className="mt-1.5" /><Extras item={item} /></button>
+        : <form className="mt-1 flex flex-wrap justify-end gap-1" onSubmit={e => { e.preventDefault(); if (text.trim()) finish(true) }}>
+          <textarea autoFocus dir="auto" rows={3} data-shoot="draft-editor" aria-label={t('Edit this comment')} value={text}
+            className="w-full resize-y rounded-xl border border-zinc-500/30 bg-zinc-500/10 p-2 text-start text-base sm:text-sm"
+            onFocus={e => e.currentTarget.setSelectionRange(text.length, text.length)}
+            onChange={e => setText(e.target.value)} onKeyDown={e => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false) }
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.currentTarget.form?.requestSubmit() }
+            }} />
+          <button className="pt-count" type="button" onClick={() => finish(false)}>{t('Cancel')}</button>
+          <button className="rounded-full bg-proto-primary px-4 text-xs text-proto-primary-fg disabled:opacity-50" type="submit" disabled={!text.trim() || sending}>{t('Save')}</button>
+        </form>}
     </div>
   )
 }
 
 export function CommentList({ roomy, onOpen }: { roomy?: boolean; onOpen?: (id: string) => void }) {
   const agent = useAgentName()
-  const { act } = useCtx()
+  const { act, store } = useCtx()
   const { s, rows, held: kept } = useRows()
   const held = kept && s.mode.kind !== 'compose' && s.mode.kind !== 'tag' && s.mode.kind !== 'time' ? kept : null
   const on = (id: string) => s.active === id || (s.mode.kind === 'compose' && s.mode.id === id)
@@ -285,40 +143,80 @@ export function CommentList({ roomy, onOpen }: { roomy?: boolean; onOpen?: (id: 
   const edit = (id: string) => { onOpen?.(id); act.edit(id) }
   const by = (st: CState[]) => rows.filter(r => st.includes(r.state))
   const drafts = by(['draft']), wait = by(['sent', 'seen']), done = by(['done'])
+  const thread = rows.find(r => r.item.id === s.threadId)
+  const root = useRef<HTMLDivElement>(null)
+  const origin = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (thread) {
+      if (s.unreadThreads?.has(thread.item.id)) {
+        const unread = new Set(s.unreadThreads)
+        unread.delete(thread.item.id)
+        store.set({ unreadThreads: unread })
+      }
+    } else if (s.threadId) store.set({ threadId: undefined })
+    else if (origin.current) {
+      origin.current.focus({ preventScroll: true })
+      origin.current = null
+    }
+  }, [store, s.threadId, s.unreadThreads, thread?.item.id])
+  const enter = (id: string, quote?: Quote) => {
+    origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    flushSync(() => store.set(state => {
+      const current = state.replies[id] ?? { note: { body: [], tags: [] }, busy: false, error: '' }
+      return { threadId: id, ...(quote && !current.busy && { replies: { ...state.replies, [id]: { ...current, quote } } }) }
+    }))
+    const panel = root.current?.nextElementSibling
+    const reply = quote || !rows.find(r => r.item.id === id)?.turns[1]
+    const field = panel?.querySelector<HTMLElement>(reply ? '[contenteditable=true]' : '.pt-stream')
+    field?.focus({ preventScroll: true })
+    if (reply && field) getSelection()?.collapse(field, field.childNodes.length)
+  }
+  const conversation = (r: Row) => {
+    const { item } = r
+    const show = () => { onOpen?.(item.id); act.locate(item.id) }
+    return <Conversation key={item.id} r={r} active={on(item.id)} open={enter} unread={!!s.unreadThreads?.has(item.id)} onShow={show} onEdit={() => edit(item.id)}>
+      <Where item={item} here={r.here} />
+      <More item={item} edit={editable(item, r.turns[0].state) ? () => edit(item.id) : undefined}
+        show={{ label: t('Show on design'), run: show }} />
+    </Conversation>
+  }
   // The tray of viewers' comments from share links comes first: it waits on the owner.
   const fromLinks = !!s.links?.comments.length || !!s.links?.error
   if (!rows.length && !held) return <>{fromLinks && <LinksTray />}{!fromLinks && <p className="px-3 py-6 text-center text-xs text-zinc-400">{matchMedia('(pointer: coarse), (max-width: 639px)').matches ? t('Nothing yet. Tap the hand, then anything in the design.') : t('Nothing yet. Press C, then click anything in the design.')}</p>}</>
   return (
-    <div>
+    <>
+    <div ref={root} inert={!!thread} className="pt-feed">
       <LinksTray />
       {(drafts.length > 0 || held) && (
         <section aria-label={t('Ready to send')}>
           <Head title={t('Ready to send')} n={drafts.length + (held ? 1 : 0)} />
-          <div className="space-y-2">
+          <div className="divide-y divide-black/[.05] dark:divide-white/[.07]">
             {held && (
               <div className="rounded-2xl border border-dashed border-proto-primary-ring/60 bg-proto-primary-soft/50 p-3">
                 <div className="flex items-center gap-2 text-xs"><span className="size-1.5 rounded-full bg-proto-primary" /><span className="font-medium text-proto-primary-soft-fg">{t('Unfinished comment')}</span><span dir="auto" className="min-w-0 flex-1 truncate text-end text-zinc-500">{held.time ? spanOf(held.time) : held.target?.label}</span></div>
-                <Body c={held} className={`mt-1 line-clamp-2 block ${roomy ? 'text-sm leading-5' : 'text-[12.5px] leading-[18px]'}`} />
+                <Body c={held} className={`mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] block ${roomy ? 'text-sm leading-5' : 'text-[12.5px] leading-[18px]'}`} />
                 <div className="mt-2 flex gap-1.5"><button onClick={() => { onOpen?.(''); act.resume() }} className="h-8 rounded-full bg-proto-primary px-3 text-xs font-semibold text-proto-primary-fg hover:bg-proto-primary-hover">{t('Continue')}</button><button onClick={act.discardHeld} className="h-8 rounded-full px-3 text-xs font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Discard')}</button></div>
               </div>
             )}
-            {drafts.map(r => <Draft key={r.item.id} r={r} roomy={!!roomy} active={on(r.item.id)} onOpen={() => open(r.item.id)} />)}
+            {drafts.map(r => <Draft key={r.item.id} r={r} active={on(r.item.id)} onOpen={() => open(r.item.id)} />)}
           </div>
         </section>
       )}
       {wait.length > 0 && (
         <section aria-label={t('With {agent}', { agent })}>
           <Head title={t('With {agent}', { agent })} n={wait.length} tone="text-proto-primary-soft-fg"><ClearAll what="sent" ids={wait.map(r => r.item.id)} /></Head>
-          <div className="space-y-2">{wait.map(r => <WithAgent key={r.item.id} r={r} roomy={!!roomy} active={on(r.item.id)} onOpen={() => open(r.item.id)} onEdit={edit} />)}</div>
+          <div className="divide-y divide-black/[.05] dark:divide-white/[.07]">{wait.map(conversation)}</div>
         </section>
       )}
       {done.length > 0 && (
         <section aria-label={t('Done')}>
           <Head title={t('Done')} n={done.length} tone="text-emerald-700 dark:text-emerald-400"><ClearAll what="done" ids={done.map(r => r.item.id)} /></Head>
-          <div className="divide-y divide-black/[.05] dark:divide-white/[.07]">{done.map(r => <DoneRow key={r.item.id} r={r} roomy={!!roomy} active={on(r.item.id)} onShow={() => open(r.item.id)} />)}</div>
+          <div className="divide-y divide-black/[.05] dark:divide-white/[.07]">{done.map(conversation)}</div>
         </section>
       )}
     </div>
+    {thread && <FocusThread key={thread.item.id} r={thread} onEdit={edit} unread={!!s.unreadThreads?.has(thread.item.id)} />}
+    </>
   )
 }
 
