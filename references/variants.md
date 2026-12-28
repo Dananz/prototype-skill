@@ -31,7 +31,7 @@ When a request explores alternatives for one element or region (color, icon, siz
 - **Window size overrides:** Save/restore `Object.getOwnPropertyDescriptor(window, k)` rather than `delete`.
 - **Esc key:** Call `e.preventDefault()` on keydown when closing a variant's own menu/dialog so the shell doesn't navigate back.
 - **States & `meta.ts`:** Add `about` (one line per variant) and `states` (`[{ id, name, click: ["[data-shoot=…]"], only?, about? }]`) to `meta.ts` after `proto add`. Mark added features with `data-diff`. Mark popups/menus/drawers with `data-opened-by="<control selector>"` so comment pins open them automatically. Never overwrite `count` in `meta.ts`.
-- **Tweaks:** Proactively expose small, useful `useTweaks` controls where they genuinely help review (read `references/tweaks.md`); never add theme controls automatically or a second Tweaks toolbar.
+- **Tweaks:** Use `previewOnly: true` without a `data-tweak` marker for simulated states and test data. Reserve markers for design choices (see `references/tweaks.md`). Never add theme controls automatically or a second Tweaks toolbar.
 
 ## Subagent model & effort routing (Claude harnesses)
 

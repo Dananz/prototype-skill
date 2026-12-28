@@ -17,14 +17,14 @@ export default function Variant() {
   useHints([{kind:'try',text:'Check the project controls'}])
   useTweaks([
     {id:'accent',label:'Accent color ${id}',kind:'color',value:accent,defaultValue:'${id === 'A' ? '#4f46e5' : '#047857'}',set:setAccent},
-    {id:'state',label:'Content state ${id}',kind:'select',value:state,defaultValue:'Full',options:['Full','Empty','Loading','Error'],set:setState},
-    {id:'long',label:'Long text ${id}',kind:'toggle',value:long,defaultValue:false,set:setLong},
+    {id:'state',previewOnly:true,label:'Content state ${id}',kind:'select',value:state,defaultValue:'Full',options:['Full','Empty','Loading','Error'],set:setState},
+    {id:'long',previewOnly:true,label:'Long text ${id}',kind:'toggle',value:long,defaultValue:false,set:setLong},
     {id:'region',label:'Region ${id}',kind:'select',value:region,defaultValue:'North',options:['North','South','East','International workspace with a long label'],set:setRegion},
     {id:'city',label:'City ${id}',kind:'select',value:city,defaultValue:'City 1',options:Array.from({length:40},(_,n)=>'City '+(n+1)),set:setCity},
   ])
   return <main className="flex h-full flex-col items-start p-8" data-tweak-demo="${id}" data-state={state} data-accent={accent} data-long={long} data-region={region} data-city={city} style={{color:accent}}>
-    <h1>{state === 'Empty' ? 'No projects yet' : state === 'Loading' ? 'Loading projects' : state === 'Error' ? 'Projects could not load' : long ? 'A very long project title that wraps across several lines' : 'Your projects'}</h1>
-    <button type="button" data-preview-footer className="mt-auto" onClick={() => setLong(!long)}>Preview footer</button>
+    <h1 data-tweak="state">{state === 'Empty' ? 'No projects yet' : state === 'Loading' ? 'Loading projects' : state === 'Error' ? 'Projects could not load' : long ? 'A very long project title that wraps across several lines' : 'Your projects'}</h1>
+    <button type="button" data-tweak="long" data-preview-footer className="mt-auto" onClick={() => setLong(!long)}>Preview footer</button>
   </main>
 }`)
   writeFileSync(join(app, 'src/protos/tweaks-check', 'C.tsx'), `export default function Plain(){return <main className="h-full p-8" data-no-tweaks>No quick controls</main>}`)
@@ -58,10 +58,13 @@ export default function Variant() {
     await until(page, `!!document.querySelector('[data-tweak-body] [data-tweak=state]')`, 'controls did not return when the device frame registered')
     await click(page, '[data-tweak-body] [data-tweak=state] [data-tweak-option=Empty]')
     await until(page, `${design('state')} === 'Empty'`, 'state did not update the active design in its device frame')
+    await until(page, `!!document.querySelector('[data-tweak-reset=state]') && !document.querySelector('[data-tweak-reset=all]').disabled`, 'preview state cannot be reset')
+    assert(await page.run(`!!document.querySelector('[data-bar] [data-act="open:tweaks"] [data-tweaks-dot]') && !document.querySelector('[data-tweak-marker], [data-options-send], [data-option-dot]')`), 'preview state was counted as a design choice')
     await click(page, '[data-tweak-body] [data-tweak=accent] [data-tweak-option="#be123c"]')
     await until(page, `${design('accent')} === '#be123c'`, 'color preset did not update the design')
     await click(page, '[data-tweak-body] [data-tweak-input=long]')
     await until(page, `${design('long')} === 'true'`, 'toggle did not update the design')
+    await until(page, `document.querySelector('[data-bar] [data-act="open:tweaks"]').textContent.trim().endsWith('1')`, 'only the accent should count as changed')
     await click(page, '[data-tweak-body] [data-tweak-reset=state]')
     await until(page, `${design('state')} === 'Full'`, 'per-control reset failed')
     assert(await page.run(`${design('accent')} === '#be123c' && ${design('long')} === 'true'`), 'single reset changed unrelated controls')
@@ -119,6 +122,7 @@ export default function Variant() {
     await until(phone, drawerFits, 'mobile preview still extends behind the drawer')
     await click(phone, '[data-tweaks-drawer] [data-tweak=state] [data-tweak-option=Empty]')
     await until(phone, `${design('state')} === 'Empty'`, 'phone control did not update the design')
+    await until(phone, `!!document.querySelector('[data-tweaks-drawer] [data-tweak-reset=state]') && !!document.querySelector('[data-pill-bar] [data-act=tweaks] [data-tweaks-dot]') && document.querySelector('[data-tweaks-head]').textContent.includes('Change this preview')`, 'the phone counted a preview as a change')
     // A long list opens over the drawer by touch, scrolls, and a tap on an option keeps the drawer.
     const tap = async sel => {
       const [x, y] = JSON.parse(await phone.run(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return JSON.stringify([r.x+r.width/2,r.y+r.height/2])})()`))

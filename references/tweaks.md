@@ -10,6 +10,20 @@ you declare them. `defaultValue` is the explicit starting value, used by Reset. 
 uses its latest setter, including in device views. Do not register controls that the design
 cannot apply, or use a theme control to change the shell’s own appearance.
 
+## Screen state or design choice?
+
+If several values can occur in the finished product, let the reviewer try them with
+`previewOnly: true`. Examples include the number of guests, whether music is playing,
+and an empty or failed request. Omit the control's `data-tweak` marker, including when
+updating an existing prototype. Use the same state as the design's own interactions.
+Preview controls stay in Tweaks and support Reset and comment replay. They never add
+canvas dots, change counts, review steps or choices to send, even with a leftover marker.
+
+If the reviewer is picking a value to ship, pair the control with `data-tweak` on the
+design. For example, let them preview three guests and choose the appearance of the
+sync button. Only the button style is a decision. `settled` is for a design choice the
+user already made. It still allows sending a different choice later.
+
 ```tsx
 import { useState } from 'react'
 import { useTweaks } from '../../tweaks'
@@ -22,15 +36,15 @@ export default function Variant() {
     { id: 'accent', kind: 'color', label: 'Accent color', value: accent,
       defaultValue: '#4f46e5', presets: [{ name: 'Indigo', value: '#4f46e5' }, { name: 'Forest', value: '#047857' }],
       set: setAccent },
-    { id: 'state', kind: 'select', label: 'Content state', value: state,
+    { id: 'state', previewOnly: true, kind: 'select', label: 'Content state', value: state,
       defaultValue: 'Full', options: ['Full', 'Empty', 'Loading', 'Error'], set: setState },
-    { id: 'long-text', kind: 'toggle', label: 'Long text', value: longText,
+    { id: 'long-text', previewOnly: true, kind: 'toggle', label: 'Long text', value: longText,
       defaultValue: false, note: 'Check wrapping and overflow', set: setLongText },
   ])
   // Use accent, state and longText in the design’s existing rendering and behavior.
-  return <section data-tweak="state accent long-text">
+  return <section data-tweak="accent" style={{ color: accent }}>
     {state === 'Full' ? (
-      <h2 style={{ color: accent }}>
+      <h2>
         {longText ? 'A much longer project name to check wrapping' : 'Your project'}
       </h2>
     ) : <p>{state === 'Empty' ? 'Nothing here yet' : state === 'Loading' ? 'Loading…' : 'Could not load the project'}</p>}
@@ -43,7 +57,7 @@ A select has string `options`. Short sets with compact labels fit in one row. Lo
 larger sets show one choice at a time, with previous and next arrows, a counter, and a dropdown
 for jumping to a choice. The arrow keys step the select used last, or the first with arrows,
 while Tweaks is open. The Tweaks button shows a dot whenever
-the design has tweaks, and the number changed once any are. A
+the design has tweaks, and the number of changed design choices once any are. A
 toggle has a boolean value and renders as an on/off switch. Any control may include a short
 `note`.
 
@@ -62,8 +76,9 @@ its type is available, or add theme controls when appearance is not being evalua
 | Static composition study | Often none |
 
 Before finishing, use `proto shoot <route> --options` to inspect the canvas dots on desktop and
-mobile. Check that each changed control opens its live choices there, selecting a choice updates
-Tweaks, and changing or resetting it in Tweaks updates the canvas selection and the design.
+mobile. Check that each design choice opens there and stays in sync with Tweaks. Try a
+preview state from Tweaks and through the design itself. The preview should change
+without prompting a decision. Then change a design choice and verify only that choice queues.
 
 In Vue, use refs and a function so declarations update reactively:
 
@@ -86,7 +101,7 @@ user saw; a value becomes the variant's default only when a comment asks for tha
 
 ## Options on the design
 
-Pair the `useTweaks` control with `data-tweak="<id>"` in the same edit. Anchor it to the smallest
+Pair each design choice with `data-tweak="<id>"` in the same edit. Anchor it to the smallest
 region that shows the full change and stays mounted across the choices. For example, attach goal
 style and today-marker style to the chart region with `data-tweak="goal-style today-style"`,
 including any readout that a choice moves below the chart. Both surfaces use the same choices,

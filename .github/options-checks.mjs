@@ -20,6 +20,7 @@ export default function Variant() {
   const [tone, setTone] = useState('#8b5cf6')
   const [style, setStyle] = useState('Filled')
   const [loose, setLoose] = useState('One')
+  const [unread, setUnread] = useState(false)
   const [line, setLine] = useState(true)
   useTweaks([
     { id: 'row-icon', kind: 'select', label: 'Row icon', value: icon, defaultValue: 'Drop', options: Object.keys(ICONS), set: setIcon },
@@ -28,10 +29,11 @@ export default function Variant() {
     { id: 'cta', kind: 'select', label: 'Start button style', value: style, defaultValue: 'Filled', options: ['Filled', 'Soft', 'Outline'], set: setStyle },
     { id: 'divider', kind: 'toggle', label: 'Row divider', value: line, defaultValue: true, set: setLine },
     { id: 'loose', kind: 'select', label: 'Not on the design', value: loose, defaultValue: 'One', options: ['One', 'Two'], set: setLoose },
+    { id: 'unread', kind: 'toggle', previewOnly: true, label: 'Unread', value: unread, defaultValue: false, set: setUnread },
   ])
   const copy = useCopy([{ id: 'heading', label: 'Heading', options: ['Three things waiting', 'You have three updates'] }])
   return <main className="p-10" data-round="off" data-opt-demo data-icon={icon} data-size={size} data-tone={tone} data-style={style}>
-    <h1 data-copy="heading" data-tweak="heading-size" style={{ fontSize: SIZES[size], fontWeight: 700 }}>{copy.heading}</h1>
+    <h1 data-copy="heading" data-tweak="heading-size unread" style={{ fontSize: SIZES[size], fontWeight: unread ? 800 : 700 }}>{copy.heading}</h1>
     <p className="mt-2">A line under the heading</p>
     <div className="mt-6 flex items-center gap-3">
       <span data-tweak="row-icon" className="inline-flex"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="url(#row-grad)" strokeWidth="2"><defs><linearGradient id="row-grad"><stop offset="0" stopColor="#7c3aed" /><stop offset="1" stopColor="#7c3aed" /></linearGradient></defs><path d={ICONS[icon]} /></svg></span>
@@ -242,6 +244,9 @@ export default function Variant() {
     await until(page, `${design('style')} === 'Soft' && !document.querySelector('[data-options-pop]')`, 'Shift-click on the dot did not step to the next option')
 
     // The changes wait in the island; holding Original shows the design as it was.
+    await page.run(`window.__proto.tweaks.change(window.__protoDesign(), 'unread', true)`)
+    const unread = `window.__protoDesign().querySelector('[data-copy=heading]').style.fontWeight === '800'`
+    await until(page, unread, 'the preview on a shared region did not update')
     await until(page, `!!document.querySelector('[data-options-tray] [data-options-send]')`, 'the island has no changes to send')
     assert(await page.run(`document.querySelectorAll('[data-options-chip]').length === 3`), 'the island does not list the three changed elements')
     // The island grows to fit the tray (a 500 ms transition): pressed once it has.
@@ -250,6 +255,7 @@ export default function Variant() {
     await page.mouse('mouseMoved', orig.cx, orig.cy, { button: 'none' })
     await page.mouse('mousePressed', orig.cx, orig.cy, { clickCount: 1, buttons: 1 })
     await until(page, `${design('style')} === 'Filled' && ${design('icon')} === 'Drop'`, 'holding Original did not show the original')
+    assert(await page.run(unread), 'holding Original changed the simulated state')
     await page.mouse('mouseReleased', orig.cx, orig.cy, { clickCount: 1 })
     await until(page, `${design('style')} === 'Soft' && ${design('icon')} === 'Bolt'`, 'letting go of Original did not bring the choices back')
     // \\ is read by the key's place: a keyboard in another language types another character there.
@@ -278,6 +284,7 @@ export default function Variant() {
     assert(/Row icon \(useTweaks row-icon\): “Bolt”, option 4 of 5/.test(inbox), 'the inbox has no option comment for the row icon')
     assert(/Start button style \(useTweaks cta\): “Soft”, option 2 of 3/.test(inbox), 'the inbox has no option comment for the button style')
     assert((inbox.match(/action: option/g) || []).length === 2, 'the batch does not have exactly the two changed values')
+    assert(!inbox.includes('useTweaks unread'), 'Send included the preview state as a decision')
     assert(/Heading \(heading\): “You have three updates”, option 2 of 2/.test(inbox) && /action: copy/.test(inbox), 'the batch has no copy comment for the heading words')
     const batch = inbox.match(/^batch (\S+) ·/m)?.[1]
     assert(batch, 'no batch id in the inbox')

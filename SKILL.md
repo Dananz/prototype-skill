@@ -26,11 +26,15 @@ Each project gets **one live prototype app** (`<project>/.prototypes/_project/`,
 
 ## Live options on the canvas
 
-Put `data-tweak="<id>"` on the region a `useTweaks` control changes. The canvas and Tweaks
-use the same registered control and value. Read `references/tweaks.md` and verify new markers
-on the design. After a choice, the shell hides the reviewed area's marker. When the user makes
-a choice the default, keep the control and alternatives and set `settled: true`. Clear
-`settled` when the user asks to explore new alternatives.
+Classify each `useTweaks` control by what the user is doing (see `references/tweaks.md`).
+
+- **Trying a screen state** (guest count, playback, permissions, loading, long text): set
+  `previewOnly: true` and omit its `data-tweak`. Keep it in Tweaks. Verify that playing
+  through the flow adds no change to send. Apply this to existing controls when editing them too.
+- **Choosing what to build** (button color, icon, layout detail): put `data-tweak="<id>"`
+  on the affected region. Verify the canvas and Tweaks share the choice. The marker hides
+  after a choice. When the user makes it the default, keep the alternatives and set
+  `settled: true`. Clear `settled` when the user asks to explore new alternatives.
 
 ## Fast Route by Request Type (load only the reference you need)
 

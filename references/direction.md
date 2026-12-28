@@ -35,6 +35,8 @@ const hero = image('kiosk-B-hero')
 
 ## Limits
 
+- For `useTweaks`, read [Tweaks](tweaks.md). Mark simulated states `previewOnly: true`.
+  Only design choices get `data-tweak` markers.
 - You write only `src/protos/<slug>/<letter>.tsx`, your own lowercase helpers and your full plan
   (`.proto/briefs/<slug>-<letter>.md`). `parts.tsx`,
   `meta.ts`, `theme.css` and the other variants are read-only, and you install nothing; ask for

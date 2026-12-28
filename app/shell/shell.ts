@@ -20,7 +20,7 @@ import { ic, esc, bd, ON, TAB_ON, TAB_OFF, IB, SEP, pulse, pop, ago, clock } fro
 import { BUILDING_CLASS, ERROR_CLASS, ownerOfPath, refOfPath } from './building'
 import { dock, edge, smooth, runDock, restoreEdgeLabels, installPointerTracking, fadeOut } from './motion'
 import { hints, fillField, type Hint } from './hints'
-import { tweaks, isChanged } from './tweaks'
+import { tweaks, isChanged, differsFromDefault } from './tweaks'
 import { createTweakControls, createTweaksDrawer, stepOption, stepped } from './tweaks-ui'
 import { copy } from './copy'
 import { createSheet, createMenuSheet, createStatesSheet, createTrySheet, createPanelSheet } from './sheet'
@@ -3442,7 +3442,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       const scope = compareHost()
       const m = scope ? [...scope.querySelectorAll<HTMLElement>('[data-mount]')].find(x => x.dataset.route === `${place.proto}/${place.variant}` && (x.dataset.commentState ?? '') === (place.state ?? '')) ?? null
         : place.variant === p.variant && (place.state ?? '') === (p.state ?? '') ? toolHost() : null
-      return tweaks.of(m).filter(isChanged).map(x => ({ id: x.id, label: x.label, value: x.value, was: x.defaultValue }))
+      return tweaks.of(m).filter(differsFromDefault).map(x => ({ id: x.id, label: x.label, value: x.value, was: x.defaultValue }))
     },
     onGuardPick: el => {
       const scope = compareHost(), mode = comments.store.get().mode

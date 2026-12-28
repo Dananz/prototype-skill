@@ -4,7 +4,7 @@ import { createElement as h, useId, useLayoutEffect, useRef, useState, type Chan
 import { createRoot } from 'react-dom/client'
 import { Drawer } from '@base-ui/react/drawer'
 import { Select } from '@base-ui/react/select'
-import { isChanged, type Tweak } from './tweaks'
+import { differsFromDefault, isChanged, type Tweak } from './tweaks'
 import { ic, IB } from './ui'
 import { uiBox } from './portals'
 import { t, tn } from './i18n'
@@ -90,7 +90,6 @@ function Stepper({ field, labelId, onChange }: { field: Extract<Tweak, { kind: '
 
 function Field({ field, onChange, onReset, onActive, markers, onMarker }: { field: Tweak } & Omit<TweakControlsProps, 'fields'>) {
   const labelId = useId(), noteId = useId()
-  const changed = isChanged(field)
   const shown = markers?.get(field.id)
   const markerAction = shown ? t('Hide dot on design') : t('Show dot on design')
   const marker = shown === undefined ? null : h('button', {
@@ -143,20 +142,20 @@ function Field({ field, onChange, onReset, onActive, markers, onMarker }: { fiel
     h('div', { className: 'mb-2 flex min-h-7 items-center justify-between gap-2' },
       h('div', { className: 'flex min-w-0 items-center gap-0.5' }, marker,
         h('h3', { id: labelId, dir: 'auto', className: 'min-w-0 break-words text-xs font-medium' }, field.label,
-          changed ? h('span', { 'aria-label': t('Changed'), title: t('Changed'), className: 'ms-1.5 inline-block size-1.5 rounded-full bg-sky-500' }) : null)),
+          isChanged(field) ? h('span', { 'aria-label': t('Changed'), title: t('Changed'), className: 'ms-1.5 inline-block size-1.5 rounded-full bg-sky-500' }) : null)),
       h('div', { className: 'flex shrink-0 items-center gap-2' },
         stepped(field) ? h('span', { dir: 'ltr', 'data-tweak-count': field.id, className: 'text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500' }, `${field.options.indexOf(field.value) + 1}/${field.options.length}`) : null,
         field.kind === 'toggle' ? control : null,
-        changed ? h('button', { type: 'button', 'data-tweak-reset': field.id, 'aria-label': t('Reset {name}', { name: field.label }), title: t('Reset {name}', { name: field.label }), onClick: () => onReset(field.id), className: 'grid size-7 place-items-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800' }, icon('replay', 'size-3')) : null)),
+        differsFromDefault(field) ? h('button', { type: 'button', 'data-tweak-reset': field.id, 'aria-label': t('Reset {name}', { name: field.label }), title: t('Reset {name}', { name: field.label }), onClick: () => onReset(field.id), className: 'grid size-7 place-items-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800' }, icon('replay', 'size-3')) : null)),
     field.kind !== 'toggle' ? control : null,
     field.note ? h('p', { id: noteId, dir: 'auto', className: `mt-1 ${note}` }, field.note) : null)
 }
 
 function Controls(p: TweakControlsProps) {
-  const changed = p.fields.filter(isChanged).length
+  const canReset = p.fields.some(differsFromDefault)
   return h('div', { 'data-tweaks-controls': '', className: 'space-y-5' },
     ...p.fields.map(field => h(Field, { key: field.id, field, onChange: p.onChange, onReset: p.onReset, onActive: p.onActive, markers: p.markers, onMarker: p.onMarker })),
-    h('button', { type: 'button', 'data-tweak-reset': 'all', onClick: () => p.onReset(), disabled: !changed, className: `${button} w-full border border-zinc-200 dark:border-zinc-700` }, icon('replay', 'size-3.5'), t('Reset all tweaks')))
+    h('button', { type: 'button', 'data-tweak-reset': 'all', onClick: () => p.onReset(), disabled: !canReset, className: `${button} w-full border border-zinc-200 dark:border-zinc-700` }, icon('replay', 'size-3.5'), t('Reset all tweaks')))
 }
 
 // A phone has the tweaks grow out of the bottom bar, as its comments list does: one surface with the

@@ -6,6 +6,8 @@ type Base = {
   id: string
   label: string
   note?: string
+  /** Simulated screen state. Keep it in Tweaks and comment context, outside design decisions. */
+  previewOnly?: boolean
   /** The default was agreed on. Keep this control available in Tweaks and on demand on the design. */
   settled?: boolean
 }
@@ -16,9 +18,12 @@ export type Tweak = Base & (
   | { kind: 'toggle'; value: boolean; defaultValue: boolean; set: (value: boolean) => void }
 )
 
-export const isChanged = (tweak: Tweak) => tweak.kind === 'color'
+export const differsFromDefault = (tweak: Tweak) => tweak.kind === 'color'
   ? tweak.value.toLowerCase() !== tweak.defaultValue.toLowerCase()
   : tweak.value !== tweak.defaultValue
+
+/** Change badges count design choices. Reset and comment replay also cover preview state. */
+export const isChanged = (tweak: Tweak) => !tweak.previewOnly && differsFromDefault(tweak)
 
 // Setters change on render. Keep the latest ones without redrawing the inspector unless
 // the fields it shows changed, as with hints.
@@ -60,7 +65,7 @@ export const tweaks = shared('tweaks', () => {
     reset(host: Element | null | undefined, id?: string) {
       const list = host ? [...(lists.get(host) || [])] : []
       for (const field of list) {
-        if ((id !== undefined && field.id !== id) || !isChanged(field)) continue
+        if ((id !== undefined && field.id !== id) || !differsFromDefault(field)) continue
         if (field.kind === 'toggle') field.set(field.defaultValue)
         else field.set(field.defaultValue)
       }

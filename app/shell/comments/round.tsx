@@ -45,6 +45,8 @@ export function offerOf(st: HTMLElement, looked: string[]): 'forced' | 'auto' | 
   const spots = spotsOf(st).filter(sp => sp.facets.some(f => !f.settled))
   if (!spots.length) return null
   if (mark) return 'forced'
+  // An open tab may remember an offer made before a control became preview-only.
+  if (spots.length < 3 && tweaks.of(st).some(field => field.previewOnly)) return 'off'
   return spots.filter(sp => !looked.includes(sp.key)).length >= 3 ? 'auto' : null
 }
 
