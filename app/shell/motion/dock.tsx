@@ -480,7 +480,7 @@ function ComposeButton({ ctl }: { ctl: Ctl }) {
   )
 }
 
-const POP = 'w-60 origin-[var(--transform-origin)] rounded-2xl border border-black/10 bg-white p-1.5 text-[13px] text-zinc-800 shadow-xl shadow-black/10 outline-none transition-[opacity,scale] duration-150 data-ending-style:scale-95 data-ending-style:opacity-0 data-starting-style:scale-95 data-starting-style:opacity-0 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200'
+const POP = 'proto-popover w-60 rounded-2xl border border-black/10 bg-white p-1.5 text-[13px] text-zinc-800 shadow-xl shadow-black/10 outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200'
 const ROW = 'flex h-9 w-full cursor-default items-center gap-2.5 rounded-lg px-2 text-start outline-none select-none data-highlighted:bg-zinc-900/[.05] data-popup-open:bg-zinc-900/[.05] data-disabled:opacity-40 dark:data-highlighted:bg-white/[.07] dark:data-popup-open:bg-white/[.07] [@media(pointer:coarse)]:h-11'
 
 /** Everything secondary, behind ⋯: speed, loop, a named moment to go to, replay. */

@@ -608,7 +608,7 @@ function ScopeMenu({ name, up, items, onSettings }: { name: string; up?: boolean
       </Menu.Trigger>
       <Menu.Portal container={uiBox()}>
         <Menu.Positioner side="bottom" align="start" sideOffset={4} collisionPadding={8} className="z-[260] outline-none">
-          <Menu.Popup data-tree-scope="" className="w-[max(14rem,var(--anchor-width))] max-w-[calc(100vw-1rem)] rounded-xl border border-black/10 bg-white p-1 text-[13px] text-zinc-800 shadow-lg outline-none transition-[opacity,transform] duration-150 ease-out data-ending-style:opacity-0 data-starting-style:-translate-y-1 data-starting-style:opacity-0 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
+          <Menu.Popup data-tree-scope="" className="proto-popover w-[max(14rem,var(--anchor-width))] max-w-[calc(100vw-1rem)] rounded-xl border border-black/10 bg-white p-1 text-[13px] text-zinc-800 shadow-lg outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
             <Menu.Group>
               <Menu.GroupLabel className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-zinc-400">{t('Show')}</Menu.GroupLabel>
               <Menu.RadioGroup value={now?.k}>

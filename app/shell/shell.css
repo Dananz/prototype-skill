@@ -155,9 +155,9 @@ html[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown:not([data-mou
 }
 /* Clicking the percentage changes the caret from open to dismiss. */
 [data-zoom-pill][data-held] [data-zoom-toggle] svg { transform: rotate(180deg); }
-@media (prefers-reduced-motion: no-preference) {
-  [data-zoom-more] { animation: proto-peek .16s ease-out; }
-}
+/* Base UI keeps the popup mounted while it closes. Match leaveFade on the shell's other menus. */
+.proto-popover { transition: opacity 200ms ease-out; }
+.proto-popover[data-ending-style] { opacity: 0; }
 /* The whole-variant box's @ menu: it rises out of the box, and sinks back into it. */
 @keyframes proto-isl-menu-in { from { opacity: 0; transform: translateY(6px) scale(.97) } to { opacity: 1; transform: none } }
 @keyframes proto-isl-menu-out { to { opacity: 0; transform: translateY(4px) scale(.98) } }

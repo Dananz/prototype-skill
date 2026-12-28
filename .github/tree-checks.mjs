@@ -75,7 +75,10 @@ export async function treeChecks({ proto, app, local, openPage, fail }) {
     await until(page, `/^All$/.test(document.querySelector('[data-tree-scope-now]')?.textContent?.trim() ?? '')`, 'with Conversation first off the tree should keep its own filters')
     await page.run(`document.querySelector('[data-tree-scope-menu]').click()`)
     await until(page, `!!document.querySelector('[data-tree-scope] [data-tree-filter="open"]') && !document.querySelector('[data-tree-filters]')`, 'its filters should be in the menu on the name, not a row of tabs')
-    await page.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    assert(await page.run(`!document.querySelector('[data-tree-scope]').getAnimations().length`), 'the scope menu should open immediately')
+    await page.key('Escape')
+    await until(page, `document.querySelector('[data-tree-scope]')?.getAnimations().some(a => a.transitionProperty === 'opacity' && a.effect.getTiming().duration === 200)`, 'the scope menu should fade out over 200ms')
+    await until(page, `!document.querySelector('[data-tree-scope]')`, 'the scope menu should unmount after fading')
     assert(await page.run(`localStorage.getItem('proto-conv') === '0'`), '?conv=0 should be kept in this browser')
   } finally { page.close() }
 

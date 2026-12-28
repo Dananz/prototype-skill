@@ -7,7 +7,7 @@ import { Icon } from '../comments/ui'
 import { t } from '../i18n'
 import { DEVICE_GROUPS, DEVICES, sizeText, type Device } from './sizes'
 
-const POP = 'max-h-[min(84vh,660px)] w-80 overflow-y-auto rounded-xl bg-white text-zinc-900 shadow-[0_18px_44px_-14px_rgb(0_0_0/.35)] ring-1 ring-black/[.08] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/10'
+const POP = 'proto-popover max-h-[min(84vh,660px)] w-80 overflow-y-auto rounded-xl bg-white text-zinc-900 shadow-[0_18px_44px_-14px_rgb(0_0_0/.35)] ring-1 ring-black/[.08] dark:bg-zinc-900 dark:text-zinc-100 dark:ring-white/10'
 const ROW = 'group flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-start text-[13px] hover:bg-zinc-900/[.04] dark:hover:bg-white/5'
 /** Every outline at one scale, so the list says how they compare. */
 const OUTLINE = .021
