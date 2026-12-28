@@ -14,7 +14,7 @@ export default function Sized() {
   const [size, setSize] = useState('Small')
   const [glow, setGlow] = useState(false)
   useTweaks([
-    { id: 'size', label: 'Size', kind: 'select', value: size, defaultValue: 'Small', options: ['Small', 'Large'], set: setSize },
+    { id: 'size', previewOnly: true, label: 'Size', kind: 'select', value: size, defaultValue: 'Small', options: ['Small', 'Large'], set: setSize },
     { id: 'glow', label: 'Glow', kind: 'toggle', value: glow, defaultValue: false, set: setGlow },
   ])
   return <main data-tweakcfx={size} style={{ height: size === 'Large' ? 400 : 200, background: '#e0f2fe' }}>Sized</main>

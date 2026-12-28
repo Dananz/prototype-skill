@@ -16,14 +16,22 @@ export async function roundChecks({ proto, app, local, openPage, fail }) {
   proto(['add', 'round-check', '--title', 'Round checks', '--variants', 'A:Seven decisions,B:Two decisions,C:One asked'])
   const dir = join(app, 'src/protos/round-check')
   writeFileSync(join(dir, 'A.tsx'), DEMO)
-  // Two elements with options: the dots are enough, no round.
-  writeFileSync(join(dir, 'B.tsx'), `import { useState } from 'react'
+  // A state control with a leftover marker must not turn two design choices into a round.
+  const twoChoices = `import { useState } from 'react'
 import { useTweaks } from '../../tweaks'
 export default function Two() {
   const [a, setA] = useState('One'); const [b, setB] = useState('One')
-  useTweaks([{ id: 'a', kind: 'select', label: 'First', value: a, defaultValue: 'One', options: ['One', 'Two'], set: setA }, { id: 'b', kind: 'select', label: 'Second', value: b, defaultValue: 'One', options: ['One', 'Two'], set: setB }])
-  return <main className="p-10"><h1 data-tweak="a">{a}</h1><p data-tweak="b">{b}</p></main>
-}`)
+  const [online, setOnline] = useState(false)
+  useTweaks([
+    { id: 'a', kind: 'select', label: 'First', value: a, defaultValue: 'One', options: ['One', 'Two'], set: setA },
+    { id: 'b', kind: 'select', label: 'Second', value: b, defaultValue: 'One', options: ['One', 'Two'], set: setB },
+    { id: 'online', previewOnly: true, kind: 'toggle', label: 'Online', value: online, defaultValue: false, set: setOnline },
+  ])
+  return <main className="p-10"><h1 data-tweak="a">{a}</h1><p data-tweak="b">{b}</p>
+    <button data-tweak="online" onClick={() => setOnline(!online)}>{online ? 'Online' : 'Offline'}</button>
+  </main>
+}`
+  writeFileSync(join(dir, 'B.tsx'), twoChoices)
   // One element, and the agent asks for a round anyway (data-round).
   writeFileSync(join(dir, 'C.tsx'), `import { useState } from 'react'
 import { useTweaks } from '../../tweaks'
@@ -258,6 +266,18 @@ export default function One() {
     await until(two, `${dots} === 2`, 'the two elements have no dots')
     await wait(800)
     assert(await two.run(`!document.querySelector('[data-round-rest]') && !document.querySelector('[data-round-btn]')`), 'two elements with options offer a round')
+    const opts = 'document.__prototypeComments.options'
+    const online = `window.__protoDesign().querySelector('[data-tweak=online]')`
+    await two.run(`${online}.click()`)
+    await until(two, `${online}.textContent === 'Online'`, 'the preview did not change from inside the design')
+    assert(await two.run(`${opts}.pending().length === 0 && ${opts}.round.steps().length === 2 && !document.querySelector('[data-options-send]')`), 'a state change entered review')
+    await two.run(`window.__proto.tweaks.change(window.__protoDesign(), 'a', 'Two')`)
+    await until(two, `${opts}.pending().map(x => x.facet.id).join() === 'a' && !!document.querySelector('[data-options-send]')`, 'a design change should queue only itself')
+    // A tab that saw the old three-step round should recover on a hot edit.
+    writeFileSync(join(dir, 'B.tsx'), twoChoices.replace('previewOnly: true', 'previewOnly: false'))
+    await until(two, `!!document.querySelector('[data-round-rest]')`, 'three design choices did not trigger review')
+    writeFileSync(join(dir, 'B.tsx'), twoChoices)
+    await until(two, `${dots} === 2 && !${opts}.round.info().offered && !document.querySelector('[data-round-rest]')`, 'the old round survived reclassifying a preview')
   } finally { two.close() }
   const one = await openPage(`${local}round-check/C`, { classic: false })
   try {

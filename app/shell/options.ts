@@ -36,6 +36,7 @@ const HEX = /^#[0-9a-f]{6}$/i
 export const same = (a: Value | undefined, b: Value | undefined) => typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b
 
 function tweakFacet(tw: Tweak): Facet | null {
+  if (tw.previewOnly) return null
   let options: Option[]
   if (tw.kind === 'select') options = tw.options.map(o => ({ name: o, value: o }))
   else if (tw.kind === 'color') options = (tw.presets ?? []).filter(p => HEX.test(p.value)).map(p => ({ name: p.name, value: p.value }))
