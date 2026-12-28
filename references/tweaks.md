@@ -58,8 +58,9 @@ larger sets show one choice at a time, with previous and next arrows, a counter,
 for jumping to a choice. The arrow keys step the select used last, or the first with arrows,
 while Tweaks is open. The Tweaks button shows a dot whenever
 the design has tweaks, and the number of changed design choices once any are. A
-toggle has a boolean value and renders as an on/off switch. Any control may include a short
-`note`.
+toggle has a boolean value and renders as an on/off switch. A dot beside its label in
+Tweaks means the value differs from its default, even for a preview. Switch it back to
+reset it, or use Reset all tweaks. Any control may include a short `note`.
 
 Useful cases: content state, light/dark design appearance, compact/comfortable density,
 editor/viewer access, long copy, or a feature being enabled. Implement the meaningful

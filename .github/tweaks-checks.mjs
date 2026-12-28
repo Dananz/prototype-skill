@@ -36,6 +36,19 @@ export default function Variant() {
   }
   const click = (page, selector) => page.run(`document.querySelector(${JSON.stringify(selector)})?.click()`)
   const design = key => `window.__protoDesign()?.querySelector('[data-tweak-demo]')?.getAttribute('data-${key}')`
+  const checkToggle = async (page, panel) => {
+    const row = `document.querySelector('${panel} [data-tweak=long]')`
+    const input = `${row}.querySelector('[role=switch]')`
+    const position = `((r) => [r.x, r.y].join(','))(${input}.getBoundingClientRect())`
+    const start = await page.run(position)
+    for (const on of [true, false]) {
+      await click(page, `${panel} [data-tweak-input=long]`)
+      await until(page, `${design('long')} === '${on}' && ${input}.checked === ${on}`, 'toggle did not update the design')
+      await until(page, `!!${row}.querySelector('[aria-label="Changed"]') === ${on}`, 'toggle dot did not track the default')
+      assert(await page.run(position) === start, 'toggle moved when its value changed')
+      assert(await page.run(`!${row}.querySelector('[data-tweak-reset]')`), 'toggle has a redundant reset button')
+    }
+  }
   const drawer = 'document.querySelector("[data-tweaks-drawer]")'
   const stage = 'document.querySelector("[data-layers]")'
   const drawerFits = `${drawer}?.offsetHeight > 100 && Math.abs(${drawer}.offsetHeight - parseFloat(${drawer}.style.height)) <= 1 && Math.abs(${stage}.getBoundingClientRect().bottom - ${drawer}.getBoundingClientRect().top) <= 1`
@@ -56,6 +69,7 @@ export default function Variant() {
     await until(page, `!document.querySelector('[data-bar] [data-act="open:tweaks"]') && !document.querySelector('[data-tweak-body] [data-tweak]')`, 'pending frame registration exposes stage controls that cannot receive writes')
     await page.run(`(async()=>{const {tweaks}=await import('/shell/tweaks.ts');const {hints}=await import('/shell/hints.ts');const p=window.__pendingTweaks;hints.set(p.host,p.hints);tweaks.set(p.host,p.fields);delete window.__pendingTweaks})()`)
     await until(page, `!!document.querySelector('[data-tweak-body] [data-tweak=state]')`, 'controls did not return when the device frame registered')
+    await checkToggle(page, '[data-tweak-body]')
     await click(page, '[data-tweak-body] [data-tweak=state] [data-tweak-option=Empty]')
     await until(page, `${design('state')} === 'Empty'`, 'state did not update the active design in its device frame')
     await until(page, `!!document.querySelector('[data-tweak-reset=state]') && !document.querySelector('[data-tweak-reset=all]').disabled`, 'preview state cannot be reset')
@@ -120,6 +134,7 @@ export default function Variant() {
     await click(phone, '[data-pill-bar] [data-act=tweaks]')
     await until(phone, '!!document.querySelector("[data-tweaks-drawer]") && document.querySelector("[data-tweaks-drawer]").getBoundingClientRect().bottom <= document.querySelector("[data-pill-bar]").getBoundingClientRect().top', 'mobile drawer does not end above the dock')
     await until(phone, drawerFits, 'mobile preview still extends behind the drawer')
+    await checkToggle(phone, '[data-tweaks-drawer]')
     await click(phone, '[data-tweaks-drawer] [data-tweak=state] [data-tweak-option=Empty]')
     await until(phone, `${design('state')} === 'Empty'`, 'phone control did not update the design')
     await until(phone, `!!document.querySelector('[data-tweaks-drawer] [data-tweak-reset=state]') && !!document.querySelector('[data-pill-bar] [data-act=tweaks] [data-tweaks-dot]') && document.querySelector('[data-tweaks-head]').textContent.includes('Change this preview')`, 'the phone counted a preview as a change')
