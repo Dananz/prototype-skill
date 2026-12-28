@@ -67,6 +67,38 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
       })()`)
       if (seen !== back) fail(`rtl chevron: in ${lang} it should point ${back}, saw ${seen}`)
     }
+    // A stored island size from an older release must still start in chat.
+    // Switching layouts keeps the quote and unsent text on the same comment.
+    const switched = await page.run(`(async () => {
+      ${helpers}
+      const q = selector => document.querySelector(selector)
+      const toggle = async () => {
+        q('[data-bar] [data-act="open:more"]:not([aria-expanded=true])')?.click()
+        ;(await until(() => q('[data-pop] [data-act=settings]')))?.click()
+        ;(await until(() => q('[data-settings-category=feedback]')))?.click()
+        ;(await until(() => q('[data-setting=classic-comments] input')))?.click()
+        q('[data-settings-close]')?.click()
+        await until(() => !q('[data-settings-dialog]'))
+        q('[data-shoot=island-open][aria-expanded=false]')?.click()
+      }
+      const field = () => q('[data-shoot=comment-answer-box] [contenteditable=true]')
+      const kept = () => field()?.textContent === 'Keep this draft' && q('[data-shoot=comment-answer-box] blockquote')?.textContent.includes('המטרה')
+      row().querySelector('[data-shoot=comment-reply] [data-shoot=quote-message]').click()
+      const box = await until(field)
+      box.textContent = 'Keep this draft'
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await toggle()
+      const expand = await until(() => row()?.querySelector('button[aria-expanded=false]:not([data-shoot=comment-answer])'))
+      if (!expand || q('[data-shoot=focus-thread]')) return 'missing collapsed classic row'
+      expand.click()
+      if (!await until(kept)) return 'classic reply lost the draft or quote'
+      await toggle()
+      const reply = await until(() => row()?.querySelector('[data-shoot=comment-answer]'))
+      if (!reply) return 'chat row did not return'
+      reply.click()
+      return await until(kept) ? 'ok' : 'chat lost the inline draft or quote'
+    })()`)
+    if (switched !== 'ok') fail(`comment display preference: ${switched}`)
   } finally { page.close() }
 
   // The note a phone's Build opens: its Back chevron points the way back along the line, so right in Hebrew.

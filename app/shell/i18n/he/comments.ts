@@ -1,6 +1,8 @@
 // Hebrew for the comments strings: the English as written in t(), then the Hebrew. Address the user in
 // masculine singular (בחר, שלח). Keep variant letters, shortcuts and placeholders ({n}) as they are.
 export default {
+  'Classic comments': 'עיצוב ההערות הישן',
+  'Show compact rows with inline replies instead of chat bubbles.': 'הצג הערות בשורות קומפקטיות עם תשובות מתחת לכל הערה במקום בועות צ׳אט.',
   'Back to comment': 'חזרה להערה',
   'All comments': 'כל ההערות',
   'Thread': 'שרשור',

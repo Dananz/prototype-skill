@@ -28,7 +28,7 @@ export function ThreadBack() {
     onClick={() => store.set({ threadId: undefined })}><Icon name="left" />{t('All comments')}</button>
 }
 
-function QuoteBlock({ quote, remove }: { quote: Quote; remove?: () => void }) {
+export function QuoteBlock({ quote, remove }: { quote: Quote; remove?: () => void }) {
   return <blockquote className="pt-quote">
     <div><strong>{quote.author}</strong><div dir="auto">{quote.text}</div></div>
     {remove && <button className="pt-action" aria-label={t('Remove quote')} onClick={remove}><Icon name="x" /></button>}
@@ -111,22 +111,52 @@ export function Conversation({ r, active, open, unread, onShow, onEdit, children
   </div>
 }
 
+/** Both layouts read and send the same draft, including any quote selected in chat. */
+export function useReplyDraft(item: Item, close: () => void, sent: () => void) {
+  const { store, act } = useCtx()
+  const id = item.id
+  const draft = useStore(store).replies[id] ?? empty
+  const { note, quote, busy, error } = draft
+  const update = (patch: Partial<Draft>) => store.set(s => s.items.some(i => i.id === id)
+    ? { replies: { ...s.replies, [id]: { ...(s.replies[id] ?? empty), ...patch } } } : {})
+  const cancel = () => {
+    if (!busy) update(empty)
+    close()
+  }
+  const send = async () => {
+    const n = field.read()
+    if (!noteSays(n) || field.adding || store.get().replies[id]?.busy) return
+    update({ busy: true, error: '' })
+    try {
+      await act.followUp(id, n, quote)
+      update(empty)
+      sent()
+    } catch (e) { update({ busy: false, error: e instanceof Error ? e.message : t('Could not send') }) }
+  }
+  const field = useTagField({
+    owner: REPLY_TAG_OWNER + id, initial: note, about: { proto: item.proto, variant: item.variant },
+    onChange: n => update({ note: n }),
+    onKey: e => {
+      if (isSendKey(e)) { e.preventDefault(); void send() }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel() }
+    },
+  })
+  // A send may finish while a freshly reopened composer holds its pending text.
+  useLayoutEffect(() => { if (note === empty.note) field.clear() }, [note])
+  return { field, quote, busy, error, cancel, send, update }
+}
+
 /** The composer stays mounted as the root moves between pending and done. Its
  * draft, including a quote or failed send, belongs to the thread, not its row. */
 export function FocusThread({ r, onEdit, unread }: { r: Row; onEdit: (id: string) => void; unread: boolean }) {
   const { store, act } = useCtx()
   const { item, turns } = r
-  const id = item.id
-  const draft = useStore(store).replies[id] ?? empty
-  const { note, quote, busy, error } = draft
   const setPhoneReply = useContext(PhoneReplyBox)
   const box = useRef<HTMLDivElement>(null)
   const stream = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [below, setBelow] = useState(false)
   const [fresh] = useState(unread ? turns.at(-1)?.item.id : null)
-  const update = (patch: Partial<Draft>) => store.set(s => s.items.some(i => i.id === id)
-    ? { replies: { ...s.replies, [id]: { ...(s.replies[id] ?? empty), ...patch } } } : {})
   const bottom = () => {
     const el = stream.current
     if (el) el.scrollTop = el.scrollHeight
@@ -151,31 +181,7 @@ export function FocusThread({ r, onEdit, unread }: { r: Row; onEdit: (id: string
     }
   }, [setPhoneReply])
   const close = () => store.set({ threadId: undefined })
-  const cancel = () => {
-    if (!busy) update(empty)
-    close()
-  }
-  const send = async () => {
-    const n = field.read()
-    if (!noteSays(n) || field.adding || store.get().replies[id]?.busy) return
-    update({ busy: true, error: '' })
-    try {
-      await act.followUp(id, n, quote)
-      pinned.current = true
-      update(empty)
-      bottom()
-    } catch (e) { update({ busy: false, error: e instanceof Error ? e.message : t('Could not send') }) }
-  }
-  const field = useTagField({
-    owner: REPLY_TAG_OWNER + id, initial: note, about: { proto: item.proto, variant: item.variant },
-    onChange: n => update({ note: n }),
-    onKey: e => {
-      if (isSendKey(e)) { e.preventDefault(); void send() }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel() }
-    },
-  })
-  // A send may finish while a freshly reopened composer holds its pending text.
-  useLayoutEffect(() => { if (note === empty.note) field.clear() }, [note])
+  const { field, quote, busy, error, cancel, send, update } = useReplyDraft(item, close, bottom)
   const select = (q: Quote) => {
     if (busy) return
     flushSync(() => update({ quote: q }))
