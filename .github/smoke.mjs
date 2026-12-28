@@ -1995,7 +1995,7 @@ try {
     const own = innerWidth >= 1024 ? 'desktop' : (w => w < 640 ? 'phone' : w < 1024 ? 'tablet' : 'desktop')(document.querySelector('[data-layers]').clientWidth)
     const sizes = [...tabs.querySelectorAll('[role=radio]')].map(b => b.dataset.act + '=' + b.getAttribute('aria-checked'))
     if (sizes.join() !== ['phone', 'tablet', 'desktop'].map(x => 'size:' + x + '=' + (x === own)).join()) return 'the bar should have phone, tablet and desktop, ' + own + ' (the stage\\'s) selected: ' + sizes.join()
-    if (tabs.querySelector('[data-act="size:desktop"]').title !== 'Desktop · 1440 × 900') return 'the desktop size says ' + tabs.querySelector('[data-act="size:desktop"]').title
+    if (!/Desktop.*1440 × 900/.test(tabs.querySelector('[data-act="size:desktop"]').textContent)) return 'the desktop size says ' + tabs.querySelector('[data-act="size:desktop"]').textContent
     if (document.querySelector('[data-bar] [data-act="comment:toggle"]')) return 'Comment should be in the comments island, not the bar'
     tabs.querySelector('[data-act="size:phone"]').click()
     if (!await until(() => inFrame(), 15000)) return 'no page in a view'

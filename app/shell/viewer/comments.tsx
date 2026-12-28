@@ -469,7 +469,7 @@ export function Panel({ here, wide, list }: { here: Here; wide: boolean; list: R
                 ? <><span className="font-semibold text-zinc-900 dark:text-zinc-100">{count ? tn(count, '{n} comment', '{n} comments') : t('No comments yet')}</span> · {t('everyone on this link sees them')}</>
                 : <><span className="text-zinc-400 tabular-nums">#{here.n}</span> <span className="font-semibold text-zinc-900 dark:text-zinc-100">{here.name}</span> · {count ? tn(count, '{n} comment', '{n} comments') : t('no comments')}</>}
             </p>
-            <button onClick={() => talk.setOpen(false)} className={iconBtn} aria-label={t('Close comments')} title={t('Close (Esc)')}><Icon name="close" /></button>
+            <button onClick={() => talk.setOpen(false)} className={iconBtn} aria-label={t('Close comments')}><Icon name="close" /></button>
           </div>
           {talk.message && (
             <p data-owner-message-folded dir="auto" className="mx-1.5 mb-1.5 flex shrink-0 items-start gap-2 rounded-xl bg-sky-500/[.07] px-3 py-2 text-[12.5px] leading-snug text-zinc-700 dark:bg-sky-400/[.08] dark:text-zinc-300">
@@ -603,7 +603,7 @@ function Field({ here, onFocus, onSent }: { here: Here; onFocus: () => void; onS
           placeholder={t('Comment on #{n}…', { n: here.n })} aria-label={t('Comment on #{n}', { n: here.n })}
           className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-500 dark:text-zinc-100 dark:placeholder:text-zinc-400" />
         {talk.open && text.trim() && (
-          <button aria-label={t('Send to {owner}', { owner: talk.owner || t('the owner') })} title={t('Send to {owner}', { owner: talk.owner || t('the owner') })}
+          <button aria-label={t('Send to {owner}', { owner: talk.owner || t('the owner') })}
             className="grid size-8 shrink-0 place-items-center rounded-full bg-sky-500 text-white"><Icon name="send" className="size-4" /></button>
         )}
       </form>

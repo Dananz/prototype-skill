@@ -44,7 +44,7 @@ function Face({ who, size = 20, ring = false, now = false }: { who: { login: str
   const cls = `inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-zinc-200 font-semibold text-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 ${ring ? 'ring-2 ring-white dark:ring-zinc-900' : ''}`
   const style = { width: size, height: size, fontSize: Math.round(size * 0.42) }
   return (
-    <span className="relative inline-flex shrink-0" title={who.login}>
+    <span className="relative inline-flex shrink-0">
       {who.avatar && broken !== who.avatar
         ? <img src={who.avatar} alt="" referrerPolicy="no-referrer" style={style} className={cls} onError={() => setBroken(who.avatar)} />
         : <span aria-hidden="true" style={style} className={cls}>{(who.login[0] ?? '?').toUpperCase()}</span>}
@@ -111,11 +111,11 @@ function useMore(s: ShareRow) {
 }
 
 function MoreButton({ s, m }: { s: ShareRow; m: ReturnType<typeof useMore> }) {
-  return <button type="button" data-pop-more aria-expanded={m.open} aria-label={t('More for {title}', { title: s.title })} title={t('More for {title}', { title: s.title })} onClick={() => m.setOpen(!m.open)} className={MORE_BTN}><Icon name="dots" className="size-4" /></button>
+  return <button type="button" data-pop-more aria-expanded={m.open} aria-label={t('More for {title}', { title: s.title })} onClick={() => m.setOpen(!m.open)} className={MORE_BTN}><Icon name="dots" className="size-4" /></button>
 }
 
 function EnableButton({ m }: { m: ReturnType<typeof useMore> }) {
-  return <button type="button" data-pop-enable disabled={m.a.busy} onClick={() => void m.a.toggle()} title={t('Open it to viewers again, at the same link')} className={ENABLE_BTN}><Icon name="eye" className="size-3.5" />{t('Enable')}</button>
+  return <button type="button" data-pop-enable disabled={m.a.busy} onClick={() => void m.a.toggle()} className={ENABLE_BTN}><Icon name="eye" className="size-3.5" />{t('Enable')}</button>
 }
 
 const DisabledTag = () => <span data-pop-disabled className="shrink-0 rounded-full bg-zinc-900/[.06] px-1.5 text-[10px] font-semibold text-zinc-600 dark:bg-white/10 dark:text-zinc-300">{t('Disabled')}</span>
@@ -286,7 +286,7 @@ function OfferRow({ s, o, go }: { s: ShareRow; o: LinkOffer; go: (slug: string) 
       </div>
       <div className="mt-1 flex items-center justify-end gap-1">
         {busy && <Spinner />}
-        {!landed && <button type="button" data-pop-offer-dismiss disabled={busy} onClick={() => void dismiss()} className={ICON_BTN} aria-label={t('Dismiss')} title={t('Dismiss')}><Icon name="x-simple" className="size-3.5" /></button>}
+        {!landed && <button type="button" data-pop-offer-dismiss disabled={busy} onClick={() => void dismiss()} className={ICON_BTN} aria-label={t('Dismiss')}><Icon name="x-simple" className="size-3.5" /></button>}
         {o.link && <a href={o.link} target="_blank" rel="noreferrer" data-pop-offer-open className={ICON_BTN} aria-label={t('Open their link')} title={t('Open their link')}><Icon name="open-out" className="size-3.5" /></a>}
         {!landed && <button type="button" data-pop-offer-take disabled={busy} onClick={() => void take()} className={`${TEXT_BTN} !h-7 !px-2.5`}>{t('Bring in')}</button>}
         {landed && <button type="button" data-pop-offer-go onClick={() => go(landed.slug)} className={`${TEXT_BTN} !h-7 !px-2.5`}>{t('Open it')}</button>}
@@ -382,7 +382,7 @@ function NewLink({ p, onBack, message, setMessage }: { p: PopProps; onBack: () =
   return (
     <>
       <header className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-2.5">
-        <button type="button" data-pop-back onClick={onBack} aria-label={t('Back')} title={t('Back')} className={ICON_BTN}><Icon name="left" className="size-4" /></button>
+        <button type="button" data-pop-back onClick={onBack} aria-label={t('Back')} className={ICON_BTN}><Icon name="left" className="size-4" /></button>
         <span className="text-[13px] font-semibold">{t('New link')}</span>
       </header>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-3">

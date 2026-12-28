@@ -218,7 +218,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       {oops}
       <div className="mt-2 flex items-center justify-end gap-1.5">
         <button onClick={() => { if (!sending.current) { setAsk(null); field.clear(); setError('') } }} className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-500 [@media(pointer:coarse)]:h-11 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
-        <button onClick={() => send(ask, field.read())} disabled={busy || field.adding} title={sendKeyLabel()} className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg ps-2 pe-3 text-xs font-semibold disabled:opacity-50 [@media(pointer:coarse)]:h-11 ${PRIMARY}`}><Icon name={ask === 'pick' ? 'check' : 'send'} className="size-3.5" />{busy ? t('Sending…') : ask === 'pick' || ask === 'build' ? NOTE[ask].title(v) : ask === 'more' ? t('Ask for more') : t('Send')}</button>
+        <button onClick={() => send(ask, field.read())} disabled={busy || field.adding} className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg ps-2 pe-3 text-xs font-semibold disabled:opacity-50 [@media(pointer:coarse)]:h-11 ${PRIMARY}`}><Icon name={ask === 'pick' ? 'check' : 'send'} className="size-3.5" />{busy ? t('Sending…') : ask === 'pick' || ask === 'build' ? NOTE[ask].title(v) : ask === 'more' ? t('Ask for more') : t('Send')}</button>
       </div>
       <div className={sheet ? 'mt-1 px-1' : 'mx-1 mt-2 border-t border-black/[.06] pt-2 dark:border-white/10'}>{status}</div>
     </div>
@@ -454,7 +454,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       {!sub.inline && <>
         <div className="mb-1.5 flex min-h-7 items-center ps-1.5">
           <b dir="ltr" className="shrink-0 text-[13px] font-semibold tabular-nums">{v}</b>
-          <span dir="auto" title={subject.name} className="mx-1.5 min-w-0 truncate text-sm font-semibold">{subject.name}</span>
+          <span dir="auto" className="mx-1.5 min-w-0 truncate text-sm font-semibold">{subject.name}</span>
           {commands && <div data-command-strip className="ms-auto flex shrink-0">
             <Commands items={commands.quick} quick onDone={onDone} />
           </div>}

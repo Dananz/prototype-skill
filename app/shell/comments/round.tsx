@@ -331,7 +331,7 @@ function StepCard({ x, phone }: { x: Step; phone: boolean }) {
             : <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${n}, minmax(0,1fr))` }}>{tiles}</div>}
       </div>
       <div className={`flex items-center gap-0.5 px-2 pt-1.5 ${phone ? 'pb-1' : 'pb-2'}`}>
-        <button type="button" data-round-prev="" onClick={roundAct.prev} disabled={i <= 0} aria-label={t('The step before')} title={t('The step before')} className={`${IB} rounded-full disabled:opacity-30 ${phone ? '!size-10' : ''}`}><Icon name="left" className="size-3.5" /></button>
+        <button type="button" data-round-prev="" onClick={roundAct.prev} disabled={i <= 0} aria-label={t('The step before')} className={`${IB} rounded-full disabled:opacity-30 ${phone ? '!size-10' : ''}`}><Icon name="left" className="size-3.5" /></button>
         <button type="button" data-round-keep="" onClick={roundAct.keepAsIs} disabled={sent}
           className={`rounded-full px-3 font-medium text-zinc-700 hover:bg-zinc-900/5 disabled:opacity-40 dark:text-zinc-200 dark:hover:bg-white/10 ${h}`}>{t('Keep as is')}</button>
         {phone && settled
@@ -408,7 +408,7 @@ function SummaryCard({ phone }: { phone: boolean }) {
               : <span className="truncate">{line}</span>}
           </div>
         </div>
-        <button type="button" data-round-close="" onClick={roundAct.leave} aria-label={t('Close')} title={`${t('Close')} · Esc`} className={`${IB} ${phone ? '!size-10' : ''} rounded-full`}><Icon name="x" className="size-4" /></button>
+        <button type="button" data-round-close="" onClick={roundAct.leave} aria-label={t('Close')} className={`${IB} ${phone ? '!size-10' : ''} rounded-full`}><Icon name="x" className="size-4" /></button>
       </div>
       <div className="relative min-h-0">
         <div data-round-grid="" className={`grid min-h-0 grid-cols-4 gap-1.5 overflow-y-auto overscroll-contain px-3 pb-1 pt-2 ${scrolls ? (phone ? 'max-h-[232px] pb-4' : 'max-h-[340px] pb-4') : ''}`}>
@@ -462,7 +462,7 @@ function BrowseBar({ phone }: { phone: boolean }) {
       {pending.length > 0
         ? <SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} />
         : <button type="button" data-round-start="" onClick={roundAct.start} className={`flex shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-semibold ${PRIMARY} ${phone ? 'h-9' : 'h-8'}`}>{t('To the round')}<Icon name="right" className="size-3" /></button>}
-      <button type="button" data-round-close="" onClick={roundAct.leave} aria-label={t('Close')} title={`${t('Close')} · Esc`} className={`${IB} rounded-full ${phone ? '!size-10' : ''}`}><Icon name="x" className="size-4" /></button>
+      <button type="button" data-round-close="" onClick={roundAct.leave} aria-label={t('Close')} className={`${IB} rounded-full ${phone ? '!size-10' : ''}`}><Icon name="x" className="size-4" /></button>
     </div>
   )
 }

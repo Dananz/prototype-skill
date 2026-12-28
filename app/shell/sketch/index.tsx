@@ -674,7 +674,7 @@ export function SketchLayer({ api, host }: { api: SketchApi; host: Host }) {
       <span className="flex items-center gap-1.5 px-2 text-[13px] font-semibold"><Icon name="sketch" className="size-4" />{s.slots.length > 1 ? t('Sketch') : t('Your sketch')}</span>
       <Slots api={api} s={s} edit={false} />
       <button data-sketch-edit className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.start(s.proto, s.variant)}>{t('Edit sketch')}</button>
-      <button data-sketch-original className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.stop()} title={t('Show the variant as it is; the sketch is kept for next time')}>{t('Show original')}</button>
+      <button data-sketch-original className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={() => api.stop()}>{t('Show original')}</button>
     </div>
   )
   if (!s.on) return null
@@ -1259,7 +1259,7 @@ function Slots({ api, s, edit }: { api: SketchApi; s: SketchState; edit: boolean
   return (
     <span data-sketch-slots className="relative flex items-center gap-0.5">
       {s.slots.length > 1 && s.slots.map(n => <button key={n} data-sketch-slot={n} aria-pressed={n === s.slot} onClick={() => api.open(n)}
-        aria-label={t('Sketch {n}', { n })} title={t('Sketch {n}', { n })}
+        aria-label={t('Sketch {n}', { n })}
         className={`h-7 min-w-7 shrink-0 rounded-md px-1.5 text-xs font-semibold tabular-nums ${n === s.slot ? 'bg-zinc-900/[.08] text-zinc-900 dark:bg-white/15 dark:text-white' : 'text-zinc-500 hover:bg-zinc-900/5 dark:text-zinc-400 dark:hover:bg-white/10'}`}>{n}</button>)}
       {edit && <button data-sketch-add className={BTN} onClick={() => setMenu(!menu)} aria-expanded={menu} aria-haspopup="menu"
         aria-label={t('Another sketch')} title={t('Another sketch of this variant, to compare layouts')}><Icon name="plus" /></button>}
@@ -1300,7 +1300,7 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
   // The color picker edits a specific color already visible on the selection.
   const swatch = (c: string) => <button key={c} data-sketch-color={c} onClick={() => { setEditing(c); const p = pick.current; if (p) { p.value = shownColor(c); p.click() } }}
-    aria-label={t('Change color {c}', { c })} title={t('Change this color')}
+    aria-label={t('Change color {c}', { c })}
     className="size-5 shrink-0 rounded-full ring-1 ring-inset ring-black/15 dark:ring-white/20" style={{ background: shownColor(c) }} />
 
   if (s.sent) return (
@@ -1347,7 +1347,7 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
           <Menu.Item className={MENU_ITEM} onClick={api.cancel}><Icon name="x-simple" />{t('Cancel')}</Menu.Item>
         </SketchMenu>
         {SEP}
-        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={api.done} title={t('Stop editing; the sketch stays on the variant until you send it, edit it or show the original')}>{t('Done')}</button>
+        <button className="h-8 shrink-0 rounded-lg px-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10" onClick={api.done}>{t('Done')}</button>
         <button data-sketch-build className={`ms-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold disabled:opacity-40 ${PRIMARY}`} onClick={() => api.ask(!s.asking)} disabled={!any || pending || s.sending}
           title={pending ? t('This sketch is already waiting. Delete it in Comments to send it again, or add another sketch with +.') : undefined}>
           <Icon name="send" className="size-3.5" />{pending ? t('Requested') : t('Build from sketch')}
@@ -1357,7 +1357,7 @@ function Bar({ api, s, agent }: { api: SketchApi; s: SketchState; agent: string 
     </fieldset>
     {sel && !s.asking && <fieldset disabled={s.sending} data-sketch-selection-bar aria-label={t('Selection tools')}
       onPointerDown={stop} onPointerMove={stop} className={`${BAR_SURFACE} bottom-3 flex items-center gap-0.5 p-1`}>
-      <span className="max-w-36 truncate px-2 text-xs font-semibold" title={selectedLabel}>{selectedLabel}</span>
+      <span className="max-w-36 truncate px-2 text-xs font-semibold">{selectedLabel}</span>
       {SEP}
       <button className={BTN} data-sketch-act="duplicate" onClick={api.duplicate} aria-label={t('Duplicate')} title={t('Duplicate (Ctrl+D)')}><Icon name="copy" /></button>
       <button className={BTN} data-sketch-act="hide" onClick={api.hide} aria-label={t('Hide')} title={t('Hide (Delete)')}><Icon name="eyeoff" /></button>

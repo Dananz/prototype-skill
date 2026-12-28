@@ -260,7 +260,7 @@ function FullScreen({ shot, onClose }: { shot: Shot; onClose: () => void }) {
           <span className="block truncate text-sm font-medium"><bdi>{shot.name || t('Image')}</bdi></span>
           {facts.length > 0 && <span className="flex flex-wrap gap-x-1.5 text-[11px] text-zinc-400">{facts.map((f, k) => <span key={k} className="inline-flex gap-x-1.5">{k > 0 && <span aria-hidden>·</span>}<bdi className="tabular-nums">{f}</bdi></span>)}</span>}
         </span>
-        <button ref={close} type="button" onClick={onClose} aria-label={t('Close')} title={`${t('Close')} · Esc`} className="grid size-10 shrink-0 place-items-center rounded-full bg-white/10 hover:bg-white/20">
+        <button ref={close} type="button" onClick={onClose} aria-label={t('Close')} className="grid size-10 shrink-0 place-items-center rounded-full bg-white/10 hover:bg-white/20">
           <svg className="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>

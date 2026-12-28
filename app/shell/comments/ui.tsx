@@ -105,7 +105,7 @@ export function Listening({ on, stalled = false, className = '' }: { on: boolean
 
 /** The layout a comment was written on, in a device view (view/): `Desktop · 1440 × 900`. */
 export const ViewChip = ({ v, className = '' }: { v?: ViewSize; className?: string }) => v ? (
-  <span data-view-chip title={t('Written in the {layout}', { layout: sizeName(v).toLowerCase().replace(' · ', ' view, ') })} className={`inline-flex shrink-0 items-center gap-1 rounded-md bg-proto-primary-soft px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-proto-primary-soft-fg ${className}`}>
+  <span data-view-chip className={`inline-flex shrink-0 items-center gap-1 rounded-md bg-proto-primary-soft px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-proto-primary-soft-fg ${className}`}>
     <Icon name={sizeIcon(v.size, v.size === 'tablet' && v.w > v.h)} className="size-3.5" />{sizeName(v)}
   </span>
 ) : null
@@ -128,7 +128,7 @@ export function srcOf(t?: Pick<Target, 'src' | 'component'>) {
 }
 export function SrcTag({ t, className = 'max-w-[50%] shrink-0' }: { t?: Pick<Target, 'src' | 'component'>; className?: string }) {
   const s = srcOf(t)
-  return s ? <span title={s.full} className={`truncate font-mono text-[11px] text-zinc-400 ${className}`}>{s.short}</span> : null
+  return s ? <span className={`truncate font-mono text-[11px] text-zinc-400 ${className}`}>{s.short}</span> : null
 }
 
 /**
@@ -162,7 +162,7 @@ export function Chip({ t: target, n }: { t?: Target; n: number }) {
   }
   // Its own dir keeps the chip's words out of the comment's direction: a Hebrew comment that opens
   // with "Comment 2" still reads right to left.
-  return <span dir="auto" title={comment?.quote ?? (whole ? protoTitle(whole) : ref ? `${ref.title ? `${ref.title} › ` : ''}#${ref.label} ${ref.name}` : srcOf(target)?.full)} role={linked ? 'link' : undefined} tabIndex={linked ? 0 : undefined}
+  return <span dir="auto" role={linked ? 'link' : undefined} tabIndex={linked ? 0 : undefined}
     onClick={linked ? e => { e.stopPropagation(); open() } : undefined}
     onKeyDown={linked ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open() } } : undefined}
     className={`mx-px inline-block max-w-[16rem] truncate rounded bg-proto-primary-soft px-1 align-bottom font-medium text-proto-primary-soft-fg ${linked ? 'cursor-pointer hover:underline' : ''}`}>{comment ? t('Comment {n}', { n: comment.n }) : whole ? protoChip(whole) : ref ? variantChip(ref) : target ? `@${target.source ? `${variantLabel(null, target.source.variant)}·` : ''}${elementName(target)}` : `@${n}`}</span>

@@ -344,7 +344,7 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
             ? <span className="inline-flex min-w-0 flex-1 items-center gap-1 text-[11px] font-semibold tabular-nums text-proto-primary-soft-fg"><svg className="size-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={time.to === undefined ? TIME_PATH.at : TIME_PATH.range} /></svg>{time.to === undefined ? t('At {time}', { time: spanOf(time) }) : spanOf(time)}</span>
             // In a view the size takes the file's place: the list shows the file under the words.
             : <><ViewChip v={target?.view} /><span dir="auto" className="min-w-0 flex-1 truncate text-xs font-medium">{target?.whole ? (target.source ? t('Whole variant on {variant}', { variant: target.source.variant }) : t('Whole variant')) : (target?.source ? t('Comment on {variant}', { variant: target.source.variant }) : t('Comment'))}</span>{!target?.view && <SrcTag t={target} />}</>}
-          {pop && <button onClick={() => act.cancel()} data-shoot="composer-close" aria-label={t('Cancel')} title={`${t('Cancel')} · Esc`} className={`${IB} -me-1.5 h-7 min-w-7 shrink-0 px-1`}><Icon name="x" className="size-3.5" /></button>}
+          {pop && <button onClick={() => act.cancel()} data-shoot="composer-close" aria-label={t('Cancel')} className={`${IB} -me-1.5 h-7 min-w-7 shrink-0 px-1`}><Icon name="x" className="size-3.5" /></button>}
         </div>
         <div className="relative px-3 pt-1.5">
           <div ref={el => { ed.current = el; if (el) setEdOn(true) }} contentEditable suppressContentEditableWarning data-tag-target="" role="textbox" aria-label={t('Comment')} aria-multiline="true" dir="auto"
@@ -373,10 +373,10 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
         {(capturing || shots.length > 0) && (
           <PictureStrip className="mx-1">
             {shots.map((p, k) => p.pasted
-              ? <span key={k} className="inline-flex items-center gap-0.5"><InlineImage shot={p} n={k + 1} /><button onClick={() => setShots(s => s.filter((_, j) => j !== k))} aria-label={t('Remove the image')} title={t('Remove the image')} className={`${IB} h-6 min-w-6 px-0`}><Icon name="x" className="size-3" /></button></span>
+              ? <span key={k} className="inline-flex items-center gap-0.5"><InlineImage shot={p} n={k + 1} /><button onClick={() => setShots(s => s.filter((_, j) => j !== k))} aria-label={t('Remove the image')} className={`${IB} h-6 min-w-6 px-0`}><Icon name="x" className="size-3" /></button></span>
               : <span key={k} className="relative">
                   <button onClick={() => setMarking({ src: p.src, at: k })} title={t('Edit the screenshot')} className="group relative block h-12 w-20 overflow-hidden rounded-lg ring-1 ring-black/10 dark:ring-white/15"><img src={p.src} alt={t('Screenshot')} className="size-full object-cover" /><span className="absolute inset-0 grid place-items-center bg-black/40 text-[11px] font-medium text-white opacity-0 transition group-hover:opacity-100">{t('Edit')}</span></button>
-                  <button onClick={() => setShots(s => s.filter((_, j) => j !== k))} aria-label={t('Remove the screenshot')} title={t('Remove the screenshot')} className="absolute -end-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-zinc-900 text-[11px] leading-none text-white shadow ring-2 ring-white dark:bg-zinc-100 dark:text-zinc-900 dark:ring-zinc-900">×</button>
+                  <button onClick={() => setShots(s => s.filter((_, j) => j !== k))} aria-label={t('Remove the screenshot')} className="absolute -end-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-zinc-900 text-[11px] leading-none text-white shadow ring-2 ring-white dark:bg-zinc-100 dark:text-zinc-900 dark:ring-zinc-900">×</button>
                 </span>)}
             {capturing && <span className="grid h-12 w-20 place-items-center rounded-lg bg-zinc-900/[.04] text-[11px] text-zinc-400 dark:bg-white/[.06]">{capturing}</span>}
           </PictureStrip>
@@ -386,7 +386,7 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
         <div className="flex items-center gap-1 px-2 pb-2 pt-1">
           <button onClick={() => { setMention(null); saveRange(); act.tagPick() }} title={t('Tag another element on the design, or drag out a region to tag it with its picture')} aria-label={t('Tag another element')} className={`${IB} h-8 min-w-8 px-1.5`}><Icon name="target" /></button>
           <button onClick={shoot} disabled={full} title={full ? t('{n} pictures is the most one comment takes; remove one to add another', { n: MAX_SHOTS }) : t('Add a screenshot of this part of the design, then draw on it (or paste an image: {mod} V, or drop one here; each adds a picture)', { mod: MOD })} aria-label={t('Attach a screenshot')} className={`${IB} h-8 min-w-8 px-1.5 disabled:opacity-40`}><Icon name="camera" /></button>
-          {editing && <button onClick={() => id && act.remove(id)} title={t('Delete')} aria-label={t('Delete comment')} className={`${IB} h-8 min-w-8 px-1.5 hover:text-rose-600`}><Icon name="trash" /></button>}
+          {editing && <button onClick={() => id && act.remove(id)} aria-label={t('Delete comment')} className={`${IB} h-8 min-w-8 px-1.5 hover:text-rose-600`}><Icon name="trash" /></button>}
           <span className="ms-auto" />
           {askable && <AskPicker ask={ask} onAsk={setAsk} agent={agent} />}
           {docked && <button onClick={() => act.cancel()} className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>}

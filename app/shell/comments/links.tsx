@@ -170,7 +170,7 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
       )}
       <div className="-mb-1 -me-1 mt-1.5 flex flex-wrap items-center justify-end gap-x-0.5">
         <button type="button" data-link-dismiss disabled={busy} onClick={() => void run('dismiss', { id: c.id, share: c.share.id, ...(c.dismissed ? { off: true } : {}) })} className={TEXT_BTN}>{c.dismissed ? t('Undo dismiss') : t('Dismiss')}</button>
-        <button type="button" data-link-hide disabled={busy} onClick={() => void run('hide', { id: c.id, share: c.share.id, ...(c.hidden ? { off: true } : {}) })} title={c.hidden ? t('Show it to everyone on the link again') : t('Take it off the link for viewers; it stays here')} className={TEXT_BTN}>{c.hidden ? t('Unhide') : t('Hide')}</button>
+        <button type="button" data-link-hide disabled={busy} onClick={() => void run('hide', { id: c.id, share: c.share.id, ...(c.hidden ? { off: true } : {}) })} className={TEXT_BTN}>{c.hidden ? t('Unhide') : t('Hide')}</button>
         {!replying && <button type="button" data-link-reply onClick={() => { setText(c.owner_reply ?? ''); setReplying(true) }} className={TEXT_BTN}><span dir="auto" className="max-w-36 truncate">{c.owner_reply ? t('Edit reply') : t('Reply to {login}', { login })}</span></button>}
         {fresh && <button type="button" data-link-send disabled={busy} onClick={() => void run('send', { ids: [c.id], share: c.share.id })} className={`${TEXT_BTN} !font-semibold !text-proto-primary-soft-fg`}><Icon name="send-plane" className="size-3.5" />{t('Send to {agent}', { agent })}</button>}
       </div>

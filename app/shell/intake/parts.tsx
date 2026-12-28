@@ -60,7 +60,7 @@ function OwnChips({ q, st }: { q: IntakeQuestion; st: Api }) {
   const submit = () => { st.add(q, v); setV(''); if (q.kind === 'one') setOpen(false) }
   return (
     <>
-      {mine.map(id => <button key={id} type="button" aria-pressed onClick={() => st.toggle(q, id)} className={chip(true)} title={t('Remove')}>{id.slice(1)}<Icon name="x" size={12} /></button>)}
+      {mine.map(id => <button key={id} type="button" aria-pressed onClick={() => st.toggle(q, id)} className={chip(true)}>{id.slice(1)}<Icon name="x" size={12} /></button>)}
       {open ? (
         <form onSubmit={e => { e.preventDefault(); submit() }} className="flex h-9 items-center rounded-full border border-proto-primary bg-white ps-3.5 pe-1 dark:bg-zinc-900">
           <input autoFocus value={v} onChange={e => setV(e.target.value)} onBlur={() => !v && setOpen(false)} maxLength={80} placeholder={q.kind === 'one' ? t('Your own answer') : t('Type one, press Enter')}

@@ -69,7 +69,7 @@ export function DeviceMenu({ device, set, shown, phone, open, setOpen, root, sid
   return (
     <div className="flex shrink-0 items-center rounded-lg ring-1 ring-inset ring-black/[.08] dark:ring-white/10">
       <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger data-device aria-label={t('Layout and zoom')} title={t('Layout and zoom')} className={`${BTN} rounded-e-none ps-2`}>
+        <Popover.Trigger data-device aria-label={t('Layout and zoom')} className={`${BTN} rounded-e-none ps-2`}>
           <SizeIcon name={icon} className="size-4" />
           <span data-full-zoom dir="ltr" className="w-9 text-center">{z ? `${pct}%` : t('Fit')}</span>
           <Icon name="caret-down" className="size-3 opacity-60" />
@@ -83,7 +83,7 @@ export function DeviceMenu({ device, set, shown, phone, open, setOpen, root, sid
                   {ORDER.map(s => {
                     const sel = device.size === s, land = s === 'tablet' && device.land, d = dims(s, land)
                     return (
-                      <button key={s} type="button" role="radio" aria-checked={sel} data-size={s} title={`${SIZES[s].name} · ${d.w} × ${d.h}`}
+                      <button key={s} type="button" role="radio" aria-checked={sel} data-size={s}
                         onClick={() => { set({ size: s, zoom: 0 }); setOpen(false) }}
                         className={`flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-start hover:bg-zinc-900/[.04] dark:hover:bg-white/5 ${sel ? 'font-medium text-zinc-900 dark:text-white' : 'text-zinc-700 dark:text-zinc-300'}`}>
                         <SizeIcon name={sizeIcon(s, land)} className="size-4 text-zinc-500 dark:text-zinc-400" />
@@ -123,12 +123,12 @@ export function DeviceMenu({ device, set, shown, phone, open, setOpen, root, sid
                 </div>
                 {/* Smaller to bigger runs left to right in either language, as the slider does. */}
                 <div dir="ltr" className="flex items-center">
-                  <button type="button" onClick={() => step(-5)} aria-label={t('Smaller')} title={t('Smaller')} className={STEP}><Icon name="minus" className="size-4" /></button>
+                  <button type="button" onClick={() => step(-5)} aria-label={t('Smaller')} className={STEP}><Icon name="minus" className="size-4" /></button>
                   <input type="range" dir="ltr" min={ZOOM_MIN} max={ZOOM_MAX} step={1} value={at} aria-label={t('Zoom')}
                     onChange={e => { const v = Number(e.target.value), snap = SCALES.find(s => s && Math.abs(s - v) <= 2) ?? v; setSlide(snap); set({ zoom: snap }) }}
                     onPointerUp={() => setSlide(null)} onBlur={() => setSlide(null)}
                     className={`${RANGE} ${z ? '' : 'opacity-40'}`} style={{ '--p': `${p}%` } as CSSProperties} />
-                  <button type="button" onClick={() => step(5)} aria-label={t('Bigger')} title={t('Bigger')} className={STEP}><Icon name="plus" className="size-4" /></button>
+                  <button type="button" onClick={() => step(5)} aria-label={t('Bigger')} className={STEP}><Icon name="plus" className="size-4" /></button>
                 </div>
               </div>
             </Popover.Popup>

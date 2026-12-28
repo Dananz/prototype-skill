@@ -312,7 +312,7 @@ function Who({ account, wide, root }: { account: Account; wide: boolean; root: R
       </span>
     )
     return (
-      <a data-signin href={signIn} aria-label={t('Sign in with GitHub')} title={t('Sign in with GitHub to comment')}
+      <a data-signin href={signIn} aria-label={t('Sign in with GitHub')}
         className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[.08] hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-200 dark:ring-white/10 dark:hover:bg-white/10 dark:hover:text-white">
         <Icon name="github" className="size-4" />{wide && <span>{t('Sign in with GitHub')}</span>}
       </a>

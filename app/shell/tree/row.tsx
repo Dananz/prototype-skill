@@ -64,7 +64,7 @@ const MARK: Record<Exclude<ExpState, 'done'>, [label: () => string, body: () => 
 }
 export function Mark({ state, picked }: { state: ExpState; picked?: number }) {
   if (state === 'done') return (
-    <span title={t('Picked #{n}', { n: picked ?? 0 })} className="flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
+    <span className="flex shrink-0 items-center gap-0.5 text-[11px] font-medium tabular-nums text-emerald-600 dark:text-emerald-400">
       <Ph name="checkFill" className="size-3.5" />{picked}
     </span>
   )
@@ -186,7 +186,7 @@ export function Row({ id, depth, label, icon, end, count, on, open, onCaret, onC
         {icon}<span data-row-label className="truncate">{label}</span>{count != null && <span className="text-xs font-normal text-zinc-400 tabular-nums">{count}</span>}
       </button>
       {end}
-      {mv && <button type="button" data-act={`vm:${mv.replace('/', ':')}`} aria-label={t('Options')} title={t('Options')}
+      {mv && <button type="button" data-act={`vm:${mv.replace('/', ':')}`} aria-label={t('Options')}
         className="proto-tree-more grid h-6 shrink-0 place-items-center rounded-md text-zinc-400 hover:bg-zinc-900/[.06] hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200">
         <Ph name="dots" className="size-3.5" /></button>}
     </div>

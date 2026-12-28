@@ -488,9 +488,7 @@ function More({ ctl }: { ctl: Ctl }) {
   const moments = ctl.p.status === 'ready' ? ctl.player.moments() : []
   return (
     <Menu.Root modal={false} open={ctl.menu} onOpenChange={o => ctl.setMenu(o)}>
-      <Tip label={t('More')}>
-        <Menu.Trigger data-motion="more" aria-label={t('More')} className={IBTN}><Glyph name="more" /></Menu.Trigger>
-      </Tip>
+      <Menu.Trigger data-motion="more" aria-label={t('More')} className={IBTN}><Glyph name="more" /></Menu.Trigger>
       <Menu.Portal container={uiBox()}>
         <Menu.Positioner side="top" align="end" sideOffset={8} collisionPadding={8} className="z-50 outline-none">
           <Menu.Popup className={POP} finalFocus={type => type === 'keyboard'}>
@@ -568,9 +566,7 @@ function Thread({ ctl, compact = false }: { ctl: Ctl; compact?: boolean }) {
         <Body c={c} className="mt-1 block text-[13px] leading-5 text-zinc-900 dark:text-zinc-100" />
         {r.reply && <div ref={reply} className={compact ? 'mt-1.5' : 'mt-2'}><Reply text={r.reply.text} by={r.reply.by} small={compact} /></div>}
       </div>
-      <Tip label={t('Close')} kbd="Esc">
-        <button data-motion="close" onClick={ctl.close} aria-label={t('Close the comment')} className={`${IBTN} size-8 text-zinc-400`}><Icon name="x" /></button>
-      </Tip>
+      <button data-motion="close" onClick={ctl.close} aria-label={t('Close the comment')} className={`${IBTN} size-8 text-zinc-400`}><Icon name="x" /></button>
     </div>
   )
 }
@@ -602,9 +598,7 @@ function Note({ ctl, narrow = false }: { ctl: Ctl; narrow?: boolean }) {
         {narrow
           ? <p className="min-w-0 flex-1 truncate px-1 pt-1.5"><b className="font-medium text-zinc-700 dark:text-zinc-200">{t('Missed a step at {time}.', { time: fmt(late) })}</b> {t('Use a delay.')}</p>
           : <p className="min-w-0 flex-1 px-1 pt-1"><b className="font-medium text-zinc-700 dark:text-zinc-200">{t('Something started at {time}, after this take ended.', { time: fmt(late) })}</b> {t('A take ends after 0.5 s with nothing moving, so that step runs live over it. To record it, put the wait before it in a delay (transition-delay, animation-delay or element.animate’s delay).')}</p>}
-        <Tip label={t('Dismiss')}>
-          <button data-motion="late-close" onClick={() => ctl.player.dismissLate()} aria-label={t('Dismiss')} className={IBTN}><Icon name="x" className="size-4" /></button>
-        </Tip>
+        <button data-motion="late-close" onClick={() => ctl.player.dismissLate()} aria-label={t('Dismiss')} className={IBTN}><Icon name="x" className="size-4" /></button>
       </div>
     )
   }
@@ -621,7 +615,7 @@ export function Dock({ player }: { player: Player }) {
   const detail = ctl.composing ? <DockComposer ctl={ctl} /> : <Thread ctl={ctl} compact={busy} />
   const curvesOn = ctl.curves && ctl.p.status === 'ready'
   return (
-    <Tooltip.Provider delay={200} timeout={500}>
+    <Tooltip.Provider delay={650} timeout={250}>
       <div data-motion-bar className="relative border-t border-black/[.07] bg-white pb-[env(safe-area-inset-bottom,0px)] text-[13px] text-zinc-900 [--surface:#fff] dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100 dark:[--surface:var(--color-zinc-950)]">
         <div ref={ref} className="mx-auto w-full max-w-[880px] px-3 sm:px-5">
           {narrow ? (

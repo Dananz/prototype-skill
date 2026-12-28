@@ -78,7 +78,6 @@ export function Placard({ label, size, est, now, pick, turn, land, sheet, only, 
     </>
   )
   const cls = 'inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 hover:bg-zinc-900/5 data-[popup-open]:bg-zinc-900/5 dark:hover:bg-white/10 dark:data-[popup-open]:bg-white/10'
-  const title = t('Change device · [ and ] step through them')
   return (
     <div data-device-placard className="flex min-w-0 items-center justify-center gap-1 whitespace-nowrap">
       {sheet
@@ -101,7 +100,7 @@ export function Placard({ label, size, est, now, pick, turn, land, sheet, only, 
         )
         : (
           <Popover.Root open={open} onOpenChange={setOpen}>
-            <Popover.Trigger data-device-button className={cls} title={title}>{words}</Popover.Trigger>
+            <Popover.Trigger data-device-button className={cls}>{words}</Popover.Trigger>
             <Popover.Portal>
               <Popover.Positioner side="bottom" align="center" sideOffset={6} collisionPadding={12} className="z-[60]">
                 <Popover.Popup data-device-menu className={POP}>{list}</Popover.Popup>

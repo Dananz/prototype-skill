@@ -133,7 +133,7 @@ export function AskForm({ ask, onBack, onDone }: { ask: MenuAsk; onBack: () => v
       {error && <p role="alert" className="mt-2 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300">{error}</p>}
       <div className="mt-2 flex items-center justify-end gap-1.5">
         <button onClick={() => { if (!sending.current) onBack() }} className="h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium text-zinc-500 hover:bg-zinc-900/5 dark:hover:bg-white/10">{t('Cancel')}</button>
-        <button onClick={send} disabled={busy} title={`${MOD} Enter`} data-shoot="ctx-send" className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg ps-2 pe-3 text-xs font-semibold disabled:opacity-50 ${PRIMARY}`}><Icon name="send" className="size-3.5" />{busy ? t('Sending…') : t('Send')}</button>
+        <button onClick={send} disabled={busy} data-shoot="ctx-send" className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg ps-2 pe-3 text-xs font-semibold disabled:opacity-50 ${PRIMARY}`}><Icon name="send" className="size-3.5" />{busy ? t('Sending…') : t('Send')}</button>
       </div>
       <div className="mx-1 mt-2 border-t border-black/[.06] pt-2 dark:border-white/10">{status}</div>
     </div>

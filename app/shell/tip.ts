@@ -8,7 +8,7 @@
 //   with a space in it ("Desktop · 1440 × 900") is part of the label, not a key.
 // - An explainer: an element that also has `data-tip-body` gets its title in bold and the body
 //   under it, up to 240px wide. A touch shows it on a long press; touch shows no label tips.
-// - The first tip waits 200ms, then fades in and grows (150ms). The next one within half a second
+// - The first tip waits 650ms, then fades in and grows (150ms). The next one within 250ms
 //   shows at once, without motion, so moving along a toolbar reads them as fast as the eye goes.
 // - It opens above the element, or below when there's no room. In a standing bar marked
 //   `data-tip-side` (the tool strip) it opens beside it, on the side with the more room, so it
@@ -19,7 +19,7 @@
 //   the browser shows none either.
 import { uiBox } from './portals'
 
-const DELAY = 200, WARM = 500, LONG_PRESS = 450, PAD = 8, GAP = 8
+const DELAY = 650, WARM = 250, LONG_PRESS = 450, PAD = 8, GAP = 8
 type Side = 'top' | 'bottom' | 'left' | 'right'
 
 let tip: HTMLDivElement | null = null

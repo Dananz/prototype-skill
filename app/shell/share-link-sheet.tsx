@@ -520,14 +520,14 @@ export function LinkActions({ s, a, hideEnable = false, children }: { s: ShareRo
   return (
     <>
       {s.live !== false && !(hideEnable && s.disabled) && (
-        <button type="button" data-link-disable disabled={a.busy} onClick={() => void a.toggle()} title={s.disabled ? t('Open it to viewers again, at the same link') : t('Viewers can’t open it until you enable it. Its comments stay.')} className={TEXT_BTN}>
+        <button type="button" data-link-disable disabled={a.busy} onClick={() => void a.toggle()} className={TEXT_BTN}>
           <Icon name={s.disabled ? 'eye' : 'eyeoff'} className="size-4" />{s.disabled ? t('Enable') : t('Disable')}
         </button>
       )}
       {!s.elsewhere && s.link && s.live !== false && shareAsk() && a.repair !== 'open' && (
         <button ref={repair} type="button" data-link-repair disabled={a.busy} onClick={a.openRepair} className={TEXT_BTN}><Icon name="build" className="size-4" />{t('Fix prototype')}</button>
       )}
-      <button type="button" data-link-remove disabled={a.busy} onClick={() => void a.remove()} title={a.ask ? undefined : t('Deletes the link and its comments for good')} className={`${TEXT_BTN} ${a.ask ? '!bg-rose-500/10 !text-rose-700 dark:!text-rose-300' : ''}`}>
+      <button type="button" data-link-remove disabled={a.busy} onClick={() => void a.remove()} className={`${TEXT_BTN} ${a.ask ? '!bg-rose-500/10 !text-rose-700 dark:!text-rose-300' : ''}`}>
         {!a.ask && <Icon name="trash-simple" className="size-4" />}{a.ask ? (s.comments.total ? tn(s.comments.total, 'Remove it and its {n} comment?', 'Remove it and its {n} comments?') : t('Remove it?')) : t('Remove')}
       </button>
       {children}
@@ -557,7 +557,7 @@ function Row({ s, protos, hold, onChanged }: { s: ShareRow; protos: P[]; hold: (
       <div className="flex min-w-0 items-start gap-2">
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
-            {s.live === true && !s.disabled && <span title={t('On the host')} className="size-1.5 shrink-0 rounded-full bg-emerald-500" />}
+            {s.live === true && !s.disabled && <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />}
             <span dir="auto" className={`truncate text-[13px] font-medium ${s.disabled ? 'text-zinc-500 dark:text-zinc-400' : ''}`}>{s.title}</span>
           </span>
           <span className={`mt-0.5 block truncate ${SMALL}`}><bdi>{names}</bdi> · {tn(n, '{n} variant', '{n} variants')} · v{s.version} · {t('Updated {when}', { when: ago(Date.parse(s.publishedAt)) })}</span>
@@ -573,7 +573,7 @@ function Row({ s, protos, hold, onChanged }: { s: ShareRow; protos: P[]; hold: (
         {uploading && <span className={`inline-flex items-center gap-1.5 ${SMALL}`}><Spinner />{t('Building and uploading…')}</span>}
         {a.busy && <Spinner />}
         <LinkActions s={s} a={{ ...a, busy }}>
-          <button type="button" data-link-update disabled={busy} onClick={() => void update()} title={t('Publish what the variants look like now, at the same link')}
+          <button type="button" data-link-update disabled={busy} onClick={() => void update()}
             className={s.changed ? `${TEXT_BTN} !text-proto-primary-soft-fg !font-semibold` : TEXT_BTN}><Icon name="refresh" className="size-4" />{t('Update link')}</button>
         </LinkActions>
       </div>

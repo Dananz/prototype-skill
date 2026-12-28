@@ -209,7 +209,7 @@ function Dock({ dock }: { dock: NonNullable<TreeInput['dock']> }) {
     <section ref={box} data-tree-dock data-shut={shut || undefined} aria-label={dock.title} style={sized ? { height: h, maxHeight: '75%' } : undefined}
       className={'relative flex shrink-0 flex-col border-t border-black/[.06] text-[13px] dark:border-white/10 ' + (sized ? '' : 'max-h-[45%]')}>
       <div data-tree-dock-grip role="separator" aria-orientation="horizontal" aria-label={t('Resize states')} tabIndex={0}
-        aria-valuemin={DOCK_MIN} aria-valuenow={shut ? 0 : h ?? undefined} title={t('Drag to resize · double-click to reset')}
+        aria-valuemin={DOCK_MIN} aria-valuenow={shut ? 0 : h ?? undefined}
         onPointerDown={grab} onDoubleClick={() => { size(null); fold(false) }} onKeyDown={nudge}
         className="group/g absolute inset-x-0 top-0 z-10 h-2 -translate-y-1/2 cursor-row-resize touch-none focus-visible:outline-none">
         <span className={'absolute inset-x-0 top-1/2 h-px -translate-y-1/2 transition-colors group-hover/g:h-0.5 group-hover/g:bg-sky-500/50 group-focus-visible/g:h-0.5 group-focus-visible/g:bg-sky-500 ' + (dragging ? 'h-0.5 bg-sky-500' : '')} />
@@ -338,7 +338,7 @@ function Tree({ api, desk }: { api: TreeApi; desk?: boolean }) {
   const isNew = (route: string) => { const p = input.protos.find(x => x.id === route.split('/')[0]); return !!p && !memory.isSeen(route, p.created) }
   const optionEnd = (n: TreeNode) => {
     const states = statesOf(n.route!)
-    return states > 0 && <span data-tree-states={states} title={tn(states, '{n} state', '{n} states')} className="shrink-0 text-[11px] tabular-nums text-zinc-400">{states}</span>
+    return states > 0 && <span data-tree-states={states} className="shrink-0 text-[11px] tabular-nums text-zinc-400">{states}</span>
   }
   /** tone: picked (the plain row, under Favorites), passed (grey, a step back), candidate (undecided: new or seen). */
   const option = (n: TreeNode, tone: 'picked' | 'passed' | 'candidate') => {
@@ -351,7 +351,7 @@ function Tree({ api, desk }: { api: TreeApi; desk?: boolean }) {
         label={<span className="flex min-w-0 items-center gap-1" title={n.became ? t('became {name}', { name: n.became }) : undefined}><span dir="auto" className={'truncate ' + (faint ? 'text-zinc-500' : fresh ? 'font-medium' : '')}>{n.label}</span><Level level={n.level} />{favOf(n.route!) && <Ph name="starFill" className="size-3 shrink-0 text-amber-400" />}</span>}
         end={<>{optionEnd(n)}
           {tone === 'candidate' && recOf(n.route!.split('/')[0])?.pick === n.route!.split('/')[1] && <span data-tree-rec title={recSays(num)} className={'flex shrink-0 ' + REC}><Ph name="sparkle" className="size-3" /></span>}
-          {fresh && <span data-tree-new role="img" title={t('New')} aria-label={t('New')} className="flex h-4 shrink-0 items-center"><span className="size-1.5 rounded-full bg-amber-500" /></span>}
+          {fresh && <span data-tree-new role="img" aria-label={t('New')} className="flex h-4 shrink-0 items-center"><span className="size-1.5 rounded-full bg-amber-500" /></span>}
         </>} />
     )
   }
@@ -396,7 +396,7 @@ function Tree({ api, desk }: { api: TreeApi; desk?: boolean }) {
     const title = <span dir="auto">{n.label}</span>
     const working = !!input.workSlug && (n.route!.split('/')[0] === input.workSlug || (!shut && JSON.stringify(n).includes(`"route":"${input.workSlug}/`)))
     // Its open comments, as a button. For now it opens the prototype; opening its comments there comes later.
-    const comment = comments > 0 && <button type="button" data-tree-comments onClick={() => { selection.clear(); api.go(n.route!.split('/')[0]) }} title={t('Open comments')} aria-label={`${t('Open comments')}: ${comments}`}
+    const comment = comments > 0 && <button type="button" data-tree-comments onClick={() => { selection.clear(); api.go(n.route!.split('/')[0]) }} aria-label={`${t('Open comments')}: ${comments}`}
       className="flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1 text-[11px] tabular-nums text-zinc-500 hover:bg-zinc-900/[.06] hover:text-zinc-800 dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"><Ph name="chatCircle" className="size-3.5" />{comments}</button>
     const options = n.children.filter(c => c.kind === 'option'), below = n.children.filter(c => c.kind !== 'option')
     const winner = options.find(c => c.picked), passed = options.filter(c => !c.picked)
@@ -448,7 +448,7 @@ function Tree({ api, desk }: { api: TreeApi; desk?: boolean }) {
             /* An exploration's name goes to its own page (/slug), its card open in the gallery; a screen's opens it. */
             onClick={() => { if (!shut) flip(n); page() }}
             icon={icon}
-            label={<span title={suggests || undefined} className={n.state === 'waits' ? 'text-zinc-400' : n.state === 'open' ? 'font-medium' : ''}>{title}{parent && <span className="text-[11px] font-normal text-zinc-400"> · {t('on #{n}', { n: parent.on! })}</span>}</span>}
+            label={<span className={n.state === 'waits' ? 'text-zinc-400' : n.state === 'open' ? 'font-medium' : ''}>{title}{parent && <span className="text-[11px] font-normal text-zinc-400"> · {t('on #{n}', { n: parent.on! })}</span>}</span>}
             end={<span className="flex shrink-0 items-center gap-1.5">
               {pulse}{comment}
               {!shut && !lit && holdsPlace(n) && <Here />}
@@ -542,7 +542,7 @@ function Waiting({ waits, isNew, slug, go }: { waits: { p: Proto; state: 'open' 
               : fresh ? <span className="grid size-4 shrink-0 place-items-center"><span className="size-1.5 rounded-full bg-amber-500" /></span>
               : <Ph name="shuffle" className="size-3.5 text-amber-500" />}
             label={<bdi className={fresh ? 'font-medium' : ''}>{p.title}</bdi>}
-            end={state === 'open' && (fresh || p.variants.length) > 0 && <span data-tree-wait-count role="img" aria-label={fresh ? tn(fresh, '{n} new', '{n} new') : tn(p.variants.length, '1 option', '{n} options')} title={fresh ? tn(fresh, '{n} new', '{n} new') : tn(p.variants.length, '1 option', '{n} options')}
+            end={state === 'open' && (fresh || p.variants.length) > 0 && <span data-tree-wait-count role="img" aria-label={fresh ? tn(fresh, '{n} new', '{n} new') : tn(p.variants.length, '1 option', '{n} options')}
               className={'shrink-0 text-[11px] font-medium tabular-nums ' + (fresh ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-400')}>{fresh || p.variants.length}</span>} />
         ))}
       </div></Collapse>
@@ -596,7 +596,7 @@ function ScopeMenu({ name, up, items, onSettings }: { name: string; up?: boolean
   const now = items.find(i => i.on) ?? items[0]
   return (
     <Menu.Root modal={false}>
-      <Menu.Trigger data-tree-session data-tree-scope-menu="" aria-label={`${name}: ${now?.label ?? ''}`} title={t('Show')}
+      <Menu.Trigger data-tree-session data-tree-scope-menu="" aria-label={`${name}: ${now?.label ?? ''}`}
         className="-ms-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1 py-1 text-start hover:bg-zinc-900/5 data-[popup-open]:bg-zinc-900/5 dark:hover:bg-white/10 dark:data-[popup-open]:bg-white/10">
         <span className="relative grid size-7 shrink-0 place-items-center rounded-lg bg-zinc-900 text-[13px] font-bold text-white dark:bg-white dark:text-zinc-900">{(name[0] || 'P').toUpperCase()}
           <span data-tree-live={up ? 'on' : 'off'} className={'absolute -end-1 -top-1 size-2.5 rounded-full ring-2 ring-white dark:ring-zinc-950 ' + (up ? 'bg-emerald-500' : 'bg-zinc-400')} /></span>

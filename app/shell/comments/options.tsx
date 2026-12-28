@@ -1222,7 +1222,7 @@ function Popover({ spot, el, box, design }: { spot?: Spot; el?: HTMLElement; box
       <div className="flex items-center gap-1.5 pb-2 ps-1.5">
         <span dir="auto" className="min-w-0 truncate font-semibold">{title}</span>
         {spot && <span className="shrink-0 text-[12px] text-zinc-400">· {spot.facets.length > 1 ? tn(spot.facets.length, '{n} property', '{n} properties') : tn(nOpts, '{n} option', '{n} options')}</span>}
-        <button type="button" aria-label={t('Close')} title={`${t('Close')} · Esc`} onClick={() => optAct.close()} className={`${IB} -my-1 ms-auto !h-8 !min-w-8 rounded-full`}><Icon name="x" className="size-3.5" /></button>
+        <button type="button" aria-label={t('Close')} onClick={() => optAct.close()} className={`${IB} -my-1 ms-auto !h-8 !min-w-8 rounded-full`}><Icon name="x" className="size-3.5" /></button>
       </div>
       {spot ? <OptionsBody spot={spot} /> : el ? <AskBody el={el} /> : null}
       {spot && <div className="px-1.5 pt-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">{t('Arrows to move · Enter to keep · Esc to close')}</div>}
@@ -1402,7 +1402,7 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
           <Icon name="check" className="size-3.5 shrink-0" />
           <span className="shrink-0 font-medium">{s.rec.sent.undo ? t('Put back:') : t('Set in the design:')}</span>
           <span dir="auto" className="min-w-0 flex-1 truncate text-zinc-600 dark:text-zinc-300">{[...new Set(s.rec.sent.items.map(i => i.label))].join(' · ')}</span>
-          {!s.rec.sent.undo && <button type="button" data-options-undo="" disabled={s.sending} onClick={() => void optAct.undo()} title={t('Ask {agent} to put them back', { agent })} className="shrink-0 rounded-full px-2 py-1 font-medium text-zinc-600 hover:bg-black/5 dark:text-zinc-300 dark:hover:bg-white/10">{t('Undo')}</button>}
+          {!s.rec.sent.undo && <button type="button" data-options-undo="" disabled={s.sending} onClick={() => void optAct.undo()} className="shrink-0 rounded-full px-2 py-1 font-medium text-zinc-600 hover:bg-black/5 dark:text-zinc-300 dark:hover:bg-white/10">{t('Undo')}</button>}
           <button type="button" data-options-dismiss="" aria-label={t('Close')} onClick={optAct.dismiss} className="grid size-6 shrink-0 place-items-center rounded-full text-zinc-500 hover:bg-black/5 dark:hover:bg-white/10"><Icon name="x" className="size-3" /></button>
         </div>
       )}

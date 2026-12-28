@@ -57,7 +57,7 @@ export function Bar({ screens, i, go, step, store, api, root, full, back, wide, 
             <div className={`flex items-center ${presence(fullOn.shown)}`} inert={!full}>
               <Jump screens={screens} i={i} go={go} step={step} root={root} />
               <div className="ms-1.5 flex shrink-0 items-center border-s border-zinc-200 ps-1.5 dark:border-white/10">
-                <button data-back onClick={back} title={t('All designs (Esc)')}
+                <button data-back onClick={back}
                   className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-zinc-100">
                   <Icon name="grid" className="size-3.5" />{t('All designs')}
                 </button>
@@ -88,11 +88,11 @@ function ZoomControls({ store, api }: { store: Store; api: MutableRefObject<Api 
   const on = 'bg-sky-500/12 text-sky-600 dark:text-sky-400'
   return (
     <div className="ms-1 flex shrink-0 items-center gap-0.5 border-s border-zinc-200 ps-1.5 dark:border-white/10">
-      <button onClick={() => api.current?.by?.(1 / 1.25)} className={`${iconBtn} size-7`} aria-label={t('Zoom out')} title={t('Zoom out (−)')}><Icon name="minus" className="size-3.5" /></button>
+      <button onClick={() => api.current?.by?.(1 / 1.25)} className={`${iconBtn} size-7`} aria-label={t('Zoom out')}><Icon name="minus" className="size-3.5" /></button>
       <output data-zoom-readout aria-live="polite" aria-label={t('Zoom')} dir="ltr" className="w-10 text-center text-[12px] font-semibold tabular-nums">{pct}%</output>
-      <button onClick={() => api.current?.by?.(1.25)} className={`${iconBtn} size-7`} aria-label={t('Zoom in')} title={t('Zoom in (+)')}><Icon name="plus" className="size-3.5" /></button>
-      <button data-fit onClick={() => api.current?.fit?.()} aria-pressed={fit} className={`${seg} ${fit ? on : off}`} title={t('Fit every design (0)')}>{t('Fit')}</button>
-      <button onClick={() => api.current?.actual?.()} aria-pressed={pct === 100} dir="ltr" className={`${seg} tabular-nums ${pct === 100 ? on : off}`} title={t('Actual size (1)')}>100%</button>
+      <button onClick={() => api.current?.by?.(1.25)} className={`${iconBtn} size-7`} aria-label={t('Zoom in')}><Icon name="plus" className="size-3.5" /></button>
+      <button data-fit onClick={() => api.current?.fit?.()} aria-pressed={fit} className={`${seg} ${fit ? on : off}`}>{t('Fit')}</button>
+      <button onClick={() => api.current?.actual?.()} aria-pressed={pct === 100} dir="ltr" className={`${seg} tabular-nums ${pct === 100 ? on : off}`}>100%</button>
     </div>
   )
 }

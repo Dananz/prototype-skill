@@ -561,7 +561,7 @@ function Popover({ line, mark, el }: { line: CopyLine; mark: Mark | null; el: HT
       <div className="flex h-9 items-center gap-1.5 ps-2.5 text-xs">
         <span className="font-medium text-zinc-900 dark:text-zinc-100">{line.label}</span>
         <span className="text-zinc-400 dark:text-zinc-500">{tn(line.options.length, '{n} option', '{n} options')}</span>
-        <button type="button" aria-label={t('Close')} title={`${t('Close')} · Esc`} onClick={() => copyAct.escape()} className={`${IB} ms-auto`}><Icon name="x" className="size-3.5" /></button>
+        <button type="button" aria-label={t('Close')} onClick={() => copyAct.escape()} className={`${IB} ms-auto`}><Icon name="x" className="size-3.5" /></button>
       </div>
       <OptionList key={line.id} line={line} el={el} touch={false} onDone={refocus => { copyAct.close(); if (refocus) document.querySelector<HTMLElement>(`[data-copy-mark="${CSS.escape(line.id)}"]`)?.focus({ preventScroll: true }) }} />
     </div>

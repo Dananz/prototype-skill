@@ -68,7 +68,7 @@ function Details({ state, exited, entry, tokens, samples }: { state: DetailsStat
   const path = (f: string) => <button dir="ltr" key={f} title={t('Copy path')} onClick={async () => {
     try { await navigator.clipboard.writeText(f); mark(f) } catch { window.prompt(t('Copy path'), f) }
   }} className="flex w-full items-center gap-2 rounded-md py-1 text-left hover:text-sky-600">
-    <span dir="ltr" className="min-w-0 flex-1 truncate" title={f}>{f.replace('.prototypes/_project/src/protos/', t('Prototypes') + ' / ')}</span><Ph name={copied === f ? 'checkSimple' : 'copyIcon'} className="size-3.5 text-zinc-400" />
+    <span dir="ltr" className="min-w-0 flex-1 truncate">{f.replace('.prototypes/_project/src/protos/', t('Prototypes') + ' / ')}</span><Ph name={copied === f ? 'checkSimple' : 'copyIcon'} className="size-3.5 text-zinc-400" />
   </button>
   return <aside ref={ref} inert={!open} data-catalog-details={state} className="min-h-0 w-[300px] shrink-0 divide-y divide-zinc-500/15 overflow-auto overscroll-contain border-zinc-500/15 bg-[var(--desk-card)] pb-6 text-xs lg:border-s lg:pb-16 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-10 max-lg:w-[min(360px,90%)] max-lg:border-r max-lg:shadow-xl [&>section]:space-y-2 [&>section]:p-4 [&_h3]:text-start [&_h3]:text-[13px] [&_h3]:font-semibold">
     <section>

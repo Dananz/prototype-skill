@@ -375,7 +375,7 @@ function Composer({ placing, anchor }: { placing: Placing; anchor: RefObject<HTM
             {!talk.told && <p data-told className="mt-1.5 px-1 text-[12px] leading-snug text-zinc-500 dark:text-zinc-400">{t('Everyone with this link sees your name and comments.')}</p>}
             <div className="mt-2 flex items-center justify-end gap-1.5">
               <Popover.Close className="h-8 rounded-lg px-3 text-[13px] font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10">{t('Cancel')}</Popover.Close>
-              <button onClick={() => void send()} disabled={!text.trim() || busy} title={t('Send to {owner}', { owner })}
+              <button onClick={() => void send()} disabled={!text.trim() || busy}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-500 px-3 text-[13px] font-medium text-white disabled:opacity-40">
                 <Icon name="send" className="size-3.5" />{t('Send to {owner}', { owner })}
               </button>

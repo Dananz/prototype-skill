@@ -327,7 +327,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
       </button>}
       <h2 className="text-[13px] font-semibold">{t('Comments')}</h2>
       <Listening on={!!s.inbox?.listening} stalled={stalled > 0} className="ms-auto" />
-      {fold || (!docked && <button type="button" data-shoot="island-collapse" onClick={() => act.openIsland(false)} aria-label={t('Collapse the comments')} title={t('Collapse the comments')} className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-zinc-500 hover:bg-zinc-900/5 active:bg-zinc-900/10 dark:text-zinc-400 dark:hover:bg-white/10 dark:active:bg-white/15">
+      {fold || (!docked && <button type="button" data-shoot="island-collapse" onClick={() => act.openIsland(false)} aria-label={t('Collapse the comments')} className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-zinc-500 hover:bg-zinc-900/5 active:bg-zinc-900/10 dark:text-zinc-400 dark:hover:bg-white/10 dark:active:bg-white/15">
         <Icon name="chev" className="size-4" />
       </button>)}
     </div>
@@ -372,7 +372,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
       </button></div>}
       <div className={`relative min-w-0 flex-1 ${phone ? 'rounded-[20px] bg-zinc-900/[.05] dark:bg-white/[.08]' : ''}`}>
         <div {...field.props} data-shoot="whole-input" enterKeyHint="enter" inert={tapSelected} aria-hidden={tapSelected || undefined}
-          aria-label={wholeLabel} aria-placeholder={placeholder} title={`${onCard || s.place?.proto.startsWith('__catalog-') ? wholeLabel : t('Comment on the whole variant')} · ⇧C`}
+          aria-label={wholeLabel} aria-placeholder={placeholder}
           onFocus={() => { setFocus(true); act.wholeFocus(true) }} onBlur={() => { field.props.onBlur(); setFocus(false); act.wholeFocus(false) }}
           style={phone ? { transition: `max-height .42s ${SOFT}` } : undefined}
           className={`${lift ? 'max-h-[264px]' : rest1 ? 'max-h-10 !overflow-hidden line-clamp-1 [mask-image:linear-gradient(#000_32px,transparent_32px)]' : 'max-h-[116px]'} w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} ${phone ? '' : 'bg-zinc-900/[.05] focus:ring-2 focus:ring-proto-primary-ring dark:bg-white/[.08]'} ${tapSelected ? 'opacity-0' : ''}`} />
@@ -533,7 +533,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
           ? <div data-island-list data-shoot="comments" inert={folding} style={folding ? { width: size.sideW ?? 340, height: lastPanel.current || undefined } : undefined}
               ref={el => { if (el && !folding) lastPanel.current = el.offsetHeight }}
               className={`flex flex-col overflow-hidden ${folding ? `absolute start-0 top-0 opacity-0 transition-opacity duration-[80ms] ease-linear` : 'size-full'} rounded-s-[22px] [&>*]:animate-[proto-isl-rise_.45s_cubic-bezier(.2,.9,.25,1)_both] [&>*:nth-child(2)]:[animation-delay:60ms] [&>*:nth-child(3)]:[animation-delay:100ms] [&>*:nth-child(4)]:[animation-delay:130ms] [&>*:nth-child(5)]:[animation-delay:160ms]`}>
-              {listBody(<button type="button" data-shoot="island-fold" onClick={() => act.openIsland(false)} aria-label={t('Fold the comments')} title={t('Fold the comments')}
+              {listBody(<button type="button" data-shoot="island-fold" onClick={() => act.openIsland(false)} aria-label={t('Fold the comments')}
                 className="-me-1.5 grid size-7 shrink-0 place-items-center rounded-full text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"><Icon name="fold-right" className="size-3.5" /></button>)}
               {newsRow}
               <div className="border-t border-black/[.06] dark:border-white/[.06]"><RoundTray /><OptionsTray />{bar}</div>
@@ -585,7 +585,6 @@ export function Island({ dock }: { dock: HTMLElement }) {
         )
       })}
       {chosen.length < 10 && chosen.length > 6 && <button key={`more-${chosen.length}`} type="button" data-shoot="chosen-more" aria-expanded={checklist} onClick={() => setChecklist(!checklist)} style={popIn(6)}
-        title={t('All {n} chosen', { n: chosen.length })}
         className={`${POP} flex h-6 items-center rounded-full px-2 text-[11px] font-semibold tabular-nums text-zinc-600 ring-1 ring-inset ring-zinc-900/15 transition-colors hover:bg-zinc-900/5 dark:text-zinc-300 dark:ring-white/15 dark:hover:bg-white/10 ${checklist ? 'bg-zinc-900/5 dark:bg-white/10' : ''}`}>+{chosen.length - 6}</button>}
       </div>
       </div>
