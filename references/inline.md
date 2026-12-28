@@ -10,6 +10,10 @@ Only enter inline mode when the current host exposes an inline HTML rendering to
 
 If the host has no inline HTML renderer (plain terminal CLI, Codex CLI, or text-only chat), skip this file immediately and run the normal localhost flow (`proto up`). Never dump raw HTML into chat as a code block.
 
+## Sound files
+
+For an inline sound comparison, follow [audio.md](audio.md) and use the generated HTML directly. Keep one option per supplied file in the same order, even for more than four files. An explicit request for inline alongside a live gallery uses that gallery's link. Skip the sketch count, card copy and promotion footer below.
+
 ## 2. When to use inline vs. localhost
 
 Use inline **only when all** of these hold:

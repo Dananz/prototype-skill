@@ -1,6 +1,8 @@
 // The gallery: one card per exploration (its pick, else its first option), those waiting for a pick
 // first, each section a panel on the desk. A card opens its options in a drawer under its row; an option
 // opens it.
+import { audioOnly, AudioCards, AudioHeading } from '../audio/cards'
+import { AudioTools } from '../audio/view'
 import { Level } from '../creativity'
 import { CARD_MARK, CARD_META, CARD_NAME, CARD_WORDS } from '../card-text'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -62,6 +64,7 @@ function useInView<T extends HTMLElement>() {
 
 function Card({ p, on, dim, pic, onClick, agent }: { p: Proto; on: boolean; dim: boolean; pic: Pic; onClick: () => void; agent?: string }) {
   const [ref, seen] = useInView<HTMLButtonElement>()
+  if (audioOnly(p)) return <AudioHeading p={p} on={on} toggle={onClick} />
   return (
     <button ref={ref} type="button" data-gallery-card={p.id} aria-expanded={on} onClick={onClick} className={`group min-w-0 cursor-pointer pb-5 text-start sm:pb-7 transition-opacity duration-300 ${dim ? 'opacity-50 hover:opacity-100' : ''}`}>
       <div className={`rounded-xl ring-sky-500 ring-offset-[var(--gallery-bg,var(--desk-card))] transition-[box-shadow,translate] duration-300 ${on ? 'ring-2 ring-offset-4' : LIFT}`} style={{ transitionTimingFunction: EASE_OUT }}>
@@ -81,9 +84,10 @@ const CardSpace = () => <div aria-hidden="true" className="pb-5 sm:pb-7" style={
 function Drawer({ p, pic, open, pick, agent }: { p: Proto | null; pic: Pic; open: (route: string) => void; pick: (route: string) => Promise<void>; agent?: string }) {
   const [shown, setShown] = useState(p)
   if (p && p !== shown) setShown(p)
+  const sound = shown && audioOnly(shown)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!p) return
+    if (!p || (audioOnly(p) && (box.current?.getBoundingClientRect().top ?? 0) < innerHeight / 2)) return
     const id = setTimeout(() => box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 200)
     return () => clearTimeout(id)
   }, [p])
@@ -92,10 +96,13 @@ function Drawer({ p, pic, open, pick, agent }: { p: Proto | null; pic: Pic; open
       onTransitionEnd={e => { if (!p && e.target === e.currentTarget && e.propertyName === 'grid-template-rows') setShown(null) }}>
       {shown && <div className="min-h-0 overflow-hidden">{(
         <div className="pb-5 sm:pb-7">
-          <div data-gallery-options={shown.id} className="-mx-1 rounded-2xl bg-zinc-900/[.03] p-3 sm:-mx-2 sm:p-4 ring-1 ring-black/[.06] dark:bg-white/[.03] dark:ring-white/[.06]">
-            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><b dir="auto" className={'min-w-0 font-semibold ' + CARD_WORDS}>{shown.title}</b><Status p={shown} agent={agent} /></div>
+          <div data-gallery-options={shown.id} className={'bg-zinc-900/[.03] ring-1 ring-black/[.06] dark:bg-white/[.03] dark:ring-white/[.06] ' + (sound ? 'rounded-[20px] px-2 pb-3 ring-inset sm:pb-4' : '-mx-1 rounded-2xl p-3 sm:-mx-2 sm:p-4')}>
+            {sound ? <div className="mb-1 flex flex-wrap items-center gap-x-2 text-[13px]">
+              <span dir="auto" className={'min-w-0 flex-auto basis-28 ' + CARD_WORDS}>{shown.ask}</span>
+              <Status p={shown} agent={agent} /><AudioTools />
+            </div> : <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><b dir="auto" className={'min-w-0 font-semibold ' + CARD_WORDS}>{shown.title}</b><Status p={shown} agent={agent} /></div>}
             {recOf(shown) && shown.recommend!.why && <p data-rec-why dir="auto" className={'-mt-1 mb-3 line-clamp-2 max-w-[72ch] text-[13px] leading-relaxed text-zinc-600 dark:text-zinc-300 ' + CARD_WORDS}><span className={'font-semibold ' + REC}>{t('Why {v}:', { v: `#${numberOf(recOf(shown))}` })}</span> {shown.recommend!.why}</p>}
-            <div className="-mx-3 -mt-3 -mb-1.5 flex gap-4 overflow-x-auto p-3 [scrollbar-width:thin]">
+            {sound ? <AudioCards p={shown} open={open} pick={pick} /> : <div className="-mx-3 -mt-3 -mb-1.5 flex gap-4 overflow-x-auto p-3 [scrollbar-width:thin]">
               {shown.variants.map((v, i) => {
                 const route = `${shown.id}/${v.id}`, rec = recOf(shown) === v.id, take = shown.recommend?.takes[v.id]
                 // The recommended option: in its own place, a soft indigo panel, its take in indigo and Pick across its width.
@@ -111,7 +118,7 @@ function Drawer({ p, pic, open, pick, agent }: { p: Proto | null; pic: Pic; open
                   </div>
                 )
               })}
-            </div>
+            </div>}
           </div>
         </div>
       )}</div>}
@@ -132,7 +139,13 @@ function PickRec({ route, label, pick }: { route: string; label: string; pick: (
 /** bare: the page's only section, drawn on the desk without its panel. */
 function Section({ id, title, hint, list, cols, pic, open, pick, agent, openId, setOpenId, bare, windowed, firstRows }: { id: string; title: string; hint: string; list: Proto[]; cols: number; pic: Pic; open: (route: string) => void; pick: (route: string) => Promise<void>; agent?: string; openId: string; setOpenId: (id: string) => void; bare?: boolean; windowed: boolean; firstRows: { left: number } }) {
   if (!list.length) return null
-  const rows = Array.from({ length: Math.ceil(list.length / cols) }, (_, r) => list.slice(r * cols, r * cols + cols))
+  // A sound collection fills one row. Keep its drawer directly under its header.
+  const rows: Proto[][] = []
+  for (const p of list) {
+    const row = rows.at(-1)
+    if (!row || row.length === cols || audioOnly(p) || audioOnly(row[0])) rows.push([p])
+    else row.push(p)
+  }
   const here = list.some(p => p.id === openId)
   const grid = { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }
   return (

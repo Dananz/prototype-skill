@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: Build several live, clickable UI variants in one app for review. Use for UI prototyping, screen or interaction alternatives, and follow-up exploration. Not for a single straightforward UI edit or comparing libraries.
+description: Build several live, clickable UI variants in one app for review. Use for UI prototyping, comparing sound files, screen or interaction alternatives, and follow-up exploration. Not for a single straightforward UI edit or comparing libraries.
 allowed-tools:
   - Bash(node "${CLAUDE_SKILL_DIR}/scripts/proto.mjs" *)
 ---
@@ -44,6 +44,7 @@ Classify each `useTweaks` control by what the user is doing (see `references/twe
 |---|---|---|
 | **Page comments / edits to existing prototype** | Jump straight to **Comments & Edits** below | Interaction guides below when applicable. Read `references/comments.md` if `action:`, `from a link`, `at:`, `view:`, or `shared:` appears. |
 | **Share / update / fork (only when user asks)** | Jump straight to **Share, Update, Fork** below | None for `share`, `share file`, `share update`, `fork` (`references/share.md` only for `share-repair`, viewer comments, or host setup) |
+| **Compare sound files** (including inline, or adding more sounds) | One file per numbered variant. Use `proto audio` for playable gallery cards or `proto audio … --inline <file.html>` for chat. Follow the audio flow instead of scaffolding screens. | `references/audio.md` |
 | **Quick inline sketch / isolated micro-component** (only if host renders inline HTML and no `proto up` session is active for this topic) | Read `references/inline.md` (skip `proto up` & `proto shoot`) | `references/inline.md` |
 | **Anything in a project that already has UI** (alongside the row that fits) | Choose the creativity levels before `proto add`. Import matches from `proto system find <element>` and declare reusable new exports with `proto component` | `references/creativity.md`, `references/design-system.md` |
 | **New prototype (from scratch)** | **New Prototype Flow** below | Selected design guide (and `references/direction.md` for subagents; `references/intake.md` if vague) |

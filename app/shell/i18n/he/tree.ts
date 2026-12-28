@@ -2,6 +2,17 @@
 // t(), then the Hebrew. Masculine singular for the user. Exploration is "סבב", design "עיצוב",
 // screen "מסך"; variant numbers and placeholders stay as they are.
 export default {
+  '1 audio file': 'קובץ שמע אחד',
+  '{n} audio files': '{n} קובצי שמע',
+  'Open {name}': 'פתיחת {name}',
+  'Play {name}': 'ניגון {name}',
+  'Pause {name}': 'השהיית {name}',
+  'Repeat audio': 'ניגון חוזר',
+  'Reset playback': 'איפוס הנגינה',
+  'Restart audio': 'ניגון מההתחלה',
+  'Play from waveform, {name}': 'ניגון מנקודה בגל, {name}',
+  'Cannot play this file': 'לא ניתן לנגן את הקובץ',
+  'Download audio': 'הורדת קובץ השמע',
   'Project tree': 'עץ הפרויקט',
   'Resize states': 'שנה את גובה המצבים',
   'Selected rows': 'שורות שנבחרו',

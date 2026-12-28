@@ -3,9 +3,11 @@
 // have at once (a creativity level, the agent's pick, a take) and names that are short, long and unbroken.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { audioChecks } from './audio-checks.mjs'
 import { textFit } from './text-fit.mjs'
 
 export async function cardTextChecks({ proto, app, local, openPage, fail, keepShots = '', before = false }) {
+  if (!before) await audioChecks({ proto, app, local, openPage, fail, keepShots })
   const wait = ms => new Promise(r => setTimeout(r, ms))
   const until = async (page, expression) => {
     for (const end = Date.now() + 15_000; Date.now() < end; await wait(50)) if (await page.run(`!!(${expression})`)) return

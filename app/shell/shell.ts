@@ -29,6 +29,7 @@ import { describe as describeComment } from './comments/dom'
 import type { Target } from './comments/types'
 import { plain as commentText } from './comments/ui'
 import { levelHtml, levelLabel } from './creativity'
+import { followAudio } from './audio/view'
 import { CARD_MARK, CARD_META, CARD_NAME, CARD_WORDS } from './card-text'
 import { createComments, type MenuRow, type Subject, type VariantCommand, type VariantMenu } from './comments/index'
 import { islandPrefs } from './comments/island-prefs'
@@ -63,7 +64,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Placard } from './view/placard'
 import { deviceAt, deviceById, DEVICES, dims, FILL_MIN_W, nativeOf, ORDER, SIZES, sizeIcon, wearDevice, wornDevice, type Size, type ViewSize } from './view/sizes'
 
-export type Variant = { id: string; built?: boolean; level?: number; name: string; file: string; load: () => Promise<unknown>; theme?: string }
+export type Variant = { id: string; audio?: { file: string; src: string }; built?: boolean; level?: number; name: string; file: string; load: () => Promise<unknown>; theme?: string }
 /** A variant as it was before a change the user asked for (app/history.mjs): n counts from 1, oldest
  *  first; before: the asks it came before; note: why it was kept by hand. */
 export type Version = { n: number; at: string; note: string; before: { text: string; at: string }[]; file: string; load: () => Promise<unknown> }
@@ -882,7 +883,9 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   }
   // Each prototype's file edits, counted: its stills in the gallery are taken again when its count moves.
   const editsOf = new Map<string, number>()
-  const onGallery = () => treeOn && !framed && st.place.view !== 'variant'
+  // Audio uses the playable drawer even when the classic sidebar is selected.
+  const onGallery = () => !framed && st.place.view !== 'variant' &&
+    (treeOn || (st.place.view === 'proto' && !!byId(st.place.proto)?.variants.some(v => v.audio)))
   const galleryApi: GalleryApi = {
     get: () => gallerySnap!, subscribe: f => { galleryWatchers.add(f); return () => { galleryWatchers.delete(f) } },
     open: route => { const [proto, variant] = route.split('/'); go({ view: 'variant', proto, variant }) },
@@ -1691,6 +1694,10 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     stay = false
     const moved = JSON.stringify(p) !== JSON.stringify(st.place) || !layer
     if (moved && inspecting) setInspect(false, false)
+    if (moved) {
+      const variants = p.view === 'session' ? [] : byId(p.proto)?.variants ?? []
+      followAudio(variants.filter(v => p.view !== 'variant' || v.id === p.variant).map(v => v.audio?.src))
+    }
     st.place = p
     if (!keepOpen) { st.open = null; st.under = null; st.menu = ''; st.drawer = false }
     keepOpen = false
@@ -3589,7 +3596,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // keep the stage as it is.
   // Focus mode leaves a chosen layout, as it always did, but keeps the stage's own artboard: the frame
   // and the design in it stay as they are (an open menu, what was typed), as on the stage.
-  const frameable = () => !catalogId() && !framed && q.get('hints') !== '0' && st.place.view !== 'session' && cur()?.kind !== 'phone' && !chosenHere()
+  // A device iframe would give the file a second player, independent of the tree and gallery.
+  const frameable = () => !cur()?.variants.some(v => v.audio) && !catalogId() && !framed && q.get('hints') !== '0' && st.place.view !== 'session' && cur()?.kind !== 'phone' && !chosenHere()
   const viewOk = () => frameable() && !st.focus && (!phoneMq.matches || pillOn())
   const fillOk = () => frameable() && !phoneMq.matches && st.place.view === 'variant' && !st.place.tool
   const native = (): Size | null => {

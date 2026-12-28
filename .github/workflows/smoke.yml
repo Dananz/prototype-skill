@@ -51,7 +51,7 @@ jobs:
       - name: Sketch mode
         run: node --test .github/sketch-checks.mjs
       - name: Agent compatibility
-        run: node --test .github/agent-checks.mjs
+        run: node --test .github/agent-checks.mjs .github/audio-unit-checks.mjs
       - name: Listener lifecycle
         run: node --test .github/listener-lifecycle-checks.mjs
       - name: Share unit checks

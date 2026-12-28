@@ -325,7 +325,19 @@ try {
   const sleep = ms => new Promise(r => setTimeout(r, ms))
   const inPage = sessionId => expression => send('Runtime.evaluate', { expression, returnByValue: true }, sessionId).then(r => r.result?.value)
   // A --click reaches inside the stage, and the copy picker's list of a line's options.
-  const clickIn = sel => `(() => { const root = document.querySelector('[data-layers]'); const el = (window.__protoPortals?.findIn ? window.__protoPortals.findIn(root, ${JSON.stringify(sel)}) : root?.querySelector(${JSON.stringify(sel)})) ?? document.querySelector('[data-copy-list]')?.querySelector(${JSON.stringify(sel)}); el?.click(); return !!el })()`
+  // The playable gallery sits outside the stage. Only explicit play controls are
+  // reachable there, so a screenshot can't accidentally submit a pick.
+  const clickIn = sel => `(() => {
+    const root = document.querySelector('[data-layers]'), selector = ${JSON.stringify(sel)}
+    let el = (window.__protoPortals?.findIn ? window.__protoPortals.findIn(root, selector) : root?.querySelector(selector))
+      ?? document.querySelector('[data-copy-list]')?.querySelector(selector)
+    if (!el && selector.includes('[data-audio-play')) {
+      const button = document.querySelector('[data-gallery]:not(.hidden)')?.querySelector(selector)
+      if (button?.matches('[data-sound-card] [data-audio-play]')) el = button
+    }
+    el?.click()
+    return !!el
+  })()`
   // Smart post-click settle: waits two frames, then until non-looping transitions/animations finish (capped at 400 ms).
   const settleClick = sessionId => send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
     const frame = () => new Promise(r => requestAnimationFrame(r)), end = performance.now() + 400
@@ -752,7 +764,7 @@ try {
     if (miss.value) console.error(`shoot: ${miss.value} on ${route}`)
     // Interaction states: click each selector inside the design, in order.
     for (const sel of clicks) {
-      const { result } = await send('Runtime.evaluate', { expression: clickIn(sel), returnByValue: true }, sessionId)
+      const { result } = await send('Runtime.evaluate', { expression: clickIn(sel), userGesture: sel.includes('[data-audio-play'), returnByValue: true }, sessionId)
       if (!result.value) console.error(`shoot: nothing matches ${sel} on ${route}`)
       await settleClick(sessionId)
     }

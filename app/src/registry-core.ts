@@ -3,7 +3,7 @@
 // stack shares them.
 import type { Design, Proto, State, Variant, Version } from '../shell/shell'
 
-export type Meta = { title: string; session?: string; owner?: string; next?: boolean; ask?: string; kind?: 'web' | 'phone'; created?: string; archived?: boolean; from?: string; slot?: string; also?: string[]; picked?: string; built?: string[]; favorites?: string[]; count?: number; screen?: [number, number]; variants?: Record<string, string>; levels?: Record<string, number>; about?: Record<string, string>; states?: State[]; theme?: string; recommend?: { pick?: string; why?: string; borrow?: string; takes?: Record<string, string> } }
+export type Meta = { title: string; session?: string; owner?: string; next?: boolean; ask?: string; kind?: 'web' | 'phone'; created?: string; archived?: boolean; from?: string; slot?: string; also?: string[]; picked?: string; built?: string[]; favorites?: string[]; count?: number; screen?: [number, number]; variants?: Record<string, string>; audio?: Record<string, { file: string; asset: string }>; levels?: Record<string, number>; about?: Record<string, string>; states?: State[]; theme?: string; recommend?: { pick?: string; why?: string; borrow?: string; takes?: Record<string, string> } }
 
 const order = (a: Variant, b: Variant) => a.id.length - b.id.length || a.id.localeCompare(b.id)
 
@@ -59,7 +59,10 @@ export const protosOf = (metas: Record<string, Meta>, files: Record<string, () =
         const vid = f.parts[3].replace(/\.\w+$/, '')
         // theme: the scope of the project's theme.css this prototype's look comes from (app/theme-merge.mjs).
         const level = meta.levels?.[vid]
-        return { id: vid, built: Array.isArray(meta.built) && meta.built.includes(vid), ...(level && Number.isInteger(level) && level >= 1 && level <= 5 ? { level } : {}), name: meta.variants?.[vid] ?? vid, load: f.load, file: `/src${f.file.slice(1)}`, ...(typeof meta.theme === 'string' && meta.theme ? { theme: meta.theme } : {}) }
+        const sound = meta.audio?.[vid]
+        const audio = sound && /^[A-Z]{1,2}\.[a-z0-9]+$/.test(sound.asset)
+          ? { file: sound.file, src: `/src/protos/${id}/audio/${sound.asset}` } : undefined
+        return { id: vid, ...(audio ? { audio } : {}), built: Array.isArray(meta.built) && meta.built.includes(vid), ...(level && Number.isInteger(level) && level >= 1 && level <= 5 ? { level } : {}), name: meta.variants?.[vid] ?? vid, load: f.load, file: `/src${f.file.slice(1)}`, ...(typeof meta.theme === 'string' && meta.theme ? { theme: meta.theme } : {}) }
       })
       .sort(order)
     // from: "home/B" (built from variant B of home) or "home" (from the prototype as a whole).
