@@ -1231,7 +1231,7 @@ const BTN = 'grid size-8 shrink-0 place-items-center rounded-lg text-zinc-600 ho
 const SEP = <span className="mx-0.5 h-5 w-px shrink-0 bg-black/10 dark:bg-white/10" />
 
 const BAR_SURFACE = 'absolute left-1/2 m-0 w-max min-w-0 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-xl border border-black/10 bg-white p-0 text-zinc-900 shadow-lg dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100'
-const POPUP = 'rounded-xl border border-black/10 bg-white p-1 text-xs text-zinc-900 shadow-lg dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100'
+const POPUP = 'proto-popover rounded-xl border border-black/10 bg-white p-1 text-xs text-zinc-900 shadow-lg dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100'
 const MENU_ITEM = 'flex h-8 w-full items-center gap-2 whitespace-nowrap rounded-lg px-2 text-start data-[highlighted]:bg-zinc-900/[.06] data-[disabled]:opacity-35 dark:data-[highlighted]:bg-white/10'
 
 function SketchMenu({ id, name, icon, side = 'bottom', disabled, children }: {

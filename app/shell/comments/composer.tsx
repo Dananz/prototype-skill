@@ -427,7 +427,7 @@ function AskPicker({ ask, onAsk, agent }: { ask: AskMode; onAsk: (k: AskMode) =>
       </Menu.Trigger>
       <Menu.Portal container={uiBox()}>
         <Menu.Positioner side="top" align="end" sideOffset={6} collisionPadding={8} className="z-[260] outline-none">
-          <Menu.Popup data-comment-ui="" data-composer-ask-menu="" className="w-[min(18rem,calc(100vw-1rem))] rounded-xl border border-black/10 bg-white p-1 text-[13px] text-zinc-800 shadow-lg outline-none transition-[opacity,transform] duration-150 ease-out data-ending-style:opacity-0 data-starting-style:translate-y-1 data-starting-style:opacity-0 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
+          <Menu.Popup data-comment-ui="" data-composer-ask-menu="" className="proto-popover w-[min(18rem,calc(100vw-1rem))] rounded-xl border border-black/10 bg-white p-1 text-[13px] text-zinc-800 shadow-lg outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100">
             <Menu.Group>
               <Menu.GroupLabel className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-zinc-400">{t('How {agent} answers', { agent })}</Menu.GroupLabel>
               <Menu.RadioGroup value={ask} onValueChange={(k: AskMode) => onAsk(k)}>

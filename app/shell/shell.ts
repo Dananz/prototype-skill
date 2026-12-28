@@ -907,6 +907,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   let zoomKey = '', zoomLeave = 0
   function showZoom(mode: 'hover' | 'held' | 'closed') {
     clearTimeout(zoomLeave)
+    if (mode === 'closed') leaveFade(zoomMore, 'zoom')
+    else if (zoomMore.hidden) dropGhosts(key => key === 'zoom')
     zoomMore.hidden = mode === 'closed'
     zoomPill.toggleAttribute('data-held', mode === 'held')
     zoomToggle.setAttribute('aria-expanded', String(!zoomMore.hidden))

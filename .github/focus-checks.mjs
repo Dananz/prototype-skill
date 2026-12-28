@@ -82,7 +82,7 @@ export async function focusChecks({ proto, app, local, openPage, fail }) {
     const b = await box(toggle), x = b.x + b.width / 2, y = b.y + b.height / 2
     await page.hover(x, y)
     await until(page, opened, 'hover should show the zoom controls')
-    await wait(200)
+    assert(await page.run(`!document.querySelector('${panel}').getAnimations().length`), 'zoom should open immediately')
     const m = await box(panel)
     for (const [dx, dy] of [[x, b.bottom + 8], [x, (m.bottom + b.top) / 2], [m.left - 8, m.top + 20]]) {
       await page.hover(dx, dy)
@@ -97,7 +97,12 @@ export async function focusChecks({ proto, app, local, openPage, fail }) {
     assert(await page.run(opened), 'a quick return should cancel the pending close')
     await page.hover(500, 450)
     await until(page, `document.querySelector('${panel}').hidden`, 'leaving the controls should close a hover preview')
+    assert(await page.run(`(() => {
+      const copy = document.querySelector('[data-leaving]')
+      return copy?.inert && copy.getAnimations()[0]?.effect.getTiming().duration === 200
+    })()`), 'zoom should fade out over 200ms')
     await page.press(x, y)
+    assert(await page.run(`!document.querySelector('[data-leaving]')`), 'reopening zoom should clear its fading copy')
     await page.hover(500, 450)
     await wait(350)
     assert(await page.run(opened), 'a click should keep the controls open')
