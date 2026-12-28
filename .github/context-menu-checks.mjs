@@ -256,7 +256,12 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
         const box = sheet().parentElement
         if (box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth) return 'sheet needs scrolling'
         if ([...sheet().querySelectorAll('button')].some(b => b.offsetHeight < 44 || b.offsetWidth < 44)) return 'small touch target'
-        if (sheet().querySelector('[data-tile=pick]').offsetWidth < 290) return 'pick is not full-width'
+        const pick = sheet().querySelector('[data-tile=pick]').getBoundingClientRect()
+        const builds = sheet().querySelectorAll('[data-tile=build]')
+        if (builds.length !== 1) return 'expected one build button'
+        const build = builds[0].getBoundingClientRect()
+        if (pick.top !== build.top || pick.width !== build.width || pick.height !== build.height ||
+            (getComputedStyle(sheet()).direction === 'rtl' ? build.right > pick.left : pick.right > build.left)) return 'expected equal pick and build buttons in reading order'
         if (!await tap('[data-group=ask]') || !await until(() => sheet().querySelector('[data-submenu=ask]'))) return 'no request page'
         if (sheet().querySelector('[data-tile=pick]') || !sheet().querySelector('[data-tile=try-it]')) return 'request page did not replace the actions'
         if (!await tap('[data-submenu-back]') || !await until(() => document.activeElement?.dataset.group === 'ask')) return 'did not return to the Ask button'
