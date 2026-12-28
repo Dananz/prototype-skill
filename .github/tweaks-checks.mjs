@@ -152,6 +152,14 @@ export default function Variant() {
     await tap('[data-tweak-list=city] [data-tweak-option="City 7"]')
     await until(phone, `${design('city')} === 'City 7' && !!document.querySelector('[data-tweaks-drawer]')`, 'choosing in the phone list did not update or closed the drawer')
     if (shots) { await wait(400); await phone.screenshot(join(shots, 'tweaks-phone-drawer.png')) }
+    const direct = '[data-tweaks-drawer] [data-tweak-send=city]'
+    await until(phone, `!!document.querySelector('${direct}:enabled') && !document.querySelector('[data-tweak-send=state]')`, 'phone Send did not distinguish a choice from a preview')
+    await until(phone, `(() => {
+      const b = document.querySelector('${direct}'), r = b.getBoundingClientRect()
+      return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })()`, 'the changed field left its Send below the phone drawer')
+    await tap(direct)
+    await until(phone, `document.querySelector('${direct}:disabled')?.textContent.includes('Sent')`, 'phone did not acknowledge the choice')
     await click(phone, '[data-tweaks-close]')
     await until(phone, '!document.querySelector("[data-tweaks-drawer]") && document.activeElement === document.querySelector("[data-pill-bar] [data-act=tweaks]")', 'View preview did not close or restore focus')
     await click(phone, '[data-pill-bar] [data-act=tweaks]')

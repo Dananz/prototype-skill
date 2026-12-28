@@ -31,11 +31,11 @@ Classify each `useTweaks` control by what the user is doing (see `references/twe
 - **Trying a screen state** (guest count, playback, permissions, loading, long text): set
   `previewOnly: true` and omit its `data-tweak`. Keep it in Tweaks. Verify that playing
   through the flow adds no change to send. Apply this to existing controls when editing them too.
-- **Choosing what to build** (button color, icon, layout detail): set `previewOnly: false`
-  and put `data-tweak="<id>"` on a region that stays mounted across alternatives.
-  Verify each non-default choice in Tweaks appears in Send, including when a preview
-  hides the region. Verify the canvas and Tweaks share the choice. The marker hides
-  after a choice. When the user makes it the default, keep the alternatives and set
+- **Choosing what to build** (color, icon, layout, animation): set `previewOnly: false`
+  even for a transition with no persistent element. Where a stable region exists,
+  put `data-tweak="<id>"` on it. Verify a non-default choice offers Send in Tweaks
+  and in the changes tray, even when the region is hidden. Keep both surfaces in sync.
+  The marker hides after a choice. When the user makes it the default, keep the alternatives and set
   `settled: true`. Clear `settled` when the user asks to explore new alternatives.
 
 ## Fast Route by Request Type (load only the reference you need)
