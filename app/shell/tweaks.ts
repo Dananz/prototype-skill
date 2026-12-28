@@ -6,7 +6,7 @@ type Base = {
   id: string
   label: string
   note?: string
-  /** Simulated screen state. Keep it in Tweaks and comment context, outside design decisions. */
+  /** True for simulations. False for design choices, even before their region first appears. */
   previewOnly?: boolean
   /** The default was agreed on. Keep this control available in Tweaks and on demand on the design. */
   settled?: boolean

@@ -31,8 +31,10 @@ Classify each `useTweaks` control by what the user is doing (see `references/twe
 - **Trying a screen state** (guest count, playback, permissions, loading, long text): set
   `previewOnly: true` and omit its `data-tweak`. Keep it in Tweaks. Verify that playing
   through the flow adds no change to send. Apply this to existing controls when editing them too.
-- **Choosing what to build** (button color, icon, layout detail): put `data-tweak="<id>"`
-  on the affected region. Verify the canvas and Tweaks share the choice. The marker hides
+- **Choosing what to build** (button color, icon, layout detail): set `previewOnly: false`
+  and put `data-tweak="<id>"` on a region that stays mounted across alternatives.
+  Verify each non-default choice in Tweaks appears in Send, including when a preview
+  hides the region. Verify the canvas and Tweaks share the choice. The marker hides
   after a choice. When the user makes it the default, keep the alternatives and set
   `settled: true`. Clear `settled` when the user asks to explore new alternatives.
 

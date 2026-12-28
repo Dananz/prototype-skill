@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export async function optionsChecks({ proto, app, local, openPage, fail }) {
-  proto(['add', 'options-check', '--title', 'Options checks', '--variants', 'A:Marked,B:Unmarked'])
+  proto(['add', 'options-check', '--title', 'Options checks', '--variants', 'A:Marked,B:Unmarked,C:Conditional'])
   writeFileSync(join(app, 'src/protos/options-check', 'A.tsx'), `
 import { useState } from 'react'
 import { useTweaks } from '../../tweaks'
@@ -68,7 +68,28 @@ export default function Variant() {
   const dots = `[...document.querySelectorAll('[data-option-dot]')].map(d => d.dataset.optionDot).sort().join('|')`
   const click = async (page, sel) => { const b = await box(page, sel); assert(b, `nothing to click at ${sel}`); await page.hover(b.cx, b.cy); await page.press(b.cx, b.cy) }
 
-  for (const v of ['A', 'B']) await registered(`options-check/${v}`)
+  // A layout can replace its own marker. Switching the simulated state can hide it too.
+  writeFileSync(join(app, 'src/protos/options-check', 'C.tsx'), `
+import { useState } from 'react'
+import { useTweaks } from '../../tweaks'
+export default function Conditional() {
+  const [link, setLink] = useState('Compact button')
+  const [online, setOnline] = useState(false)
+  const [layout, setLayout] = useState('Wide')
+  const [state, setState] = useState('Idle')
+  useTweaks([
+    { id: 'link', kind: 'select', label: 'Project link', value: link, defaultValue: 'Compact button',
+      options: ['Compact button', 'Inline link', 'Clickable title', 'Wide button'], set: setLink },
+    { id: 'online', kind: 'toggle', label: 'Online', value: online, defaultValue: false, previewOnly: true, set: setOnline },
+    { id: 'layout', kind: 'select', label: 'Layout', value: layout, defaultValue: 'Wide', previewOnly: false, options: ['Wide', 'Narrow'], set: setLayout },
+    { id: 'state', kind: 'select', label: 'Legacy state', value: state, defaultValue: 'Idle', options: ['Idle', 'Loading'], set: setState },
+  ])
+  return <main data-link={link} data-online={online} data-state={state} data-layout={layout}>
+    {!online && link !== 'Clickable title' && <button data-tweak="link">Open project</button>}
+    <h1>{link}</h1>
+  </main>
+}`)
+  for (const v of ['A', 'B', 'C']) await registered(`options-check/${v}`)
   const page = await openPage(`${local}options-check/A`, { errors: true })
   try {
     // Dots on the marked elements only: the control with no element on the design has none.
@@ -612,5 +633,46 @@ export default function Scrollable() {
     writeFileSync(chartPath, reordered.replace("'Spacious', 'Compact'", "'Spacious', 'Compact', 'Wide'"))
     await until(chart, `!!document.querySelector('${dot}')`, 'new options on the chart did not bring its marker back')
   } finally { chart.close() }
+  const conditional = await openPage(`${local}options-check/C`)
+  try {
+    const chosen = name => `window.__protoDesign()?.querySelector('[data-link="${name}"]')`
+    const send = `document.querySelector('[data-options-tray] [data-options-send]')`
+    const one = `document.__prototypeComments.options.pending().map(p => p.facet.id).join(',') === 'link'`
+    const step = '[data-tweak-body] [data-tweak=link] [data-tweak-step=next]'
+    await until(conditional, `!!document.querySelector('[data-option-dot="tweak:link"]')`, 'the conditional marker did not mount')
+    await click(conditional, '[data-bar] [data-act="open:tweaks"]')
+    await until(conditional, `!!document.querySelector('${step}')?.offsetWidth`, 'no layout stepper')
+    await click(conditional, step)
+    await until(conditional, `${chosen('Inline link')} && ${one} && !!${send}`, 'marked choice missing')
+    await click(conditional, step)
+    await until(conditional, `${chosen('Clickable title')} && ${one} && !!${send}?.offsetWidth && !document.querySelector('[data-option-dot]')`, 'replacing the marked element lost Send')
+    await conditional.key('Escape')
+    await until(conditional, `document.querySelector('[data-options-tray]')?.textContent.includes('Clickable title')`, 'the tray lost the choice label')
+    const slash = type => conditional.run(`document.dispatchEvent(new KeyboardEvent('${type}', { code: 'Backslash', bubbles: true }))`)
+    await slash('keydown')
+    await until(conditional, `${chosen('Compact button')} && ${one}`, 'Original lost the pending choice when the marker returned')
+    await slash('keyup')
+    await until(conditional, `${chosen('Clickable title')} && ${one}`, 'Original did not restore the layout')
+    const change = (id, value) => conditional.run(`window.__proto.tweaks.change(window.__protoDesign(), '${id}', ${JSON.stringify(value)})`)
+    await change('link', 'Compact button')
+    await until(conditional, `${chosen('Compact button')} && !${send}`, 'reset did not clear Send')
+    await change('online', true)
+    await until(conditional, `window.__protoDesign()?.querySelector('[data-online=true]') && !${send}`, 'preview state asked for approval')
+    await change('state', 'Loading')
+    await until(conditional, `window.__protoDesign()?.querySelector('[data-state=Loading]') && !${send}`, 'an unmarked legacy simulation asked for approval')
+    await change('layout', 'Narrow')
+    await until(conditional, `document.querySelector('[data-options-tray]')?.textContent.includes('Narrow') && !!${send}`, 'an explicit design choice needed a previous marker')
+    await change('layout', 'Wide')
+    await until(conditional, `window.__protoDesign()?.querySelector('[data-layout=Wide]') && !${send}`, 'resetting a hidden choice left Send')
+    await change('link', 'Clickable title')
+    await until(conditional, `${chosen('Clickable title')} && ${one} && !!${send}?.offsetWidth`, 'no Send while the preview hides the target')
+    await wait(650)
+    await click(conditional, '[data-options-tray] [data-options-send]')
+    await until(conditional, `!!document.querySelector('[data-options-sending]') && !${send}`, 'the unmounted choice did not send')
+    const inbox = proto(['inbox'], { stdout: true })
+    assert(inbox.includes('Project link (useTweaks link): “Clickable title”, option 3 of 4') && !/useTweaks (online|state|layout)\)/.test(inbox), 'Send did not deliver just the layout')
+    await change('online', false)
+    await until(conditional, `!!window.__protoDesign()?.querySelector('[data-online=false]') && !${send}`, 'preview changed a sent choice')
+  } finally { conditional.close() }
   console.log('OK: options in place')
 }

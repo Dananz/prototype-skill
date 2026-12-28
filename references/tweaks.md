@@ -19,10 +19,17 @@ updating an existing prototype. Use the same state as the design's own interacti
 Preview controls stay in Tweaks and support Reset and comment replay. They never add
 canvas dots, change counts, review steps or choices to send, even with a leftover marker.
 
-If the reviewer is picking a value to ship, pair the control with `data-tweak` on the
+If the reviewer is picking a value to ship, set `previewOnly: false` and pair the control with `data-tweak` on the
 design. For example, let them preview three guests and choose the appearance of the
 sync button. Only the button style is a decision. `settled` is for a design choice the
 user already made. It still allows sending a different choice later.
+
+Keep the control registered when the screen changes. For example, if the reviewer
+can choose between a separate button and a clickable title, mark their shared region.
+Try each alternative from Tweaks, then switch to a state that hides the region.
+The changed choice should still appear once in Send. Reset should clear it.
+The shell remembers marked choices while mounted. Explicit `previewOnly: false`
+also covers a region that has never appeared. Older unmarked simulations stay quiet.
 
 ```tsx
 import { useState } from 'react'
@@ -33,7 +40,7 @@ export default function Variant() {
   const [state, setState] = useState('Full')
   const [longText, setLongText] = useState(false)
   useTweaks([
-    { id: 'accent', kind: 'color', label: 'Accent color', value: accent,
+    { id: 'accent', previewOnly: false, kind: 'color', label: 'Accent color', value: accent,
       defaultValue: '#4f46e5', presets: [{ name: 'Indigo', value: '#4f46e5' }, { name: 'Forest', value: '#047857' }],
       set: setAccent },
     { id: 'state', previewOnly: true, kind: 'select', label: 'Content state', value: state,
@@ -86,7 +93,7 @@ In Vue, use refs and a function so declarations update reactively:
 ```ts
 const accent = ref('#4f46e5')
 useTweaks(() => [
-  { id: 'accent', kind: 'color', label: 'Accent color', value: accent.value,
+  { id: 'accent', previewOnly: false, kind: 'color', label: 'Accent color', value: accent.value,
     defaultValue: '#4f46e5', presets: [{ name: 'Indigo', value: '#4f46e5' }, { name: 'Forest', value: '#047857' }],
     set: value => { accent.value = value } },
 ])
