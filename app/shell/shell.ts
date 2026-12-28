@@ -20,7 +20,7 @@ import { ic, esc, bd, ON, TAB_ON, TAB_OFF, IB, SEP, pulse, pop, ago, clock } fro
 import { BUILDING_CLASS, ERROR_CLASS, ownerOfPath, refOfPath } from './building'
 import { dock, edge, smooth, runDock, restoreEdgeLabels, installPointerTracking, fadeOut } from './motion'
 import { hints, fillField, type Hint } from './hints'
-import { tweaks, isChanged, differsFromDefault } from './tweaks'
+import { tweaks, isChanged, differsFromDefault, type Tweak } from './tweaks'
 import { createTweakControls, createTweaksDrawer, stepOption, stepped } from './tweaks-ui'
 import { copy } from './copy'
 import { createSheet, createMenuSheet, createStatesSheet, createTrySheet, createPanelSheet } from './sheet'
@@ -4375,14 +4375,20 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function paintTweaks() {
     const host = toolHost(), fields = tweakList()
     const option = comments.options
-    const markerControls = (st.open === 'tweaks' || tweaksOpen) && host && host === option.store.get().stage
-      ? { markers: option.markersForTweaks(option.round.up()), onMarker: (id: string, shown: boolean) => {
-        if (host !== option.store.get().stage) return
-        option.setTweakMarker(id, shown)
-      } }
-      : {}
+    const { stage, sending, error } = option.store.get()
+    const active = (st.open === 'tweaks' || tweaksOpen) && host && host === stage
     const props = {
-      ...markerControls,
+      markers: active ? option.markersForTweaks(option.round.up()) : undefined,
+      onMarker: (id: string, shown: boolean) => {
+        if (host === option.store.get().stage) option.setTweakMarker(id, shown)
+      },
+      delivery: active ? {
+        agent: agentName(session.agent), busy: sending, error,
+        sent: new Map(option.changes(true).filter(c => c.facet.from === 'tweak').map(c => [c.facet.id, c.sent] as const)),
+        send: (field: Tweak) => {
+          if (host === toolHost() && host === option.store.get().stage) void option.send(field)
+        },
+      } : undefined,
       fields,
       onChange: (id: string, value: string | boolean) => { if (host && host === toolHost()) tweaks.change(host, id, value) },
       onReset: (id?: string) => { if (host && host === toolHost()) tweaks.reset(host, id) },
@@ -4420,8 +4426,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     raisePill()
   }
   const markerState = () => {
-    const { rec, round, veiled, stage, roundOk } = comments.options.store.get()
-    return [rec, round, veiled, stage, roundOk] as const
+    const { rec, round, veiled, stage, roundOk, sending, error } = comments.options.store.get()
+    return [rec, round, veiled, stage, roundOk, sending, error] as const
   }
   let lastMarkers = markerState()
   comments.options.store.subscribe(() => {

@@ -19,17 +19,25 @@ updating an existing prototype. Use the same state as the design's own interacti
 Preview controls stay in Tweaks and support Reset and comment replay. They never add
 canvas dots, change counts, review steps or choices to send, even with a leftover marker.
 
-If the reviewer is picking a value to ship, set `previewOnly: false` and pair the control with `data-tweak` on the
-design. For example, let them preview three guests and choose the appearance of the
-sync button. Only the button style is a decision. `settled` is for a design choice the
-user already made. It still allows sending a different choice later.
+If the reviewer is picking a value to ship, set `previewOnly: false`. Pair the control
+with `data-tweak` wherever there is a stable region. For example, let them preview
+three guests and choose the appearance of the sync button. Only the button style
+is a decision. Use `settled` for a choice the user already made. It still allows
+sending a different choice later.
 
 Keep the control registered when the screen changes. For example, if the reviewer
 can choose between a separate button and a clickable title, mark their shared region.
 Try each alternative from Tweaks, then switch to a state that hides the region.
 The changed choice should still appear once in Send. Reset should clear it.
 The shell remembers marked choices while mounted. Explicit `previewOnly: false`
-also covers a region that has never appeared. Older unmarked simulations stay quiet.
+also covers a region that has never appeared. Choosing how a title enters is a
+design decision even if the title only exists during playback. A switch that just
+replays the animation is a preview.
+
+Send under a changed field in Tweaks asks the agent to make that value the default.
+It sends only that field. This works even for an older control with no marker or
+`previewOnly` flag. These ambiguous controls stay out of the automatic review and
+batch. Explicit previews never offer Send.
 
 ```tsx
 import { useState } from 'react'
@@ -109,7 +117,7 @@ user saw; a value becomes the variant's default only when a comment asks for tha
 
 ## Options on the design
 
-Pair each design choice with `data-tweak="<id>"` in the same edit. Anchor it to the smallest
+When a design choice has a stable target, anchor `data-tweak="<id>"` to the smallest
 region that shows the full change and stays mounted across the choices. For example, attach goal
 style and today-marker style to the chart region with `data-tweak="goal-style today-style"`,
 including any readout that a choice moves below the chart. Both surfaces use the same choices,

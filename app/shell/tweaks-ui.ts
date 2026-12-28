@@ -15,6 +15,13 @@ export type TweakControlsProps = {
   fields: Tweak[]
   onChange: (id: string, value: string | boolean) => void
   onReset: (id?: string) => void
+  delivery?: {
+    agent: string
+    sent: ReadonlyMap<string, boolean>
+    busy: boolean
+    error: string
+    send: (field: Tweak) => void
+  }
   markers?: ReadonlyMap<string, boolean>
   onMarker?: (id: string, shown: boolean) => void
   /** The select the arrow keys step: the one used last. */
@@ -88,13 +95,36 @@ function Stepper({ field, labelId, onChange }: { field: Extract<Tweak, { kind: '
       ...field.options.map((option, n) => h('button', { key: option, type: 'button', tabIndex: -1, title: option, onClick: () => onChange(field.id, option), className: `h-1 rounded-full transition-[width,background-color] duration-150 motion-reduce:transition-none ${n === i ? 'w-4 bg-sky-500 dark:bg-sky-400' : 'w-1.5 bg-zinc-200 hover:bg-zinc-400 dark:bg-zinc-700 dark:hover:bg-zinc-500'}` }))) : null)
 }
 
-function Field({ field, onChange, onReset, onActive, markers, onMarker }: { field: Tweak } & Omit<TweakControlsProps, 'fields'>) {
+function Field({ field, onChange: change, onReset, onActive, markers, onMarker, delivery }: { field: Tweak } & Omit<TweakControlsProps, 'fields'>) {
   const labelId = useId(), noteId = useId()
   // A second press resets a switch. Reserve the dot's space even on wrapped labels.
   // Preview switches show their local state without adding to the design change count.
   const toggle = field.kind === 'toggle'
   const showDot = toggle ? differsFromDefault(field) : isChanged(field)
   const dotPosition = toggle ? 'absolute end-0 top-1/2 -translate-y-1/2' : 'ms-1.5 inline-block'
+  const sent = delivery?.sent.get(field.id)
+  const action = useRef<HTMLButtonElement>(null)
+  const picked = useRef<string | boolean | null>(null)
+  const onChange: TweakControlsProps['onChange'] = (id, value) => {
+    picked.current = value
+    change(id, value)
+  }
+  // The phone tray can grow just as Send appears below the last visible control.
+  // Reveal the action on a direct pick only, never when opening or replaying a comment.
+  useLayoutEffect(() => {
+    if (picked.current !== field.value || !action.current) return
+    picked.current = null
+    const button = action.current
+    const reveal = () => button.scrollIntoView({ block: 'nearest' })
+    const drawer = button.closest('[data-tweaks-drawer]')
+    if (!drawer) { reveal(); return }
+    // Follow the drawer through its height transition, then leave scrolling to the reviewer.
+    const observer = new ResizeObserver(reveal)
+    observer.observe(drawer)
+    const stop = () => observer.disconnect()
+    const timer = setTimeout(stop, 450)
+    return () => { clearTimeout(timer); stop() }
+  }, [field.value, sent])
   const shown = markers?.get(field.id)
   const markerAction = shown ? t('Hide dot on design') : t('Show dot on design')
   const marker = shown === undefined ? null : h('button', {
@@ -152,13 +182,21 @@ function Field({ field, onChange, onReset, onActive, markers, onMarker }: { fiel
         stepped(field) ? h('span', { dir: 'ltr', 'data-tweak-count': field.id, className: 'text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500' }, `${field.options.indexOf(field.value) + 1}/${field.options.length}`) : null,
         toggle ? control : differsFromDefault(field) ? h('button', { type: 'button', 'data-tweak-reset': field.id, 'aria-label': t('Reset {name}', { name: field.label }), title: t('Reset {name}', { name: field.label }), onClick: () => onReset(field.id), className: 'grid size-7 place-items-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800' }, icon('replay', 'size-3')) : null)),
     !toggle ? control : null,
-    field.note ? h('p', { id: noteId, dir: 'auto', className: `mt-1 ${note}` }, field.note) : null)
+    field.note ? h('p', { id: noteId, dir: 'auto', className: `mt-1 ${note}` }, field.note) : null,
+    delivery && sent !== undefined && isChanged(field) ? h('button', {
+      ref: action, type: 'button', 'data-tweak-send': field.id, 'aria-describedby': labelId,
+      onClick: () => delivery.send(field), disabled: sent || delivery.busy,
+      className: `mt-2 inline-flex min-h-9 w-full scroll-mb-5 items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium ${sent
+        ? 'bg-proto-primary-soft text-proto-primary-soft-fg'
+        : 'bg-proto-primary text-proto-primary-fg hover:bg-proto-primary-hover disabled:opacity-60'}`,
+    }, icon(sent ? 'check-simple' : 'send-plane', 'size-3.5'), sent ? t('Sent to {agent}', { agent: delivery.agent }) : t('Send to {agent}', { agent: delivery.agent })) : null)
 }
 
 function Controls(p: TweakControlsProps) {
   const canReset = p.fields.some(differsFromDefault)
   return h('div', { 'data-tweaks-controls': '', className: 'space-y-5' },
-    ...p.fields.map(field => h(Field, { key: field.id, field, onChange: p.onChange, onReset: p.onReset, onActive: p.onActive, markers: p.markers, onMarker: p.onMarker })),
+    ...p.fields.map(field => h(Field, { key: field.id, field, onChange: p.onChange, onReset: p.onReset, onActive: p.onActive, markers: p.markers, onMarker: p.onMarker, delivery: p.delivery })),
+    p.delivery?.error ? h('p', { role: 'alert', className: 'text-xs text-red-600 dark:text-red-400' }, p.delivery.error) : null,
     h('button', { type: 'button', 'data-tweak-reset': 'all', onClick: () => p.onReset(), disabled: !canReset, className: `${button} w-full border border-zinc-200 dark:border-zinc-700` }, icon('replay', 'size-3.5'), t('Reset all tweaks')))
 }
 

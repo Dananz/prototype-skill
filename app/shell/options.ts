@@ -33,16 +33,19 @@ export type Spot = { key: string; label: string; facets: Facet[]; els: HTMLEleme
 
 export const MARKED = '[data-tweak], [data-copy]'
 const HEX = /^#[0-9a-f]{6}$/i
-export const same = (a: Value | undefined, b: Value | undefined) => typeof a === 'string' && typeof b === 'string' ? a.toLowerCase() === b.toLowerCase() : a === b
+// Select labels can differ by capitalization alone. Only hex colors ignore case, as in Tweaks.
+export const same = (a: Value | undefined, b: Value | undefined) => a === b ||
+  (typeof a === 'string' && typeof b === 'string' && HEX.test(a) && a.toLowerCase() === b.toLowerCase())
 
-function tweakFacet(tw: Tweak): Facet | null {
+function tweakFacet(tw: Tweak, inspector = false): Facet | null {
   if (tw.previewOnly) return null
   let options: Option[]
   if (tw.kind === 'select') options = tw.options.map(o => ({ name: o, value: o }))
   else if (tw.kind === 'color') options = (tw.presets ?? []).filter(p => HEX.test(p.value)).map(p => ({ name: p.name, value: p.value }))
   else options = [{ name: t('Shown'), value: true }, { name: t('Hidden'), value: false }]
-  if (tw.kind !== 'toggle' && options.length && !options.some(o => same(o.value, tw.defaultValue))) options = [{ name: String(tw.defaultValue), value: tw.defaultValue }, ...options]
-  if (options.length < 2) return null
+  // The inspector can send a custom color even without a palette of alternatives.
+  if (tw.kind !== 'toggle' && (options.length || inspector) && !options.some(o => same(o.value, tw.defaultValue))) options = [{ name: String(tw.defaultValue), value: tw.defaultValue }, ...options]
+  if (options.length < 2 && !inspector) return null
   return { key: `tweak:${tw.id}`, id: tw.id, from: 'tweak', kind: tw.kind, settled: tw.settled, label: tw.label, options, today: options.findIndex(o => same(o.value, tw.defaultValue)) }
 }
 
@@ -93,7 +96,7 @@ export function spotAt(host: Element | null | undefined, el: Element | null): Sp
 const markedTweaks = new WeakMap<Element, Set<string>>()
 
 /** Send and Original follow the control. Dots, panels and round steps still need a visible spot. */
-export function choiceSpotsOf(host: Element): Spot[] {
+export function choiceSpotsOf(host: Element, inspector = false): Spot[] {
   const spots = spotsOf(host)
   const fields = tweaks.of(host)
   if (!fields.length) return spots
@@ -108,8 +111,10 @@ export function choiceSpotsOf(host: Element): Spot[] {
     if (here.has(tw.id)) continue
     if (tw.previewOnly) { known.delete(tw.id); continue }
     const design = tw.previewOnly === false || tw.settled || known.has(tw.id)
-    if (!design) continue
-    const f = tweakFacet(tw)
+    // Only an explicit send in Tweaks can include a legacy field of unknown intent.
+    // Never remember that as a marker or include it in a later batch.
+    if (!design && !inspector) continue
+    const f = tweakFacet(tw, inspector)
     if (f) spots.push({ key: f.key, label: f.label, facets: [f], els: [] })
   }
   return spots

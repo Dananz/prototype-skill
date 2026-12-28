@@ -77,16 +77,21 @@ export default function Conditional() {
   const [online, setOnline] = useState(false)
   const [layout, setLayout] = useState('Wide')
   const [state, setState] = useState('Idle')
+  const [motion, setMotion] = useState('Fade')
+  const [accent, setAccent] = useState('#334455')
   useTweaks([
+    { id: 'motion', kind: 'select', label: 'Title animation', value: motion, defaultValue: 'Fade',
+      options: ['Fade', 'Rise', 'Slide', 'Cascade', 'Lift', 'FADE'], set: setMotion },
     { id: 'link', kind: 'select', label: 'Project link', value: link, defaultValue: 'Compact button',
       options: ['Compact button', 'Inline link', 'Clickable title', 'Wide button'], set: setLink },
     { id: 'online', kind: 'toggle', label: 'Online', value: online, defaultValue: false, previewOnly: true, set: setOnline },
     { id: 'layout', kind: 'select', label: 'Layout', value: layout, defaultValue: 'Wide', previewOnly: false, options: ['Wide', 'Narrow'], set: setLayout },
     { id: 'state', kind: 'select', label: 'Legacy state', value: state, defaultValue: 'Idle', options: ['Idle', 'Loading'], set: setState },
+    { id: 'accent', kind: 'color', label: 'Custom accent', value: accent, defaultValue: '#334455', set: setAccent },
   ])
   return <main data-link={link} data-online={online} data-state={state} data-layout={layout}>
     {!online && link !== 'Clickable title' && <button data-tweak="link">Open project</button>}
-    <h1>{link}</h1>
+    <h1 data-motion={motion} style={{ color: accent }}>{link}</h1>
   </main>
 }`)
   for (const v of ['A', 'B', 'C']) await registered(`options-check/${v}`)
@@ -671,6 +676,36 @@ export default function Scrollable() {
     await until(conditional, `!!document.querySelector('[data-options-sending]') && !${send}`, 'the unmounted choice did not send')
     const inbox = proto(['inbox'], { stdout: true })
     assert(inbox.includes('Project link (useTweaks link): “Clickable title”, option 3 of 4') && !/useTweaks (online|state|layout)\)/.test(inbox), 'Send did not deliver just the layout')
+    // A legacy animation has never had a marker or metadata. Its own Send is explicit:
+    // it cannot invite a round, pick up the simulated state or submit another pending field.
+    await change('layout', 'Narrow')
+    await click(conditional, '[data-bar] [data-act="open:tweaks"]')
+    const row = '[data-tweak-body] [data-tweak=motion]'
+    const direct = `${row} [data-tweak-send=motion]`
+    await until(conditional, `!!document.querySelector('${row}')?.offsetWidth`, 'missing motion controls')
+    assert(await conditional.run(`!document.querySelector('[data-tweak-send=online], ${direct}')`), 'a preview or a default offered Send')
+    for (const expected of ['Rise', 'Slide', 'Cascade']) {
+      await click(conditional, `${row} [data-tweak-step=next]`)
+      await until(conditional, `!!window.__protoDesign()?.querySelector('[data-motion=${expected}]') && document.querySelector('${row}').textContent.includes('${expected}')`, `stepper did not show ${expected}`)
+    }
+    const pending = `document.__prototypeComments.options.pending().map(p => p.facet.id).join(',')`
+    await until(conditional, `!!document.querySelector('${direct}:enabled')?.offsetWidth && ${pending} === 'layout'`, 'an unmarked choice had no direct Send or changed the tray')
+    await click(conditional, direct)
+    await until(conditional, `document.querySelector('${direct}:disabled')?.textContent.includes('Sent') && ${pending} === 'layout'`, 'single send lost the other pending choice or revived a sent one')
+    const single = proto(['inbox'], { stdout: true })
+    assert(single.includes('Title animation (useTweaks motion): “Cascade”, option 4 of 6') && !/useTweaks (online|state|layout)\)/.test(single), 'single Send delivered the wrong choices')
+    await change('motion', 'FADE')
+    await until(conditional, `!!document.querySelector('${direct}:enabled')`, 'a choice differing from the default only by case could not be sent')
+    await click(conditional, `${row} [data-tweak-reset=motion]`)
+    await until(conditional, `!document.querySelector('${direct}')`, 'Reset left the direct action')
+    await change('accent', '#123456')
+    const color = '[data-tweak-body] [data-tweak-send=accent]'
+    await until(conditional, `!!document.querySelector('${color}:enabled')`, 'custom color with no presets has no Send')
+    await conditional.run(`document.querySelector('${color}').click()`)
+    await until(conditional, `document.querySelector('${color}:disabled')?.textContent.includes('Sent')`, 'custom color did not send')
+    const custom = proto(['inbox'], { stdout: true })
+    assert(custom.includes('Custom accent (useTweaks accent): “#123456”') && !custom.includes('option 0 of'), 'incorrect custom color in inbox')
+    await change('layout', 'Wide')
     await change('online', false)
     await until(conditional, `!!window.__protoDesign()?.querySelector('[data-online=false]') && !${send}`, 'preview changed a sent choice')
   } finally { conditional.close() }

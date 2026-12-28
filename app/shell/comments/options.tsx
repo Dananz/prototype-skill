@@ -14,7 +14,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSy
 import { Drawer } from '@base-ui/react/drawer'
 import { rtl, t, tn } from '../i18n'
 import { copy } from '../copy'
-import { tweaks } from '../tweaks'
+import { tweaks, type Tweak } from '../tweaks'
 import { options, spotsOf, choiceSpotsOf, chosen, isChanged, nameOf, choiceOf, idsOf, MARKED, type Facet, type Spot } from '../options'
 import { listen } from '../quiet'
 import { dismissPreviewDrawer, revealDrawerTarget } from '../preview-drawers'
@@ -39,7 +39,7 @@ export type Decided = 'picked' | 'kept' | 'skipped'
 export type RoundRec = { decided: Record<string, Decided>; hidden?: boolean; offered?: boolean }
 /** `listed`: the server has listed the batch (it lists the last 20), so one no longer listed is long done.
  *  `looked`: the spots whose panel was opened (or whose step was shown): looked at by the user. */
-export type Rec = { sent?: { batch: string; items: SentItem[]; undo?: boolean; listed?: boolean }; dismissed?: string; asks: Ask[]; fresh: string[]; looked?: string[]; reviewed?: Record<string, string>; markers?: Record<string, { shown: boolean; alternatives: string }>; round?: RoundRec }
+export type Rec = { sent?: { batch: string; items: SentItem[]; undo?: boolean; listed?: boolean }; prior?: Record<string, string>; dismissed?: string; asks: Ask[]; fresh: string[]; looked?: string[]; reviewed?: Record<string, string>; markers?: Record<string, { shown: boolean; alternatives: string }>; round?: RoundRec }
 /** The round's card: at rest (the island's row), a step, the summary, or see-all (a bar, with the dots). */
 export type RoundMode = 'rest' | 'step' | 'summary' | 'browse'
 export type OptState = {
@@ -79,11 +79,12 @@ export function createOptionsStore(session: string) {
     get: () => state,
     set(patch: Partial<OptState>) { state = { ...state, ...patch }; tell() },
     /** Change what is kept for the variant on the stage. */
-    keep(f: (r: Rec) => Rec) {
-      if (!state.route) return
-      const next = f(state.rec)
-      all[state.route] = next
+    keep(f: (r: Rec) => Rec, route = state.route) {
+      if (!route) return
+      const next = f(route === state.route ? state.rec : recOf(route))
+      all[route] = next
       try { sessionStorage.setItem(key, JSON.stringify(all)) } catch { /* lasts until a reload */ }
+      if (route !== state.route) return
       state = { ...state, rec: next }
       tell()
     },
@@ -189,16 +190,18 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
     /** A spot the user has looked at (its panel opened, its step shown): it no longer counts toward offering a round. */
     look(key: string) { if (!get().rec.looked?.includes(key)) os.keep(r => ({ ...r, looked: [...(r.looked ?? []), key] })) },
     setTab(tab: number) { const st = stage(); if (st) options.preview(st, null); os.set({ tab }) },
-    /** What Send posts: each changed facet whose choice differs from what was last sent for it. */
-    pending() {
+    /** The tray and the inspector share the same current values and send receipts. */
+    changes(inspector = false) {
       const st = stage()
       if (!st) return []
-      const sent = get().rec.sent, phase = act.phase()
-      return choiceSpotsOf(st).flatMap(sp => sp.facets.filter(f => isChanged(st, f)).flatMap(f => {
-        const was = phase !== 'idle' ? sent?.items.find(i => i.facet === f.key) : undefined
-        return was && was.choice === nameOf(st, f) ? [] : [{ spot: sp, facet: f }]
+      const { sent, prior } = get().rec, phase = act.phase()
+      return choiceSpotsOf(st, inspector).flatMap(spot => spot.facets.filter(f => isChanged(st, f)).map(facet => {
+        const last = phase !== 'idle' ? sent?.items.find(i => i.facet === facet.key) : undefined
+        const was = last?.choice ?? prior?.[facet.key]
+        return { spot, facet, sent: was === nameOf(st, facet) }
       }))
     },
+    pending() { return act.changes().filter(c => !c.sent) },
     phase(): Phase {
       const sent = get().rec.sent
       if (!sent || get().rec.dismissed === sent.batch) return 'idle'
@@ -207,10 +210,15 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
       const b = batchState(comments, sent.batch)
       return b === 'done' || (b === undefined && sent.listed) ? 'applied' : 'sent'
     },
-    async send() {
+    async send(only?: Tweak) {
       const st = stage(), s = get()
-      const list = act.pending()
-      if (!st || !list.length || s.sending) return
+      if (!st || s.sending) return
+      // Re-read on click. A repaint, a preview or another control must never change the
+      // value the reviewer agreed to send. One field can have more than one spot.
+      const list = only ? act.changes(true).filter(({ facet, sent }) =>
+        !sent && facet.from === 'tweak' && facet.id === only.id && choiceOf(st, facet) === only.value
+      ).slice(0, 1) : act.pending()
+      if (!list.length) return
       const items: SentItem[] = []
       const words: Record<string, string> = {}
       const comments = list.map(({ spot, facet: f }) => {
@@ -222,9 +230,11 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
           return { text: `${f.label} (${f.id}): “${name}”, ${which}`, action: 'copy' as const, ...(target ? { target } : {}) }
         }
         const v = choiceOf(st, f)
-        const shown = f.kind === 'color' ? `${name} (${v})` : f.kind === 'toggle' ? `${name} (${v})` : name
+        const shown = i >= 0 && (f.kind === 'color' || f.kind === 'toggle') ? `${name} (${v})` : name
+        const which = i < 0 ? '' : `, option ${i + 1} of ${n}`
+        const alternatives = n < 2 ? '' : ` Options: ${f.options.map(o => o.name).join(', ')}`
         return {
-          text: `${f.label} (useTweaks ${f.id}): “${shown}”, option ${i + 1} of ${n}; today “${f.options[f.today]?.name}”. Options: ${f.options.map(o => o.name).join(', ')}`,
+          text: `${f.label} (useTweaks ${f.id}): “${shown}”${which}; today “${f.options[f.today]?.name}”.${alternatives}`,
           action: 'option' as const, ...(target ? { target } : {}),
         }
       })
@@ -232,11 +242,18 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
       try {
         const { id } = await send(comments)
         if (Object.keys(words).length) copy.sent(s.route, id, words)
-        os.keep(r => ({ ...r, sent: { batch: id, items }, dismissed: undefined }))
+        os.keep(r => {
+          // Sending a single field must not make previously sent changes pending again.
+          // The tray's status and Undo still refer to the latest batch alone.
+          const prior = { ...r.prior }
+          if (r.sent && r.dismissed !== r.sent.batch) for (const i of r.sent.items) prior[i.facet] = i.choice
+          for (const i of items) delete prior[i.facet]
+          return { ...r, prior, sent: { batch: id, items }, dismissed: undefined }
+        }, s.route)
         os.set({ sending: false })
-        act.close()
+        if (get().route === s.route) act.close()
       } catch (e) {
-        os.set({ sending: false, error: e instanceof Error ? e.message : t('Could not send') })
+        os.set({ sending: false, error: get().route !== s.route ? '' : e instanceof Error ? e.message : t('Could not send') })
       }
     },
     /** Applied by the agent, then taken back: asks it to put each value back as it was. */
