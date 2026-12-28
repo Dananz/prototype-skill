@@ -63,7 +63,7 @@ export default function V() { useHints([{ kind: 'try', text: 'Press Go' }]); ret
     await page.key('Escape')
     await until(page, `!document.querySelector('[data-zone]').hasAttribute('data-picking')`, 'Escape did not stop commenting')
 
-    // The Decision card has one primary pick. A request opens its own note and Escape goes back.
+    // The Decision card pairs Pick and Build. A request opens its own note and Escape goes back.
     await page.run(`document.querySelector('[data-bar] [data-decide-btn]').click()`)
     await until(page, `!!document.querySelector('[data-send]') && !!document.querySelector('[data-request-extra=more]') && !!document.querySelector('[data-request-extra=build]')`, 'the card has no three choices')
     assert(await page.run(`document.querySelector('[contenteditable][aria-label^="Note for "]')?.getAttribute('aria-label') === 'Note for Pick #1'`), 'the card does not start on Pick')

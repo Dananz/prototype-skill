@@ -180,8 +180,13 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
         if (!await until(() => m.querySelector('[data-submenu=ask]'))) return 'hover did not open requests'
         const closer = m.querySelector('[data-step=closer]'), bolder = m.querySelector('[data-step=bolder]')
         if (!closer || !bolder || closer.getBoundingClientRect().bottom > bolder.getBoundingClientRect().top) return 'expected two stacked level actions'
-        const pick = m.querySelector('[data-send]'), more = m.querySelector('[data-request-extra=more]')
-        if (!pick || !more || pick.offsetWidth < m.clientWidth - 20 || more.getBoundingClientRect().top < pick.getBoundingClientRect().bottom) return 'expected a full-width pick above requests'
+        const pick = m.querySelector('[data-send]').getBoundingClientRect()
+        const builds = m.querySelectorAll('[data-request-extra=build]')
+        if (builds.length !== 1) return 'expected one build button'
+        const build = builds[0].getBoundingClientRect()
+        if (pick.top !== build.top || pick.width !== build.width || pick.height !== build.height ||
+            ('${lang}' === 'he' ? build.right > pick.left : pick.right > build.left)) return 'expected equal pick and build buttons in reading order'
+        if (m.querySelector('[data-request-extra=more]').getBoundingClientRect().top < pick.bottom) return 'expected more below pick'
         for (const [id, actions] of [['tree', ['ctx-select', 'ctx-aside']], ['share', ['ctx-share-link', 'ctx-share']]]) {
           const button = m.querySelector('[data-group=' + id + ']')
           if (!button) return 'missing group ' + id
@@ -226,6 +231,13 @@ export async function contextMenuChecks({ proto, app, local, openPage, fail }) {
       if (!await desktop.run(`document.querySelector('[data-context-menu] [data-pick-note]')?.textContent === 'Keep the chart' && document.activeElement.dataset.requestExtra === 'more'`)) {
         fail(`variant menu (${lang}): going back lost the draft or keyboard focus`)
       }
+      await desktop.run(`document.querySelector('[data-context-menu] [data-send]').focus()`)
+      await desktop.key(lang === 'he' ? 'ArrowLeft' : 'ArrowRight')
+      if (!await desktop.run(`document.activeElement.dataset.requestExtra === 'build'`)) fail(`variant menu (${lang}): arrow did not reach Build`)
+      await desktop.enter()
+      if (!await desktop.run(`document.activeElement.isContentEditable && !document.activeElement.textContent && !document.querySelector('[data-context-menu] [data-send]')`)) fail(`variant menu (${lang}): Build did not open a fresh note`)
+      await desktop.key('Escape')
+      if (!await desktop.run(`document.querySelector('[data-context-menu] [data-pick-note]')?.textContent === 'Keep the chart' && document.activeElement.dataset.requestExtra === 'build'`)) fail(`variant menu (${lang}): Build lost the pick draft or focus`)
     } finally { desktop.close() }
 
     // At the phone breakpoint the docked tree can leave less than a menu's width on the stage.
