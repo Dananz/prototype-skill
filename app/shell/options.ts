@@ -87,6 +87,34 @@ export function spotAt(host: Element | null | undefined, el: Element | null): Sp
   return spotsOf(host).find(s => s.els.includes(m)) ?? null
 }
 
+// A choice can replace its own element, or a simulated screen can hide it. Remember only
+// which controls offered design choices on this mount, never a detached node or an old value.
+// Older prototypes also have unmarked simulation controls without a previewOnly flag.
+const markedTweaks = new WeakMap<Element, Set<string>>()
+
+/** Send and Original follow the control. Dots, panels and round steps still need a visible spot. */
+export function choiceSpotsOf(host: Element): Spot[] {
+  const spots = spotsOf(host)
+  const fields = tweaks.of(host)
+  if (!fields.length) return spots
+  let known = markedTweaks.get(host)
+  if (!known) markedTweaks.set(host, known = new Set())
+  const here = new Set<string>()
+  for (const sp of spots) for (const f of sp.facets) if (f.from === 'tweak') {
+    known.add(f.id)
+    here.add(f.id)
+  }
+  for (const tw of fields) {
+    if (here.has(tw.id)) continue
+    if (tw.previewOnly) { known.delete(tw.id); continue }
+    const design = tw.previewOnly === false || tw.settled || known.has(tw.id)
+    if (!design) continue
+    const f = tweakFacet(tw)
+    if (f) spots.push({ key: f.key, label: f.label, facets: [f], els: [] })
+  }
+  return spots
+}
+
 // ---------- what each facet shows ----------
 // A choice put back after something showed for now reaches the control's value only once the
 // design renders again: until then the control still reports what showed, so it is read from here.
@@ -147,7 +175,7 @@ const put = (host: Element, id: string, v: Value) => {
 /** Shows on the design what should show now for every facet of host. */
 function sync(host: Element) {
   const all = new Map<string, Facet>()
-  for (const s of spotsOf(host)) for (const f of s.facets) all.set(f.key, f)
+  for (const s of choiceSpotsOf(host)) for (const f of s.facets) all.set(f.key, f)
   const kept = state.kept.get(host)
   // A facet shown for now whose element went (a hot reload): its choice goes back all the same.
   for (const [key, v] of kept ?? []) if (!all.has(key)) { kept!.delete(key); settle(host, key, v); put(host, key.slice(6), v) }

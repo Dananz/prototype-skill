@@ -15,7 +15,7 @@ import { Drawer } from '@base-ui/react/drawer'
 import { rtl, t, tn } from '../i18n'
 import { copy } from '../copy'
 import { tweaks } from '../tweaks'
-import { options, spotsOf, chosen, isChanged, nameOf, choiceOf, idsOf, MARKED, type Facet, type Spot } from '../options'
+import { options, spotsOf, choiceSpotsOf, chosen, isChanged, nameOf, choiceOf, idsOf, MARKED, type Facet, type Spot } from '../options'
 import { listen } from '../quiet'
 import { dismissPreviewDrawer, revealDrawerTarget } from '../preview-drawers'
 import { useAgentName, useCtx, type Host } from './ctx'
@@ -194,7 +194,7 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
       const st = stage()
       if (!st) return []
       const sent = get().rec.sent, phase = act.phase()
-      return spotsOf(st).flatMap(sp => sp.facets.filter(f => isChanged(st, f)).flatMap(f => {
+      return choiceSpotsOf(st).flatMap(sp => sp.facets.filter(f => isChanged(st, f)).flatMap(f => {
         const was = phase !== 'idle' ? sent?.items.find(i => i.facet === f.key) : undefined
         return was && was.choice === nameOf(st, f) ? [] : [{ spot: sp, facet: f }]
       }))
@@ -982,7 +982,7 @@ export function OptionsLayer() {
         const c = store.get()
         if (optStore.get().open ? (optAct.close(), true) : framed && !c.sheet && !c.island && !c.active && roundAct.escape()) { e.preventDefault(); e.stopImmediatePropagation(); return }
       }
-      if (back(e) && !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e) && spotsOf(st).some(sp => sp.facets.some(f => isChanged(st, f)))) { e.preventDefault(); options.compare(st, true) }
+      if (back(e) && !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e) && choiceSpotsOf(st).some(sp => sp.facets.some(f => isChanged(st, f)))) { e.preventDefault(); options.compare(st, true) }
     }
     // By the key's place as well as its character: on a keyboard in another language \\ types something else.
     const back = (e: KeyboardEvent) => e.code === 'Backslash' || e.key === '\\'
@@ -1361,21 +1361,25 @@ export function OptionsTray({ phone = false }: { phone?: boolean }) {
   const pending = roundCard(roundAct) ? [] : optAct.pending()
   const asks = s.rec.asks.filter(a => !a.seen)
   if (!pending.length && phase === 'idle' && !asks.length) return null
-  const spots = spotsOf(st)
-  const changedSpots = spots.filter(sp => pending.some(p => p.spot.key === sp.key))
+  const changedSpots = [...new Set(pending.map(p => p.spot))]
   const h = phone ? 'h-8 text-[12px]' : 'h-7 text-[12px]'
   const row = `flex items-center gap-1 px-2 ${phone ? 'overflow-x-auto py-2 [scrollbar-width:none]' : 'flex-wrap py-1.5'}`
-  const compact = !phone && pending.length > 0 && pending.every(p => !optAct.visible(p.spot))
+  const compact = !phone && changedSpots.every(sp => sp.els.length && !optAct.visible(sp))
   const actions = <><HoldOriginal big={phone} compact={phone} /><SendButton n={pending.length} sending={s.sending} phone={phone} onSend={() => void optAct.send()} /></>
   const changes = changedSpots.map(sp => {
     const swatch = swatchOf(st, sp)
+    const rowClass = `flex w-full items-center gap-2 rounded-lg px-2 text-start ${phone ? 'h-10 text-[13px]' : 'h-8 text-[12px]'}`
+    const detail = <>
+      <span className="min-w-0 flex-1 truncate text-zinc-500 dark:text-zinc-400"><bdi>{sp.label}</bdi></span>
+      {swatch && <span className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15" style={{ background: swatch }} />}
+      <span className="max-w-[55%] shrink-0 truncate font-semibold"><bdi>{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</bdi></span>
+    </>
+    if (!sp.els.length) return <li key={sp.key} className={rowClass}>{detail}</li>
     return (
       <li key={sp.key}>
         <button type="button" data-options-chip={sp.key} onClick={() => optAct.open(sp.key, Math.max(0, sp.facets.findIndex(f => isChanged(st, f))))}
-          className={`flex w-full items-center gap-2 rounded-lg px-2 text-start hover:bg-zinc-900/[.05] active:bg-zinc-900/[.05] dark:hover:bg-white/[.07] dark:active:bg-white/[.07] ${phone ? 'h-10 text-[13px]' : 'h-8 text-[12px]'}`}>
-          <span className="min-w-0 flex-1 truncate text-zinc-500 dark:text-zinc-400"><bdi>{sp.label}</bdi></span>
-          {swatch && <span className="size-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/15" style={{ background: swatch }} />}
-          <span className="max-w-[55%] shrink-0 truncate font-semibold"><bdi>{sp.facets.filter(f => isChanged(st, f)).map(f => nameOf(st, f)).join(' · ')}</bdi></span>
+          className={`${rowClass} hover:bg-zinc-900/[.05] active:bg-zinc-900/[.05] dark:hover:bg-white/[.07] dark:active:bg-white/[.07]`}>
+          {detail}
           <Icon name="right" className="size-3.5 shrink-0 text-zinc-400" />
         </button>
       </li>
