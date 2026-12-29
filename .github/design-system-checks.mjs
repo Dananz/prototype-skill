@@ -193,6 +193,27 @@ test('a theme brings the tokens and leaves the page around the designs alone', (
   assert.equal(notes.length, 4, notes.join('\n'))
 })
 
+test('numeric spacing keeps the Tailwind scale outside a design, including inline tokens', () => {
+  const dir = project({ 'theme.css': `
+@theme { --spacing-8: 11px; --spacing-1_5: 3px; --spacing-card: 19px; }
+@theme inline { --spacing-12: var(--tall); }
+:root { --tall: 17px; --spacing-4: 9px; }
+.dark { --spacing-8: 13px; }
+` })
+  const { css, hasBase } = themeCss({ project: dir, files: ['theme.css'], dir, cls: 'app', defaults: new Set(['--spacing']) })
+  const [page, design] = css.split('@layer base')
+  assert.ok(hasBase)
+  assert.match(page, /--spacing-card: 19px;/)
+  assert.ok(page.includes('--spacing-1_5: calc(var(--spacing) * 1.5);'))
+  assert.match(design, /--spacing-1_5: 3px;/)
+  for (const n of [8, 12]) assert.ok(page.includes(`--spacing-${n}: calc(var(--spacing) * ${n});`))
+  assert.doesNotMatch(page, /--spacing-\d+: (?:\d|var)/)
+  assert.match(design, /--spacing-8: 11px;/)
+  assert.match(design, /--spacing-12: var\(--tall\);/)
+  assert.match(design, /--spacing-4: 9px;/)
+  assert.match(design, /\.dark :where\(\.app, .*--spacing-8: 13px;/)
+})
+
 test('what can\'t run in a prototype is read off a component\'s imports', () => {
   assert.deepEqual(runsElsewhere("'use client'\nimport Link from 'next/link'\nimport type { X } from 'next/types'\nimport { type Y, type Z } from 'next/navigation'\n// import fs from 'fs'\nconst x = 1 // copied from 'next/image'\nexport const Help = () => <span>Switch from 'http' to 'https'</span>"), ['needs the Next.js runtime (next/link)'])
   assert.deepEqual(runsElsewhere("import { View } from 'react-native'"), ['needs React Native (react-native)'])
