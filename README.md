@@ -168,9 +168,28 @@ the same conversation.** Without T3 Connect, and in Claude Code anywhere else, C
 with a background wait instead. The skill tells the agent to connect this when starting the app. Other hosts need background wakeups. Otherwise comments stay
 saved until the next turn; send the agent "check the prototype comments" to pick them up.
 
+## Rules that stay with the design
+
+Tell your agent once in chat or in a comment on your local prototype. The agent saves
+clear ongoing instructions and confirms what it saved. One-off changes stay in the history.
+
+| You say | What happens |
+| --- | --- |
+| “Animate every element that enters or leaves this prototype.” | **Always** applies to every variant, including new ones. The agent checks the next feature against it. |
+| “When we build #2 on iOS, use a native sheet.” | **Build only** goes on #2’s implementation checklist. The web preview stays as it is. |
+
+Open **Decide**, then **Rules** (on a phone, **Pick**, then **Rules**). Add, edit, move or
+delete instructions for the whole project, one prototype or just the current variant.
+Saving here updates future work. Send a comment to request a change to the screen now.
+
+[Rules](references/rules.md) live in local Markdown files under
+`.prototypes/_project/.proto/rules/`. They survive new conversations in this checkout.
+Share links and standalone exports leave the rule files out. A decision brief includes
+the rules for the pick, so review it before sharing the brief itself.
+
 ## Features
 
-- **Live variants:** one app and link per conversation, with placeholders that fill in as the agent writes. Changes appear without a reload.
+- **Live variants:** one app per project, with links to each prototype and placeholders that fill in as the agent writes. Changes appear without a reload.
 - **Your product first:** variant A, "Current", matches today's screen using its real assets, tokens and sizes. Other variants start from it. Supports React and Vue, including Hebrew and Arabic layouts.
 - **Your real components:** a prototype in an existing product imports its actual dropdown, button or dialog, with its tokens, and remembers it in a DESIGN.md. The file stays on your machine until you agree to share it with your team.
 - **Design kits:** matched screens, tokens and shared chrome are saved for later sessions. The agent checks whether the real product has changed before reusing them.
@@ -207,9 +226,9 @@ Prototype uses **frontend-design** for new directions and offers **Unslop** as a
 
 ## How it works
 
-Apps live in `<project>/.prototypes/<session>/`, git-ignored, and leave your product files
-untouched. An app stops after 6 hours with nothing open and restarts on the same link.
-Sessions untouched for 14 days are deleted unless you keep them.
+Conversations share one git-ignored app in `<project>/.prototypes/_project/`. The server
+stops after 6 hours with nothing open and restarts on the same link. The project app and
+its rules stay on disk until removed.
 
 <details>
 <summary>CLI, session identity and agent recovery</summary>

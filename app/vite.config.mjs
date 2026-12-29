@@ -63,8 +63,8 @@ export default defineConfig(async ({ mode }) => ({
     // /private/tmp) is allowed by both names.
     fs: {
       allow: [...new Set([session.project, real(session.project), projectRoot, real(projectRoot), join(homedir(), '.prototypes', '_cache')])],
-      // Keep Vite's default sensitive-file exclusions and the server-only wakeup credentials (one per conversation).
-      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.proto/inbox/listener.json*', '**/.proto/inbox/listeners/**'],
+      // Keep Vite's default exclusions, wakeup credentials, local rules and the briefs that quote them off static routes.
+      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.proto/inbox/listener.json*', '**/.proto/inbox/listeners/**', '**/.proto/rules/**', '**/.proto/decisions/**'],
     },
     // The server's own log and pid live in .proto/; changes there are not edits.
     watch: { ignored: ['**/.proto/**'] },

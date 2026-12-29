@@ -11,7 +11,14 @@ When implementing the winner from chat or the page's Build action, read
 proto handoff <slug>/<letter>
 ```
 
-It lists everything the variant has, each with its file and line: its files, states, marked
+Start with **Standing rules** and **Build only** on that route's checklist, including any
+plugged-in variants. Apply each note to its named target. For example, build a native iOS
+picker when requested even if the prototype used a web menu. Verify the intended behavior and
+explain intentional platform differences in the comparison. Leave notes for other platforms
+saved and identify them as deferred. The current user request and explicit platform choices
+take precedence over copying a web implementation detail.
+
+The checklist gives file and line references for the variant's files, states, marked
 elements, motion, materials, interactions, assets, copy, copy options (the build ships each line's
 first option as plain copy, without the options or the picker) and where its Try it list and
 `useMotion` call are. A build loses what nobody listed (a drag's tilt, the shade behind a sheet, a

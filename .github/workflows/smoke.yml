@@ -62,8 +62,8 @@ jobs:
         run: node --test .github/share-me-unit-checks.mjs
       - name: Fork unit checks
         run: node --test .github/fork-unit-checks.mjs .github/share-where-unit-checks.mjs
-      - name: History, combine and brief checks
-        run: node --test .github/decision-unit-checks.mjs
+      - name: History, decision brief and persistent rules
+        run: node --test .github/decision-unit-checks.mjs .github/rules-unit-checks.mjs
       - name: File-based variant picks
         run: node --test .github/pick-file-variants-checks.mjs
       - name: Self-update
