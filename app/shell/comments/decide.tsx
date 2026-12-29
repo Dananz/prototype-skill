@@ -16,6 +16,7 @@ import { usePointerPlace, type Beside } from './menu'
 import { useVariantSubmenu } from './variant-submenu'
 import { rtl, t } from '../i18n'
 import { post } from '../transport'
+import { Rules } from './rules'
 import { BriefView } from './brief-view'
 import { isSendKey, sendKeyLabel } from './enter-sends'
 
@@ -71,7 +72,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   const [ask, setAsk] = useState<Ask | null>(null)
   // Opening an agent request must not reuse or erase an unfinished reason for picking.
   const reason = useTagField({ noElements: sheet, about: subject })
-  const returnTo = useRef<Ask | 'brief' | null>(null)
+  const returnTo = useRef<Ask | 'brief' | 'rules' | null>(null)
   const field = useTagField({ noElements: sheet, about: subject })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -98,7 +99,9 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
 
   // The prototype's decision brief, made by the server when asked (app/brief.mjs), shown in place.
   const [paper, setPaper] = useState<{ markdown: string; file: string } | 'loading' | null>(null)
-  const sub = useVariantSubmenu(sheet, !!(paper || ask || said))
+  const [rules, setRules] = useState(false)
+  const openRules = () => { returnTo.current = 'rules'; setRules(true) }
+  const sub = useVariantSubmenu(sheet, !!(paper || ask || said || rules))
   const { menu } = sub
   const [copied, setCopied] = useState(false)
   const [linked, setLinked] = useState(false)
@@ -137,17 +140,18 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
   }, [said]) // eslint-disable-line react-hooks/exhaustive-deps
   // Context menus start on Comment. From Decide the note takes focus, so P then Mod+Enter picks.
   useLayoutEffect(() => {
-    if (!ask && !said && !paper) {
+    if (!ask && !said && !paper && !rules) {
       const from = returnTo.current
       returnTo.current = null
       if (sheet && !from) return
-      const target = from === 'brief' ? '[data-brief-open]'
+      const target = from === 'rules' ? '[data-rules-open]'
+        : from === 'brief' ? '[data-brief-open]'
         : from === 'pick' ? '[data-pick-note]'
         : from ? `[data-request-extra="${from}"]`
         : '[data-shoot=ctx-comment-el], [data-shoot=vm-comment], [contenteditable=true], [data-undo-pick]'
       menu.current?.querySelector<HTMLElement>(target)?.focus({ preventScroll: !from })
     }
-  }, [sheet, ask, said, paper])
+  }, [sheet, ask, said, paper, rules])
   // Asked for a note, the cursor goes in its box.
   useLayoutEffect(() => { if (ask && !(sheet && tiles)) field.focus() }, [ask]) // eslint-disable-line react-hooks/exhaustive-deps
   // Enter on a button activates that button, even with the Enter-to-send preference.
@@ -185,6 +189,8 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
       <p className="mt-1.5 ps-7 text-xs text-zinc-500">{listening ? t('Sent to {agent}.', { agent }) : t('It waits until {agent} listens, on its next turn.', { agent })}</p>
     </div>
   )
+
+  if (rules) return <Rules subject={subject} sheet={sheet} back={() => setRules(false)} />
 
   if (paper) return (
     <div data-brief className={sheet ? 'px-1' : 'p-2'} onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPaper(null) } }}>
@@ -293,10 +299,15 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
     {polish.warning && <p className="px-2 pb-1 text-xs text-zinc-500">{polish.warning}</p>}
     {sketchRow}
   </>
-  const brief = <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
-    onClick={() => void openBrief()} className={extra}>
-    <Icon name="list-checks" /><span className="flex-1">{t('Decision brief')}</span>
-  </button>
+  const documents = <>
+    <button role={sheet ? undefined : 'menuitem'} data-rules-open disabled={busy} onClick={openRules} className={extra}>
+      <Icon name="notebook" /><span className="flex-1">{t('Rules')}</span>
+    </button>
+    <button role={sheet ? undefined : 'menuitem'} data-brief-open disabled={busy}
+      onClick={() => void openBrief()} className={extra}>
+      <Icon name="list-checks" /><span className="flex-1">{t('Decision brief')}</span>
+    </button>
+  </>
   const askTitle = t('Ask {agent}', { agent })
   const trigger = (id: string, label: string, icon: string) => (
     <button key={id} role={sheet ? undefined : 'menuitem'} data-group={id}
@@ -332,12 +343,12 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
         {oops}
       </> : group && <>
         <Commands items={group.items} onDone={onDone} />
-        {group.id === 'view' && <div className="mt-1 border-t border-black/[.06] pt-1 dark:border-white/10">{brief}</div>}
+        {group.id === 'view' && <div className="mt-1 border-t border-black/[.06] pt-1 dark:border-white/10">{documents}</div>}
       </>}
     </div>
   )
   const groups = commands?.groups.map(({ id, label, icon, items }) => {
-    if (!items.length) return id === 'view' ? <div key={id}>{brief}</div> : null
+    if (!items.length) return id === 'view' ? <div key={id}>{documents}</div> : null
     if (items.length === 1 && id !== 'view') return <Commands key={id} items={items} onDone={onDone} />
     return trigger(id, label, icon)
   })
@@ -435,6 +446,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
           <div className="mt-2">{cards(mainTools, true)}</div>
           <div className="mt-1 flex flex-wrap justify-between">
             <button data-tile="link" onClick={() => { tiles.onLink(); setLinked(true); window.setTimeout(() => setLinked(false), 1600) }} className={quiet}><Icon name={linked ? 'check' : 'link-simple'} />{linked ? t('Copied') : t('Copy link')}</button>
+            <button data-tile="rules" data-rules-open onClick={openRules} disabled={busy} className={quiet}><Icon name="notebook" />{t('Rules')}</button>
             <button data-tile="brief" data-brief-open onClick={() => void openBrief()} disabled={busy} className={quiet}><Icon name="list-checks" />{t('Decision brief')}</button>
             {tiles.onSelect && <button data-tile="select" onClick={() => { tiles.onSelect!(); onDone?.() }} className={quiet}><Icon name="check-simple" />{t('Select in tree')}</button>}
           </div>
@@ -449,7 +461,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
         <p className="flex min-w-0 items-center gap-1.5 px-1 pb-2 text-xs text-zinc-500"><b className="font-semibold text-zinc-700 dark:text-zinc-200">{v}</b><span dir="auto" className="truncate">{subject.name}</span></p>
         {pick}{addReason}
         {primary}
-        {brief}
+        {documents}
         {oops}
       </>}
     </div>
@@ -478,7 +490,7 @@ export function Decide({ subject, sheet = false, onDone, commands, tiles }: { su
         </div>
         {!agentPanel && oops}
         {primary}
-        <div className="mt-1 border-t border-black/[.07] pt-1 dark:border-white/10">{groups ?? brief}</div>
+        <div className="mt-1 border-t border-black/[.07] pt-1 dark:border-white/10">{groups ?? documents}</div>
       </>}
       {submenu()}
     </div>

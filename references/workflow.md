@@ -3,7 +3,7 @@
 ## When the user chooses (`proto pick`)
 
 - When the user picks in chat ("go with #3", "build #29"), run `proto pick <slug> <number>` first without asking (`--off` undoes). Picking also makes that variant the working variant.
-- **Build-into parent (`--next`):** When a picked prototype was nested with `--next`, `proto pick` / the inbox line prints `build it into <parent>, then …`. Run `proto work <parent> --ask "…"`, update the parent to draw the chosen design (keep its name, update `about`), repeat up the chain until a parent explores a different question, shoot what changed, and reply `--done`.
+- **Build-into parent (`--next`):** When a picked prototype was nested with `--next`, `proto pick` / the inbox line prints `build it into <parent>, then …`. Run `proto work <parent> --ask "…"`, update the parent to draw the chosen design (keep its name, update `about`), repeat up the chain until a parent explores a different question, check `proto rules <slug>/<number>` on the chosen child and carry its new applicable rules and Build only notes to each variant actually replaced (see [Rules](rules.md)), shoot what changed, and reply `--done`.
 - **Favorites:** `proto fav` lists starred variants; `proto fav <slug>/12 <slug>/40` (`--off` unstars). Follow-ups on favorites start from that list.
 - **Decision brief:** `proto brief <slug>` prints the summary (ask, pick, directions, changes, open comments) from `.proto/decisions/<slug>.md`.
 

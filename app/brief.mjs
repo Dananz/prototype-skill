@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { versionsOf } from './history.mjs'
+import { phases, ruleLines, rulesFor } from './rules.mjs'
 import { numberOf } from './numbers.mjs'
 
 const readJson = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return fallback } }
@@ -70,6 +71,12 @@ export function brief(app, slug) {
     if (meta.about?.[pick]) out.push(`What it is: ${line(meta.about[pick])}`, '')
     out.push(pickNote ? `Why, in the user's words: ${quote(pickNote)}` : '_No reason was given with the pick._', '')
   } else out.push('_Nothing is picked yet._ Pick a variant in the page (Decide) or say it in chat, then make this brief again.', '')
+
+  const rules = rulesFor(app, [pick ? slug + '/' + pick : slug])
+  for (const [when, title] of Object.entries(phases)) {
+    const lines = ruleLines(rules, when)
+    if (lines.length) out.push('## ' + title, '', ...lines.map(x => '- ' + x), '')
+  }
 
   const rest = ids.filter(id => id !== pick)
   if (rest.length) {

@@ -41,6 +41,7 @@ import { hostLabelChecks } from './host-label-checks.mjs'
 import { listenerChecks, continuousListenerChecks, continuousRuntimeChecks } from './listener-checks.mjs'
 import { intakeChecks } from './intake-checks.mjs'
 import { pickNoteChecks } from './pick-note-checks.mjs'
+import { rulesChecks } from './rules-checks.mjs'
 import { decisionChecks } from './decision-checks.mjs'
 import { commentReplyThreadChecks } from './comment-reply-thread-checks.mjs'
 import { contextMenuChecks } from './context-menu-checks.mjs'
@@ -623,6 +624,13 @@ if (process.argv.includes('--share-link-only')) {
   console.log('OK: focused share link checks')
   process.exit(0)
 }
+if (process.argv.includes('--rules-only')) {
+  await rulesChecks({ proto, app, local, openPage, keepShots, before: process.argv.includes('--before') })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  console.log('OK: focused rules checks')
+  process.exit(0)
+}
 if (process.argv.includes('--decisions-only')) {
   await decisionChecks({ proto, app, local, openPage, fail, keepShots })
   proto(['rm', '--all'])
@@ -698,6 +706,7 @@ await keyboardColumnsChecks({ proto, app, local, openPage, fail, keepShots })
 await stateKeysChecks({ proto, app, local, openPage, fail })
 await slotChecks({ proto, app, local, openPage, fail })
 await decisionChecks({ proto, app, local, openPage, fail, keepShots })
+await rulesChecks({ proto, app, local, openPage, keepShots })
 await middleDragChecks({ proto, app, local, openPage, fail })
 await commentRegionOffChecks({ proto, app, local, openPage, fail })
 await commentRegionTagChecks({ proto, app, openPage, fail })

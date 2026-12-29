@@ -41,6 +41,8 @@
 //   proto built <slug>/<letter> [Name=src/ui/Name.tsx …] [--app <folder>]   finish a verified Build and register its real components
 //   proto handoff <slug>/<letter>   a checklist of what that variant has, for building it into the codebase
 //   proto handoff --design <id> [--screens a,b]   building a design's screens (or the ones named), their links as navigation
+//   proto rules <slug>[/<number>] | --project-default   show standing rules and build notes
+//             --always "…" | --build "…"   save one line, optionally --replace "old line" or --remove
 //   proto brief <slug>   the decision brief: the ask, the pick and why, the other directions, the changes
 //             asked on the pick and every comment with its answer (.proto/decisions/<slug>.md)
 //   proto snap <slug>[/<letter>]… [--width 672]   static HTML snapshots for a shared document
@@ -147,6 +149,7 @@ import { idOf, letterOf, numberOf, VARIANT_EXTENSIONS } from '../app/numbers.mjs
 import { linksIn } from '../app/links.mjs'
 import { designFile, designIds, designOf, designText, entryOf, freeId, readDesign } from './design.mjs'
 import { snapshot, versionLabel, versionsOf } from '../app/history.mjs'
+import { PROJECT, phases, changeRule, checkScope, ruleFile, ruleLines, rulesFor, scopeLabel } from '../app/rules.mjs'
 import { writeBrief } from '../app/brief.mjs'
 const reportShared = (dir, comments, status) => comments?.some(c => c?.from?.share)
   ? import('../app/share/owner.mjs').then(m => m.report(dir, comments, status)).catch(() => null)
@@ -190,7 +193,7 @@ const flags = {}
 const args = []
 // Flags that are only on or off never take the next word, so `add --from-picks mix` or
 // `pick --off hero` still reads the slug as the slug.
-const SWITCHES = new Set(['project-default', 'existing', 'new-product', 'from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet', 'copied'])
+const SWITCHES = new Set(['remove', 'project-default', 'existing', 'new-product', 'from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet', 'copied'])
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) { args.push(a); continue }
@@ -567,6 +570,8 @@ async function up() {
   if (langFlag() && langFlag() !== (s.lang ?? 'en')) s = patchSession(dir, { lang: langFlag() })
   // The conversation that last started the app: Settings' restart message names it.
   if (s.conversation !== sessionId()) s = patchSession(dir, { conversation: sessionId() })
+  const active = myWork(s)
+  printRules(dir, [active ? `${active.proto}/${active.variant}` : PROJECT])
   // --no-serve: the app and the registry only, no install, server or tailnet (the CLI checks).
   if (flags['no-serve']) { scheduleMaintenance(); return console.log(`dir ${dir}`) }
   if (!existsSync(join(dir, 'node_modules', 'vite')) || depsMoved) install(dir)
@@ -888,6 +893,7 @@ function addFiles() {
   if (kit.slot && typeof meta.from === 'string' && meta.from.includes('/') && !meta.slot && !meta.referenceOnly) console.log(`assignment needed: if these variants replace part of ${meta.from}, wrap that element in <Slot> and connect ${slug} with --from ${meta.from} --slot <id> before presenting them. Use --reference-only only for a separate design that uses the parent as a reference.`)
   if (isNew && cmd !== 'audio') for (const line of system.designLines(projectRoot())) console.log(line)
   if (flags.fonts) { console.log(''); fonts(!!flags.hebrew || s.lang === 'he') }
+  printRules(dir, Object.keys(added).length ? Object.keys(added).map(id => slug + '/' + id) : [slug])
   // Last, where a long chained output can't bury it: agents held the link back until the build was over.
   if (s.url) {
     if (isNew) console.log('\nSEND THIS LINK NOW, before any other work, in a message the user sees mid-turn (T3 Code: send_to_user):')
@@ -1019,6 +1025,7 @@ async function done() {
   if (!args.length) die('which variant? proto done <slug>/<letter> (or <slug> for all of its variants)')
   creativity.checkLevels(projectRoot(), dir, args, readMeta)
   const ended = endBuilding(dir, args)
+  printRules(dir, args, { allVariants: true })
   // One line: agents read this command's output through `tail -1`.
   const { closed, pending, shared } = locked(dir, () => closeWaiting(dir))
   await reportShared(dir, shared, 'done')
@@ -1157,6 +1164,7 @@ function pick() {
   const back = flags.off || isCurrent(meta.variants?.[letter])
   console.log((flags.off ? `${slug}: no pick` : `${slug}: picked ${shown(id)} · ${meta.variants[id]}`) + (plugged ? ` · ${back ? 'original back in' : 'plugged into'} ${plugged.where}` : '') + (parents.length ? ` · also picked ${parents.join(', ')}` : ''))
   if (!flags.off) {
+    printRules(dir, [slug + '/' + id])
     const pending = assignmentNeeded(dir, slug, id) || buildUpNeeded(dir, slug, id)
     if (pending) console.log(pending)
   }
@@ -1371,9 +1379,11 @@ function work() {
     return console.log('no working variant')
   }
   const w = myWork(s)
+  if (!args[0] && w) printRules(dir, [w.proto + '/' + w.variant])
   if (!args[0]) return console.log(w ? `working on ${routeShown(`${w.proto}/${w.variant}`)}` : 'no working variant')
   const t = target(dir, args[0])
   setWork(dir, t, typeof flags.ask === 'string' ? flags.ask.trim() : '')
+  printRules(dir, [t.proto + '/' + t.variant])
   console.log(`working on ${routeShown(`${t.proto}/${t.variant}`)} · ${t.name}`)
 }
 
@@ -1390,7 +1400,52 @@ function ask() {
   keepVersion(dir, t, texts, at)
   patchSession(dir, now => ({ asks: { ...now.asks, [key]: [...(now.asks?.[key] || []), ...texts.map(text => ({ at, text }))] } }))
   const n = versionsOf(dir, t.proto, t.variant).length
+  printRules(dir, [key])
   console.log(`${key}: ${(s.asks?.[key]?.length || 0) + texts.length} asks${n ? ` · ${n} earlier version${n === 1 ? '' : 's'} kept (proto history ${key})` : ''}`)
+}
+
+// Keep build-only text out of ordinary edits. A bad manual edit must not lose an
+// already taken batch or hide the direct link at the end of add.
+function printRules(dir, routes, { build = false, allVariants = false } = {}) {
+  if (!routes.length) return
+  try {
+    const rules = rulesFor(dir, routes, { allVariants })
+    for (const when of build ? ['always', 'build'] : ['always']) {
+      const lines = ruleLines(rules, when)
+      if (!lines.length) continue
+      const targets = [...new Set(routes)].map(r => r === PROJECT ? scopeLabel(r) : r).join(', ')
+      console.log((when === 'always' ? 'Standing rules' : 'Build only') + ' (' + targets + '):\n' + lines.map(x => '  - ' + x).join('\n'))
+    }
+  } catch (e) { console.error('proto: check the rules before continuing: ' + e.message) }
+}
+
+function rulesCmd() {
+  const dir = sessionDir()
+  need(dir)
+  const projectWide = flags['project-default'] === true
+  const scope = projectWide ? PROJECT : args[0]
+  if (projectWide ? args.length : flags['project-default'] !== undefined || args.length !== 1 || scope === PROJECT) die('proto rules <slug>[/<number>] or proto rules --project-default')
+  if (flags.remove !== undefined && flags.remove !== true) die('--remove takes no value')
+  const selected = ['always', 'build'].filter(k => flags[k] !== undefined)
+  if (selected.length > 1 || ((flags.remove || flags.replace !== undefined) && !selected.length) || (flags.remove && flags.replace !== undefined)) die('Choose --always or --build, with an optional --remove or --replace "old text".')
+  try {
+    checkScope(dir, scope)
+    if (selected.length) {
+      const when = selected[0], rule = { scope, when, text: flags[when] }
+      const before = flags.remove ? rule : flags.replace !== undefined ? { ...rule, text: flags.replace } : undefined
+      locked(dir, () => changeRule(dir, [scope], { before, after: flags.remove ? undefined : rule }, (file, text) => writeWhole(file, text, scratchOf(dir))))
+      console.log(`${flags.remove ? 'Removed' : 'Saved'} [${scopeLabel(scope)}] ${phases[when]}: ${rule.text.trim()}`)
+    } else {
+      const rules = rulesFor(dir, [scope])
+      if (!rules.length) console.log('No rules for ' + scopeLabel(scope))
+      for (const [when, title] of Object.entries(phases)) {
+        const lines = ruleLines(rules, when)
+        if (lines.length) console.log('## ' + title + '\n' + lines.map(x => '- ' + x).join('\n'))
+      }
+    }
+    const file = ruleFile(dir, scope)
+    if (existsSync(file)) console.log('Rules file: ' + file)
+  } catch (e) { die(e.message) }
 }
 
 // proto brief <slug>: the prototype's decision brief (app/brief.mjs), for the team and for whoever
@@ -1400,7 +1455,8 @@ function briefCmd() {
   need(dir)
   const slug = String(args[0] || '').split('/')[0]
   if (!slug) die('which prototype? proto brief <slug>')
-  const made = writeBrief(dir, slug)
+  let made
+  try { made = writeBrief(dir, slug) } catch (e) { die(e.message) }
   if (!made) die(`no prototype "${slug}" here`)
   console.log(made.markdown)
   console.log(`(kept at ${made.file}${made.picked ? '' : '; nothing is picked yet'}${made.open ? `; ${made.open} comment${made.open === 1 ? '' : 's'} still open` : ''})`)
@@ -1471,7 +1527,7 @@ async function rmMine() {
     if (m?.session !== sid) continue
     // Made here, but another conversation joined it and works on it now: its work stays.
     if (ownerOf(m) !== sid) { kept.push(`${slug} (${ownerOf(m)} works on it now)`); continue }
-    for (const p of [join(root, slug), join(dir, 'src', 'history', slug), join(dir, '.proto', 'ref', slug), join(dir, '.proto', 'briefs', `${slug}.json`), join(dir, '.proto', 'decisions', `${slug}.md`)]) rmSync(p, { recursive: true, force: true })
+    for (const p of [join(root, slug), join(dir, 'src', 'history', slug), join(dir, '.proto', 'ref', slug), dirname(ruleFile(dir, slug)), join(dir, '.proto', 'briefs', `${slug}.json`), join(dir, '.proto', 'decisions', `${slug}.md`)]) rmSync(p, { recursive: true, force: true })
     gone.push(slug)
   }
   const ours = k => gone.includes(String(k).split('/')[0])
@@ -2178,6 +2234,11 @@ function handoff() {
   if (meta.picked) out.push(meta.picked === t.variant ? `- The user picked ${t.variant}` : `- The user picked ${meta.picked}, not ${t.variant}`)
   const section = (title, list) => { if (list.length) out.push('', `## ${title}`, ...list.map(x => `- [ ] ${x}`)) }
 
+  let rules
+  try { rules = rulesFor(dir, [t.proto + '/' + t.variant, ...slots.map(x => x.use)]) }
+  catch (e) { die(e.message) }
+  section('Standing rules', ruleLines(rules, 'always'))
+  section('Build only', ruleLines(rules, 'build'))
   section('Files', files.map(x => `${x.file}${x.via ? ` (plugged into ${rel(x.by)} by slot ${x.via})` : x.by ? ` (imported by ${rel(x.by)})` : ''}`))
   section('Slots', slots.map(x => `${x.id} in ${rel(x.in)} is ${x.use} (${rel(x.file)}), not the markup written there: build the plugged-in design in its place`))
   // The states this variant has, with its own note where it has one, else the first variant's.
@@ -2580,6 +2641,10 @@ function printBatch(dir, b) {
       : `   with @${i + 1}: ${t.source ? `${t.source.proto}/${t.source.variant}${t.source.state ? `/${t.source.state}` : ''} · ` : ''}${t.region ? `region ${t.region.x},${t.region.y} ${t.region.w}x${t.region.h} (dragged out with the mouse; its picture is attached) in ` : ''}${where(t)}`)
     for (const img of c.images || []) console.log(`   image: ${join(inboxDir(dir), 'taken', b.id, img.file)}${img.name ? `  (${img.name})` : ''}`)
   }
+  const owner = live.filter(c => !c.from && !c.catalog && c.action !== 'intake' && c.route)
+  const targets = owner.map(c => c.route.split('/').slice(0, 2).join('/'))
+  for (const route of new Set(targets)) printRules(dir, [route], { allVariants: true })
+  if (owner.some(c => !c.action)) console.log('Save clear ongoing instructions with proto rules <scope> --always, future implementation notes with --build. Confirm each in its reply. Skip one-off changes and viewer feedback.')
   printBatchContext(dir, live)
   if (live.some(c => !c.catalog && c.target && !c.action)) console.log(`\nSee one as the user saw it (their page size, the way to it opened, beside their pictures): proto shoot --pin ${b.id}/<n>`)
   console.log(`\nReply to all at once: proto reply ${b.id} 1 "…" 2 "…" … --done   (or ${b.id}/<n> "…" for one, ${b.id} "…" for the batch). Each reply: one line, at most 10 words, no values unless asked.\n`)
@@ -3303,6 +3368,7 @@ function handoffDesign() {
       const says = e.letter ? `#${numberOf(letter)} pinned` : meta.picked ? `#${numberOf(letter)} picked` : `#${numberOf(letter)} stands in (not picked)`
       if (!e.letter && !meta.picked) open.push(e.slug)
       console.log(`  ${e.slug}/${letter}  ${says}  ·  checklist: proto handoff ${e.slug}/${letter}`)
+      printRules(dir, [e.slug + '/' + letter], { build: true })
       for (const l of links) console.log(`    ${e.slug} → ${l}${slugs.has(l) ? '' : all.some(x => x.slug === l) ? '  (a screen not in this build: link it once it is built)' : '  (not built yet)'}`)
     }
   }
@@ -3476,6 +3542,7 @@ async function derived(kind) {
     })
   } catch (error) { die(error.message) }
   const letter = basename(copyPath).split('.')[0]
+  printRules(dir, [slug + '/' + letter])
   console.log(`copy ${slug}/${letter}: ${copyPath}`)
   console.log(`${kind === 'polish' ? 'skill' : 'workflow'} ${skill.key}: ${skill.path}`)
   if (session.url) console.log(linkFor(session.url, `${slug}/${letter}`))
@@ -3557,6 +3624,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
       const metaFile = join(folder, 'meta.ts')
       writeWhole(metaFile, withMeta(readFileSync(metaFile, 'utf8'), meta), scratchOf(dir))
       rmSync(variantFile(copy, ext), { force: true })
+      rmSync(ruleFile(dir, slug + '/' + copy), { force: true })
       const state = readSession(dir)
       if (state.building?.[`${slug}/${copy}`]) {
         const building = { ...state.building }
@@ -3571,7 +3639,7 @@ function discardPolish({ dir, slug, copy, folder, variantFile, extensionOf }) {
 }
 
 const commands = {
-  component: components, built: components,
+  component: components, built: components, rules: rulesCmd,
   up, add, audio, level, skill: skillCmd, polish, sketch: sketchCmd, design, plan, done, pick, fav, recommend, work, ask, history, brief: briefCmd, archive, shoot, compare, perf, handoff, snap, intake, inbox, reply, gc: () => gc(!!flags.quiet), ls,
   stop: async () => { await stop(); console.log('stopped (files kept; proto up restarts it on the same link)') },
   // --project is the project's folder on every command, so the whole app is --all.

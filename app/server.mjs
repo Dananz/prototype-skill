@@ -16,6 +16,7 @@ import { assignmentNeeded, buildUpNeeded, isCurrent } from './assignment.mjs'
 import { snapshot } from './history.mjs'
 import { selectSkill } from './skills.mjs'
 import { VARIANT_EXTENSIONS } from './numbers.mjs'
+import { PROJECT, checkScope, changeRule, rulesFor, scopeLabel } from './rules.mjs'
 import { writeBrief } from './brief.mjs'
 
 const dir = fileURLToPath(new URL('.', import.meta.url))
@@ -1096,6 +1097,24 @@ export function prototypeServer(session) {
               if (!made) return fail(404, `no prototype ${String(data.proto ?? '')}`)
               res.setHeader('content-type', 'application/json')
               return res.end(JSON.stringify({ markdown: made.markdown, file: `.proto/decisions/${data.proto}.md`, picked: made.picked, open: made.open }))
+            }
+            if (route === '/rules') {
+              const { route: target, change } = data
+              if (typeof target !== 'string' || !target.includes('/')) return fail(400, 'Expected a variant route.')
+              try {
+                const rules = locked(() => {
+                  checkScope(dir, target)
+                  const slug = target.split('/')[0]
+                  if (change !== undefined) {
+                    // A malformed inherited file should fail before a local save, not on the read back.
+                    rulesFor(dir, [target])
+                    changeRule(dir, [PROJECT, slug, target], change, writeWhole)
+                  }
+                  return rulesFor(dir, [target]).map(r => ({ ...r, label: scopeLabel(r.scope) }))
+                })
+                res.setHeader('content-type', 'application/json')
+                return res.end(JSON.stringify({ rules }))
+              } catch (e) { return fail(e.status || 500, e.message) }
             }
             if (route === '/fav') {
               let favorites
