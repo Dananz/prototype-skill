@@ -20,7 +20,7 @@ jobs:
           node-version: 22
       - name: JavaScript syntax
         shell: bash
-        run: git ls-files -z '*.mjs' | xargs -0 -r -n1 node --check
+        run: node --experimental-vm-modules .github/check-syntax.mjs
       - name: Comment outline edges
         run: node .github/comment-edge-unit-checks.mjs
       - name: Comment image notes
