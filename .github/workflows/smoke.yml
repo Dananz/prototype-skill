@@ -83,15 +83,39 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+        with:
+          fetch-depth: 2
+      - name: Check web inputs
+        id: inputs
+        working-directory: .
+        shell: bash
+        run: |
+          # On pull requests HEAD is the test merge and its first parent is the base.
+          # Run on dispatch, an unreadable diff, or any change outside plugin-only paths.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet --no-renames HEAD^1 HEAD -- . \
+               ':(exclude)app/' ':(exclude)scripts/' ':(exclude)references/' \
+               ':(exclude)assets/' ':(exclude)host/' ':(exclude)bench/' \
+               ':(exclude)docs/' ':(exclude)SKILL.md' ':(exclude)README.md' \
+               ':(exclude).github/*.mjs'; then
+            echo "Plugin-only change. Skipping the web install and build."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.inputs.outputs.skip != 'true'
+        uses: pnpm/action-setup@v4
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@v4
+      - if: steps.inputs.outputs.skip != 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm build
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm typecheck
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm lint
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm build
