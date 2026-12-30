@@ -14,7 +14,8 @@ import { designOf } from './system.mjs'
 const slash = f => f.split(sep).join('/')
 const web = /\.(?:[mc]?[jt]sx?|vue|svelte)$/
 const code = /\.(?:[mc]?[jt]sx?|vue|svelte|swift|kt|dart)$/
-const stamp = f => { try { const s = statSync(f); return [s.ino, s.mtimeMs, s.size].join(':') } catch { return '' } }
+const versionOf = s => [s.ino, s.mtimeMs, s.size].join(':')
+const stamp = f => { try { return versionOf(statSync(f)) } catch { return '' } }
 const dots = /(?:^|\/)(?:\.{1,2}|node_modules|\.git|\.proto)(?:\/|$)/
 const local = '.prototypes/_design/'
 const protos = '.prototypes/_project/src/protos/'
@@ -30,6 +31,22 @@ export function safePath(root, file, missing = false) {
     try { if (lstatSync(at).isSymbolicLink()) return false } catch (e) { return missing && e.code === 'ENOENT' }
   }
   try { return statSync(at).isFile() && realpathSync(at).startsWith(root + sep) } catch { return false }
+}
+
+// Only for the cache key. On POSIX a canonical parent and a regular (lstat)
+// leaf rule out links. Share the parent check within this scan only. Keep
+// safePath at the point of use, and for Windows junctions and drive paths.
+function sourceStamp(root, file, dirs) {
+  if (sep !== '/') return safePath(root, file) ? stamp(join(root, file)) : ''
+  const path = root + '/' + file, dir = dirname(path)
+  try {
+    if (!dirs.has(dir)) {
+      if (realpathSync(dir) !== dir) return ''
+      dirs.add(dir)
+    }
+    const s = lstatSync(path)
+    return s.isFile() ? versionOf(s) : ''
+  } catch { return '' }
 }
 
 function walk(root, dir) {
@@ -160,9 +177,10 @@ export function catalog(project, dir) {
   }
   function scan(full) {
     const files = [...filesOf(root, full ? [] : ['*.md', 'package.json', '*/package.json', 'pnpm-workspace.yaml']), ...walk(root, local), ...walk(root, protos)]
-    const src = files.filter(f => (web.test(f) || /\.(css|scss|json|md|yaml|swift|kt|dart)$/i.test(f)) && safePath(root, f))
+    const src = files.filter(f => (web.test(f) || /\.(css|scss|json|md|yaml|swift|kt|dart)$/i.test(f)) && clean(f))
+    const dirs = new Set()
     const fingerprint = () => [...tracked].map(f => !safePath(root, f, true) ? 'blocked' : stamp(join(root, f))).join('|')
-    const version = src.map(f => f + ':' + stamp(join(root, f))).join('\n') + fingerprint()
+    const version = src.map(f => f + ':' + sourceStamp(root, f, dirs)).join('\n') + fingerprint()
     const apps = cached(full ? 'full' : 'inventory', version, () => {
       tracked.clear()
       return appsOf(root).filter(app => !app || safePath(root, app + '/package.json')).map(app => ({
@@ -177,7 +195,8 @@ export function catalog(project, dir) {
         tsconfig: 'auto', alias: { '@project': [root] },
       })
       const edges = []
-      for (const f of src.filter(f => web.test(f))) {
+      for (const f of src) {
+        if (!web.test(f) || !safePath(root, f)) continue
         const abs = join(root, f)
         const rows = cached(f, stamp(abs), () => imports(tools.parseSync, f, readFileSync(abs, 'utf8')))
         for (const row of rows) {

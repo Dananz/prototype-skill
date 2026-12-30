@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import fs, { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -144,4 +146,34 @@ test('a named copy and its default-exported original have independent import bin
     { from: 'unrelated', to: entry.source, name: 'Icon' },
   ])
   assert.deepEqual(entry.uses, ['product', 'prototype'])
+})
+
+test('polls check sibling metadata once and notice a linked parent even with the same files', { skip: process.platform === 'win32' }, async t => {
+  const { root, put, ask } = fixture(t)
+  const dir = join(root, 'docs')
+  const paths = [put('docs/design-guide.md', '## Components\n- **Badge**\n'), put('docs/notes.md', 'Notes')]
+  execFileSync('git', ['init', '-q', root])
+  execFileSync('git', ['-C', root, 'add', 'docs'])
+  const poll = () => ask({ op: 'summary' })
+  await poll()
+  await poll()
+  const calls = []
+  for (const name of ['lstatSync', 'statSync', 'realpathSync']) {
+    const original = fs[name]
+    t.mock.method(fs, name, (path, ...args) => {
+      if (path === dir || paths.includes(path)) calls.push(path)
+      return original(path, ...args)
+    })
+  }
+  syncBuiltinESMExports()
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  assert.equal((await poll()).count, 2)
+  assert.deepEqual(calls.sort(), [dir, ...paths].sort())
+  const outside = join(root, '../docs')
+  renameSync(dir, outside)
+  symlinkSync(outside, dir, 'dir')
+  assert.equal((await poll()).count, 1)
+  rmSync(dir)
+  renameSync(outside, dir)
+  assert.equal((await poll()).count, 2)
 })
