@@ -1138,15 +1138,26 @@ export function prototypeServer(session) {
       mkdirSync(intakeDir, { recursive: true })
       const listener = commentListener(dir)
       server.httpServer?.once('close', () => listener.close())
-      let pending
-      const changed = () => { clearTimeout(pending); pending = setTimeout(() => server.ws.send({ type: 'custom', event: 'proto:inbox', data: inboxStatus() }), 100) }
-      // A dead listener or a new project preference may arrive without an inbox file event.
       const stateKey = s => JSON.stringify([s.listening, s.agent, s.polish, s.batches.map(b => b.state)])
-      let seen = stateKey(inboxStatus())
+      let pending, seen
+      const inboxForPages = () => {
+        if (server.ws.clients?.size !== 0) return inboxStatus()
+        // Skip the batch scan. The first poll after a gap must also send replies outside stateKey.
+        seen = undefined
+      }
+      const changed = () => {
+        clearTimeout(pending)
+        pending = setTimeout(() => {
+          const data = inboxForPages()
+          if (!data) return
+          seen = stateKey(data)
+          server.ws.send({ type: 'custom', event: 'proto:inbox', data })
+        }, 100)
+      }
+      // A dead listener or a new project preference may arrive without an inbox file event.
       setInterval(() => {
-        const key = stateKey(inboxStatus())
-        if (key !== seen) changed()
-        seen = key
+        const data = inboxForPages()
+        if (data && stateKey(data) !== seen) changed()
       }, 5e3).unref()
       // A watched folder that is removed (the session deleted) raises an error event on Windows; it must not stop the server.
       try { watch(intakeDir, changed).on('error', () => {}) } catch { /* the page's status ping still catches up */ }
