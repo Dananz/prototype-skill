@@ -66,7 +66,7 @@ function Pins({ items, boxes, active, onOpen, compare }: { compare?: boolean; it
 
 export function Layer() {
   const { host, act } = useCtx()
-  const { s, rows, held } = useRows()
+  const { s, rows, held } = useRows('editor')
   const m = s.mode
   // Tagging an element from a comment on the motion, which is written in the motion dock.
   const tagging = m.kind === 'tag' || (m.kind === 'time' && !!m.tagging)

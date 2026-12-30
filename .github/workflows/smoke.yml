@@ -25,6 +25,8 @@ jobs:
         run: node .github/comment-edge-unit-checks.mjs
       - name: Comment image notes
         run: node .github/comment-images-unit-checks.mjs
+      - name: Comment draft updates
+        run: node .github/comment-store-unit-checks.mjs
       - name: One app per project
         run: node --test .github/project-checks.mjs
       # The first Chrome launch on a fresh runner can outlast both the daemon and
