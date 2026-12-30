@@ -172,6 +172,12 @@ test('an edit invalidates new and already requested cards, even if the watcher i
   assert.equal(watcher.listenerCount('all'), 0)
 })
 
+test('a still server can close with a watcher that has no off method', () => {
+  const watcher = { on() {}, emit() {} }
+  const s = stillServer({ root: tmpdir(), watcher })
+  assert.doesNotThrow(() => s.close())
+})
+
 test('a request names a variant, a sane size and a theme; without the skill nothing is taken', () => {
   const root = app()
   const s = stillServer({ root, origin: () => 'http://127.0.0.1:1', skill: '', emit: () => {} })

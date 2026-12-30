@@ -443,7 +443,7 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
       try { const path = join(dir, name); statSync(path); return path } catch { return null }
     },
     close() {
-      watcher?.off('all', edited)
+      watcher?.off?.('all', edited)
       clearTimeout(check?.timer)
       shared.delete(src)
       closed = true; clearTimeout(idle); queue.length = 0; if (chrome) { chrome.stop(); chrome = null }
