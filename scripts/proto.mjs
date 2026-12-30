@@ -134,6 +134,7 @@
 // Reply identity: --as claude|codex|agent, then PROTO_AGENT, then the detected agent (or agent).
 // Optional PROTO_AGENT_PID (or CLAUDE_PID) identifies the long-lived agent for comment recovery.
 
+import { waitForServer } from './server-ready.mjs'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { adoptListener, clearDeliveredError, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
 import { selectSkill, skillCatalog } from '../app/skills.mjs'
@@ -600,10 +601,7 @@ async function up() {
     const child = spawn(process.execPath, [`--max-old-space-size=${MAX_HEAP_MB}`, join(dir, 'node_modules', 'vite', 'bin', 'vite.js')], { cwd: dir, detached: true, windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, PROTO_SKILL: SKILL } })
     child.unref()
     s = patchSession(dir, { pid: child.pid })
-    for (let i = 0; i < 375 && alive(child.pid); i++) {
-      if (await serves(port, child.pid, 1000)) { isLive = true; break }
-      await sleep(40)
-    }
+    isLive = await waitForServer(() => alive(child.pid), ms => serves(port, child.pid, ms))
     if (isLive) break
     if (alive(child.pid) || await portFree(port)) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
   }
