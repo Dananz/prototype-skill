@@ -154,9 +154,22 @@ const cacheRoot = () => join(homedir(), '.prototypes', '_cache')
 function linkedPool(nm, name) {
   const path = join(nm, name)
   if (!entry(path)?.isSymbolicLink()) return null
-  const target = readlinkSync(path), pool = dirname(dirname(target))
+  const target = readlinkSync(path)
+  const modules = name.startsWith('@') ? dirname(dirname(target)) : dirname(target)
+  const pool = dirname(modules)
   return dirname(pool) === cacheRoot() && /^base-[a-f0-9]{12}(-\d+)?$/.test(basename(pool)) &&
     target === join(pool, 'node_modules', name) ? pool : null
+}
+
+// Vite can survive a prune that removed its framework plugin. Only a broken pool link
+// for an app package warrants repair, never a missing optional package or a user's link.
+export function hasBrokenPoolLink(dir, stack) {
+  const nm = join(dir, 'node_modules'), kit = STACKS[stack]
+  const pkg = readJson(join(dir, 'package.json'), null)
+  if (!kit || !pkg) return false
+  return Object.keys({ ...BASE, ...SHELL, ...kit.deps, ...kit.craft, ...kit.dev }).some(name =>
+    (pkg.dependencies?.[name] || pkg.devDependencies?.[name]) &&
+    !existsSync(join(nm, name, 'package.json')) && linkedPool(nm, name))
 }
 
 function ready(nm, pkg) {

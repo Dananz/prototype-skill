@@ -6,7 +6,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { installApp, sessionCache } from '../scripts/app-sync.mjs'
+import { hasBrokenPoolLink, installApp, sessionCache } from '../scripts/app-sync.mjs'
 
 const put = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text) }
 const nm = (dir, ...parts) => join(dir, 'node_modules', ...parts)
@@ -114,6 +114,25 @@ test('a template bump detaches legacy writable links, keeps local additions and 
   assert.equal(read(nm(a, '@extra/local/index.js')), 'custom')
   assert.equal(read(nm(a, 'vite/bin/vite.js')), '8.4.6')
   for (const f of ['vite/bin/vite.js', '.pnpm/state', '.bin/vite']) assert.equal(read(nm(b, f)), '8.4.3')
+})
+
+test('a dangling framework plugin needs repair even with working Vite and local packages', t => {
+  const { a } = fixture(t, packages)
+  assert.ok(installApp(a))
+  const old = sessionCache(a), plugin = '@vitejs/plugin-react'
+  mkdirSync(nm(a, '@vitejs'))
+  symlinkSync(join(a, 'unavailable'), nm(a, 'motion'), 'junction')
+  put(nm(a, 'extra/package.json'), '{}')
+  symlinkSync(nm(old, plugin), nm(a, plugin), 'junction')
+  assert.equal(hasBrokenPoolLink(a, 'react'), false)
+  const file = join(a, 'package.json'), manifest = JSON.parse(read(file))
+  manifest.dependencies.motion = '^14.1.0'
+  manifest.devDependencies[plugin] = '^6.1.0'
+  put(file, JSON.stringify(manifest))
+  assert.equal(hasBrokenPoolLink(a, 'react'), true)
+  assert.equal(hasBrokenPoolLink(a, 'vue'), false)
+  put(nm(old, plugin, 'package.json'), '{}')
+  assert.equal(hasBrokenPoolLink(a, 'react'), false)
 })
 
 test('a concurrent builder wins both publications without cleanup deleting its links', t => {
