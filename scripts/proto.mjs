@@ -574,7 +574,7 @@ async function up() {
   printRules(dir, [active ? `${active.proto}/${active.variant}` : PROJECT])
   // --no-serve: the app and the registry only, no install, server or tailnet (the CLI checks).
   if (flags['no-serve']) { scheduleMaintenance(); return console.log(`dir ${dir}`) }
-  if (!existsSync(join(dir, 'node_modules', 'vite')) || depsMoved) install(dir)
+  if (!existsSync(join(dir, 'node_modules', 'vite', 'bin', 'vite.js')) || depsMoved) install(dir)
 
   // Check if already running (and in parallel verify existing tailnet URL to skip tailscale CLI calls on warm `proto up`).
   const existingLocal = s.port ? `http://127.0.0.1:${s.port}/` : null

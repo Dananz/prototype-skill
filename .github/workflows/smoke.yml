@@ -26,7 +26,7 @@ jobs:
       - name: Comment image notes
         run: node .github/comment-images-unit-checks.mjs
       - name: One app per project
-        run: node --test .github/project-checks.mjs
+        run: node --test .github/project-checks.mjs .github/pool-checks.mjs
       # The first Chrome launch on a fresh runner can outlast both the daemon and
       # stills startup deadlines. Check it once before the parallel browser tests.
       - name: Verify cold Chrome startup
