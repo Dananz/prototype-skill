@@ -232,10 +232,15 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
     }
   }
   const flush = () => running || (running = deliver().catch(() => { for (const sid of listenerSids(root)) nextTry.set(sid, now() + retryMs) }).finally(() => { running = null }))
+  // This server just stored a batch: deliver now rather than on the next tick, without holding up the
+  // page's answer. A delivery under way listed the inbox before this batch, so it is listed again after
+  // that one: its receipts are written by then, and a send its wake already covers adds none.
+  const wake = () => { setImmediate(() => { if (running) running.then(flush); else flush() }) }
+  // The poll retries what failed, and finds batches another process stored.
   const timer = intervalMs > 0 ? setInterval(flush, intervalMs) : null
   timer?.unref()
   return {
-    flush, status: () => listenerStatus(root),
+    flush, wake, status: () => listenerStatus(root),
     close() { closed = true; clearInterval(timer); controller?.abort() },
   }
 }

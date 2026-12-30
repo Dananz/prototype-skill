@@ -520,6 +520,8 @@ export const sketchOf = s => {
   return { stage: { w: s.stage.w, h: s.stage.h }, items: [...byId.values()] }
 }
 
+// Called once a batch is in new/: the listener's wake while this server runs, nothing in `proto share take`.
+let stored = () => {}
 /**
  * Writes one send from the page as a new batch; images come as data URLs and are stored as files.
  * All of it is checked before anything is written: actions need a variant (except a published
@@ -717,6 +719,7 @@ export function receive(data, root = dir, { check = false, catalog = new Map() }
     // Complete before anyone can see it: a waiter only ever finds a whole batch in new/.
     mkdirSync(join(inbox, 'new'), { recursive: true })
     moveDir(folder, join(inbox, 'new', id))
+    stored()
     return { batch, moved }
   }
   // Hold the session lock across both the disk check and publication.
@@ -776,6 +779,7 @@ function receiveIntake(data) {
   mkdirSync(join(inbox, 'new'), { recursive: true })
   moveDir(folder, join(inbox, 'new', id))
   writeWhole(intakeFile, JSON.stringify({ ...cur, status: 'answered', answeredAt: at, batch: id, answered }, null, 2) + '\n')
+  stored()
   return batch
 }
 
@@ -1137,6 +1141,7 @@ export function prototypeServer(session) {
       mkdirSync(inbox, { recursive: true })
       mkdirSync(intakeDir, { recursive: true })
       const listener = commentListener(dir)
+      stored = listener.wake
       server.httpServer?.once('close', () => listener.close())
       let pending
       const changed = () => { clearTimeout(pending); pending = setTimeout(() => server.ws.send({ type: 'custom', event: 'proto:inbox', data: inboxStatus() }), 100) }

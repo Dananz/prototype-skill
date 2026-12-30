@@ -2811,25 +2811,29 @@ async function inbox() {
   // Wakes the moment the page's server renames a batch into new/ (it arrives whole), or after a
   // second to check the server is still up. Polling once a second added half a second on average
   // between Send and this waking. The watcher is closed before a batch is moved out of new/:
-  // Windows can refuse a rename in a directory something holds open.
+  // Windows can refuse a rename in a directory something holds open. seen: new/ as last read, so a
+  // batch that landed before the watcher was up isn't left for the second's check.
   const fresh = join(inboxDir(dir), 'new')
   mkdirSync(fresh, { recursive: true })
-  const arrival = () => new Promise(ok => {
+  const arrival = seen => new Promise(ok => {
     let w = null
     const go = () => { clearTimeout(t); try { w?.close() } catch { /* gone */ } ok() }
     const t = setTimeout(go, 1000)
     try { w = watch(fresh, go) } catch { /* no watcher here: the second's check still runs */ }
+    if (batchesIn(dir, 'new').join() !== seen) go()
   })
   while (Date.now() < end) {
-    if (batchesIn(dir, 'new').length) {
-      // A reviewer often sends twice in a row: a moment's grace takes both in one wake.
-      await sleep(1500)
+    const ids = batchesIn(dir, 'new')
+    if (ids.length) {
+      // Taken as it lands; a second send waits in new/ for the next listen, which takes it at once.
+      // A batch copied in (Windows, when a rename is refused) may not be whole yet.
+      if (!ids.every(id => readJson(join(fresh, id, 'batch.json'), null))) await sleep(1500)
       const got = take(dir)
       if (got.length) await sharedTaken(dir, got)
       if (got.length) { done(); got.forEach(b => printBatch(dir, b)); stillOpen(dir, got.map(b => b.id)); return }
     }
     if (!alive(readSession(dir)?.pid)) { done(); return console.log('the server stopped, so no comments can come. `proto up`, then listen again.') }
-    await arrival()
+    await arrival(ids.join())
   }
   done()
   console.log(`no comments in ${minutes} min. Listen again: proto inbox --wait`)
