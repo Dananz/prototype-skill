@@ -70,28 +70,86 @@ async function downscaleInTab(run, b64, tw, th) {
 }
 
 // The newest change under a path (a folder is walked; a missing one is 0).
-function newest(path) {
-  let st
-  try { st = statSync(path) } catch { return 0 }
+const stat = path => { try { return statSync(path) } catch { return null } }
+function newest(path, visit, st = stat(path)) {
+  if (!st) return 0
   if (!st.isDirectory()) return st.mtimeMs
   let t = st.mtimeMs
-  for (const name of readdirSync(path)) if (!name.startsWith('.')) t = Math.max(t, newest(join(path, name)))
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue
+    const file = join(path, entry.name), child = stat(file)
+    visit?.(entry, child)
+    t = Math.max(t, newest(file, null, child))
+  }
   return t
+}
+
+// A star is drawn by the gallery, outside the still. Recognize only the plain meta.ts the page
+// writes. Keep every other field, including picks, the theme and slot assignments.
+function marks(file) {
+  try {
+    const text = readFileSync(file, 'utf8')
+    const prefix = text.match(/^(?:\/\/[^\n]*\n)?export default /)?.[0]
+    if (!prefix) return
+    const meta = JSON.parse(text.slice(prefix.length))
+    if (text !== prefix + JSON.stringify(meta, null, 2) + '\n' || !meta.variants || meta.slots) return
+    const { favorites = [], ...rest } = meta
+    if (!Array.isArray(favorites) || !favorites.every(id => typeof id === 'string' && /^[A-Z]{1,2}$/.test(id))) return
+    return { other: prefix + JSON.stringify(rest), stars: favorites.join() }
+  } catch { /* missing, being edited or not plain data */ }
+}
+
+// A design can read the marks itself, even through a helper in another folder. Ask Vite
+// whether only the shell imports them. An incomplete graph (e.g. after a restart), extra
+// readers, or a runtime lookup in the prototype all keep the usual folder timestamp.
+function shellOnly(folder, files, modules) {
+  if (!modules) return false
+  try {
+    const only = (file, reader) => {
+      // Tailwind also watches each source through the shell stylesheet.
+      const found = [...modules(file) ?? []]
+      if (found.some(m => !m.importers.size)) return false
+      const readers = found.flatMap(m => [...m.importers].map(i => i.url))
+      return readers.includes(reader) && readers.every(url => url === reader || url === '/shell/shell.css')
+    }
+    if (!only(join(folder, 'meta.ts'), '/src/registry.ts') || !only(join(folder, '../../registry.ts'), '/src/main.ts')) return false
+    return files.every(([name]) => {
+      const file = join(folder, name)
+      if (/^[A-Z]{1,2}\.[jt]sx$/.test(name) && ![...modules(file) ?? []].some(m => m.transformResult)) return false
+      return !/\b(meta|registry|favorites|fetch|XMLHttpRequest)\b|\bimport\s*\(/.test(readFileSync(file, 'utf8'))
+    })
+  } catch { return false }
 }
 
 // A map asks for every board at once: each prototype's folders are walked once a second at most.
 const walked = new Map()
-const changed = (src, slug) => {
+const changed = (src, slug, modules) => {
   const was = walked.get(`${src}|${slug}`)
   if (was && Date.now() - was.at < 1000) return was.t
-  const t = Math.max(...[join(src, 'protos', slug), join(src, 'theme.css'), join(src, 'designs'), join(src, 'assets')].map(newest))
-  walked.set(`${src}|${slug}`, { t, at: Date.now() })
+  const folder = join(src, 'protos', slug), files = []
+  const shared = ['theme.css', 'designs', 'assets'].map(name => newest(join(src, name)))
+  // Replacing meta.ts by rename also touches the folder. Compare the other entries by name
+  // and stat so a deletion or an edit just before the star cannot disappear behind that rename.
+  let plain = !!modules
+  const latest = newest(folder, (entry, st) => {
+    if (!entry.isFile() || !st || !/^[\w-]+\.[jt]sx?$/.test(entry.name)) plain = false
+    else if (entry.name !== 'meta.ts') files.push([entry.name, st.mtimeMs, st.ctimeMs, st.size, st.ino])
+  })
+  const raw = Math.max(latest, ...shared)
+  const meta = plain && marks(join(folder, 'meta.ts'))
+  const inputs = meta && JSON.stringify([shared, files, meta.other])
+  let t = raw
+  if (inputs && inputs === was?.inputs) {
+    const starOnly = meta.stars !== was.stars && shellOnly(folder, files, modules)
+    if (starOnly || (meta.stars === was.stars && raw === was.raw)) t = was.t
+  }
+  walked.set(`${src}|${slug}`, { t, raw, inputs, stars: meta?.stars, at: Date.now() })
   return t
 }
 
 /** What the still of a route depends on: its prototype's folder and the app's shared files. */
-export function stillKey(root, { route, w, h, theme }) {
-  const t = changed(join(root, 'src'), route.split('/')[0])
+export function stillKey(root, { route, w, h, theme }, modules) {
+  const t = changed(join(root, 'src'), route.split('/')[0], modules)
   return createHash('sha1').update(JSON.stringify([VERSION, route, w, h, theme, DPR, t])).digest('hex').slice(0, 20)
 }
 
@@ -99,8 +157,9 @@ export function stillKey(root, { route, w, h, theme }) {
  * root: the app's folder. origin(): where Chrome opens the page (the dev server's own address).
  * skill: the skill's folder, for its Chrome launcher (PROTO_SKILL); without one stills are unavailable
  * and the page takes them itself. emit(data): tells the page a still is ready (or failed).
+ * modules(file): Vite's client modules for the file, when available.
  */
-export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emit }) {
+export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emit, modules }) {
   const dir = join(root, '.proto', 'stills')
   const queue = [], queued = new Set()
   let chrome = null, starting = null, running = 0, idle = null, closed = false
@@ -381,7 +440,7 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
       if (typeof route !== 'string' || !ROUTE.test(route)) throw Object.assign(new Error('route is <slug>/<letter>'), { status: 400 })
       if (!(w >= 100 && w <= 4000 && h >= 100 && h <= 4000)) throw Object.assign(new Error('w and h are 100 to 4000'), { status: 400 })
       if (theme !== 'light' && theme !== 'dark') throw Object.assign(new Error('theme is light or dark'), { status: 400 })
-      const hash = stillKey(root, { route, w, h, theme })
+      const hash = stillKey(root, { route, w, h, theme }, modules)
       const tw = Math.round(w * DPR * THUMB)
       if (has(hash)) return { hash, ...urls(hash), tw }
       if (!skill) return { unavailable: true }

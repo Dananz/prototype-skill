@@ -975,6 +975,7 @@ export function prototypeServer(session) {
             return `${server.config.server.https ? 'https' : 'http'}://${host}:${a && typeof a === 'object' ? a.port : server.config.server.port}`
           },
           emit: data => server.ws.send({ type: 'custom', event: 'proto:still', data }),
+          modules: path => server.environments.client.moduleGraph.getModulesByFile(slash(path)),
         })
         server.httpServer?.once('close', () => stills.close())
         return stills

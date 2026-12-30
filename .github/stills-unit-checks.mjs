@@ -1,7 +1,7 @@
 // The map's server stills (app/stills.mjs): what a still's name depends on, and what a request may ask.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -65,6 +65,92 @@ test('a still is named by its route, size, theme and its prototype\'s files', as
     touch(join(root, 'src', 'theme.css'), Date.now() / 1000 + 200)
     await later()
     assert.notEqual(stillKey(root, at), k2)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a star alone keeps the gallery still, including after an atomic meta.ts replacement', t => {
+  const root = app(), folder = join(root, 'src/protos/home'), meta = join(folder, 'meta.ts')
+  const at = { route: 'home/A', w: 1200, h: 750, theme: 'light' }
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const readers = new Set([{ url: '/src/registry.ts' }]), main = new Set([{ url: '/src/main.ts' }])
+  const sheet = { importers: new Set([{ url: '/shell/shell.css' }]) }
+  const variant = { transformResult: {} }
+  const modules = file => {
+    if (file === meta) return new Set([sheet, { importers: readers }])
+    if (file.endsWith('registry.ts')) return new Set([sheet, { importers: main }])
+    return new Set([sheet, variant])
+  }
+  const key = (lookup = modules) => { now += 2000; return stillKey(root, at, lookup) } // past the one-second walk cache
+  const replace = (fields, raw) => {
+    const tmp = join(root, 'next')
+    writeFileSync(tmp, raw ?? `// Prototype: Home.\nexport default ${JSON.stringify({ variants: { A: 'One', B: 'Two' }, ...fields }, null, 2)}\n`)
+    touch(tmp, now / 1000 + 1)
+    renameSync(tmp, meta)
+  }
+  try {
+    const helper = join(folder, 'parts.tsx'), star = { favorites: ['A'] }
+    writeFileSync(join(folder, 'B.tsx'), "import { Tile } from './parts'\nexport default () => <Tile />")
+    writeFileSync(helper, 'export const Tile = () => <p>Home</p>')
+    replace({})
+    const first = key()
+    replace(star)
+    assert.equal(key(), first)
+    assert.equal(key(), first, 'the next walk still sees the same picture')
+    replace({})
+    assert.equal(key(), first, 'unstar')
+    for (const [what, change] of [
+      ['theme scope', () => replace({ ...star, theme: 'night' })],
+      ['slot', () => replace({ ...star, slots: { tile: { use: 'about/A' } } })],
+      ['pick', () => replace({ ...star, picked: 'A' })],
+      ['unknown field', () => replace({ ...star, future: 1 })],
+      ['malformed favorites', () => replace({ favorites: 'A' })],
+      ['handwritten module', () => replace({}, 'run()\nexport default {"favorites":["A"]}')],
+      ['partial write', () => replace({}, 'export default {')],
+      ['helper edit', () => { writeFileSync(helper, 'export const Tile = () => null'); replace(star) }],
+      ['helper replaced with the same mtime', () => {
+        const mtime = statSync(helper).mtime
+        writeFileSync(helper, 'export const Tile = () => <p>New</p>')
+        utimesSync(helper, mtime, mtime)
+        replace(star)
+      }],
+      ['helper removed', () => { rmSync(helper); replace(star) }],
+      ['shared theme', () => { touch(join(root, 'src/theme.css'), now / 1000 + 0.5); replace(star) }],
+    ]) {
+      replace({})
+      const before = key()
+      change()
+      assert.notEqual(key(), before, what)
+    }
+    writeFileSync(helper, "export { Tile } from '../about/parts'")
+    for (const set of [readers, main]) {
+      const extra = { url: '/src/protos/about/parts.tsx' }
+      set.add(extra)
+      replace({})
+      const before = key()
+      replace(star)
+      assert.notEqual(key(), before, 'an indirect reader of the marks')
+      set.delete(extra)
+    }
+    replace({})
+    const base = key()
+    variant.transformResult = null
+    replace(star)
+    assert.notEqual(key(), base, 'a variant has not loaded yet')
+    variant.transformResult = {}
+    const missing = key()
+    replace({})
+    assert.notEqual(key(() => undefined), missing, 'missing graph')
+    const previous = key()
+    replace(star)
+    assert.notEqual(key(file => new Set([...modules(file), { importers: new Set() }])), previous, 'an unexplained request for metadata')
+    for (const code of ["import m from './meta'", "export { protos } from '../../registry'", "import('./' + file)", "fetch(url)"]) {
+      writeFileSync(helper, code)
+      replace({})
+      const before = key()
+      replace(star)
+      assert.notEqual(key(), before, code)
+    }
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
