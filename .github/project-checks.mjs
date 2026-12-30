@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -288,6 +288,78 @@ test('ls shows the project, then each conversation', () => twoSessions(({ call }
   assert.match(lines[0], /^project /)
   assert.equal(lines.filter(l => l.startsWith('  session ')).length, 2)
   assert.match(r.stdout, /session one .*1 prototype/)
+}))
+
+test('ls counts exact creator IDs in registry order and --mine includes joined prototypes', () => projectFixture(({ project, app, call }) => {
+  const root = join(project, '.prototypes'), legacy = join(root, 'legacy'), moved = join(root, 'moved')
+  const createdAt = new Date().toISOString(), seenAt = '2026-01-02T03:04:05Z'
+  const save = (file, value) => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
+  }
+  save(join(root, 'sessions.json'), [app, moved, legacy])
+  save(join(app, 'session.json'), { name: 'Kestrel', createdAt })
+  save(join(moved, 'session.json'), { name: 'Moved', migratedTo: app, createdAt })
+  save(join(legacy, 'session.json'), { name: 'Legacy', keep: true, createdAt })
+  save(join(app, '.proto', 'sessions.json'), { '7': { seenAt }, maker: { name: 'Maker', seenAt }, editor: { name: 'Editor' } })
+  const meta = (slug, data) => save(join(app, 'src', 'protos', slug, 'meta.ts'), 'export default ' + JSON.stringify(data))
+  meta('home', { session: 'maker', owner: 'editor', title: 'Home', variants: { A: {}, B: {} } })
+  meta('archive', { session: 'maker', archived: true })
+  meta('string', { session: '7' })
+  meta('number', { session: 7 })
+  meta('unknown', { session: 'missing' })
+  meta('unassigned', {})
+  save(join(app, 'src', 'protos', 'broken', 'meta.ts'), 'export default {')
+  mkdirSync(join(app, 'src', 'protos', 'empty'))
+
+  const all = call(['ls'])
+  ok(all)
+  assert.equal(all.stdout, [
+    'project Kestrel  -  stopped  last edit 0.0d ago',
+    '  session 7  -  1 prototype  seen 2026-01-02 03:04',
+    '  session maker  Maker  2 prototypes  seen 2026-01-02 03:04',
+    '  session editor  Editor  0 prototypes  seen ',
+    '  ' + join('~', '.prototypes', '_project'),
+    'stopped  Legacy  -  last edit 0.0d ago  kept',
+    '  ' + join('~', '.prototypes', 'legacy'),
+    '',
+  ].join('\n'))
+  const mine = call(['ls', '--mine', '--session', 'editor'])
+  ok(mine)
+  assert.equal(mine.stdout, 'home  Home  2 variants  (joined)\n')
+}))
+
+test('ls reads each meta.ts once regardless of session count and skips an empty registry', () => projectFixture(({ project, app, call }) => {
+  // Count actual reads in the CLI child, independent of the file timestamps used for last edit.
+  const preload = join(project, 'reads.mjs')
+  writeFileSync(preload, `
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    import { basename, dirname } from 'node:path'
+    const read = fs.readFileSync
+    fs.readFileSync = (file, ...args) => {
+      if (typeof file === 'string' && basename(file) === 'meta.ts') console.error('read', basename(dirname(file)))
+      return read(file, ...args)
+    }
+    syncBuiltinESMExports()
+  `)
+  mkdirSync(join(app, '.proto'), { recursive: true })
+  writeFileSync(join(project, '.prototypes', 'sessions.json'), JSON.stringify([app]))
+  writeFileSync(join(app, 'session.json'), JSON.stringify({ name: 'Kestrel' }))
+  const slugs = ['cart', 'home', 'search']
+  for (const slug of slugs) {
+    const dir = join(app, 'src', 'protos', slug)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'meta.ts'), 'export default {"session":"s0"}')
+  }
+  for (const n of [0, 1, 40]) {
+    const sessions = Object.fromEntries(Array.from({ length: n }, (_, i) => ['s' + i, {}]))
+    writeFileSync(join(app, '.proto', 'sessions.json'), JSON.stringify(sessions))
+    const r = call(['ls'], { NODE_OPTIONS: '--import=' + pathToFileURL(preload).href })
+    ok(r)
+    const reads = r.stderr.split(/\r?\n/).filter(line => line.startsWith('read ')).sort()
+    assert.deepEqual(reads, n ? slugs.map(s => 'read ' + s) : [])
+  }
 }))
 
 test('an update publishes under the session the share was made in', () => {
