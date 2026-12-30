@@ -318,7 +318,17 @@ function moveDir(from, to) {
   for (let i = 0; ; i++) {
     try { return renameSync(from, to) } catch (e) {
       if (!BUSY.has(e.code)) throw e
-      if (i >= 40) { cpSync(from, to, { recursive: true }); rmSync(from, { recursive: true, force: true }); return }
+      if (i >= 40) {
+        // A waiter can see the destination while it is being copied. Publish batch.json last,
+        // after every attachment, so it can't take the folder out from under the copy.
+        const batch = join(from, 'batch.json')
+        if (existsSync(batch)) {
+          cpSync(from, to, { recursive: true, filter: path => path !== batch })
+          cpSync(batch, join(to, 'batch.json'))
+        } else cpSync(from, to, { recursive: true })
+        rmSync(from, { recursive: true, force: true })
+        return
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
     }
   }
@@ -520,8 +530,6 @@ export const sketchOf = s => {
   return { stage: { w: s.stage.w, h: s.stage.h }, items: [...byId.values()] }
 }
 
-// Called once a batch is in new/: the listener's wake while this server runs, nothing in `proto share take`.
-let stored = () => {}
 /**
  * Writes one send from the page as a new batch; images come as data URLs and are stored as files.
  * All of it is checked before anything is written: actions need a variant (except a published
@@ -719,7 +727,6 @@ export function receive(data, root = dir, { check = false, catalog = new Map() }
     // Complete before anyone can see it: a waiter only ever finds a whole batch in new/.
     mkdirSync(join(inbox, 'new'), { recursive: true })
     moveDir(folder, join(inbox, 'new', id))
-    stored()
     return { batch, moved }
   }
   // Hold the session lock across both the disk check and publication.
@@ -779,7 +786,6 @@ function receiveIntake(data) {
   mkdirSync(join(inbox, 'new'), { recursive: true })
   moveDir(folder, join(inbox, 'new', id))
   writeWhole(intakeFile, JSON.stringify({ ...cur, status: 'answered', answeredAt: at, batch: id, answered }, null, 2) + '\n')
-  stored()
   return batch
 }
 
@@ -1032,6 +1038,7 @@ export function prototypeServer(session) {
                 res.statusCode = status
                 res.setHeader('content-type', 'application/json')
                 res.end(JSON.stringify(body))
+                if (route === '/share/send' && body?.batch) listener.wake()
               }, e => fail(500, String(e?.message || e).slice(0, 300)))
               return
             }
@@ -1132,6 +1139,7 @@ export function prototypeServer(session) {
             const body = JSON.stringify(got ? { ...status(), sent: got.batch.id, moved: got.moved, results } : heard ? { ...status(), sent: heard.id } : took ? { ...status(), withdrawn: took } : status())
             res.setHeader('content-type', 'application/json')
             res.end(body)
+            if (got || heard) listener.wake()
             if (route === '/stop') setTimeout(() => stop('stopped from the page'), 100)
           } catch (e) { fail(500, String(e?.message || e).slice(0, 300)) }
         })
@@ -1141,7 +1149,6 @@ export function prototypeServer(session) {
       mkdirSync(inbox, { recursive: true })
       mkdirSync(intakeDir, { recursive: true })
       const listener = commentListener(dir)
-      stored = listener.wake
       server.httpServer?.once('close', () => listener.close())
       let pending
       const changed = () => { clearTimeout(pending); pending = setTimeout(() => server.ws.send({ type: 'custom', event: 'proto:inbox', data: inboxStatus() }), 100) }

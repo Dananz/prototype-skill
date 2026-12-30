@@ -2284,21 +2284,22 @@ const inboxDir = dir => join(dir, '.proto', 'inbox')
 const batchesIn = (dir, sub) => { try { return readdirSync(join(inboxDir(dir), sub)).filter(f => !f.startsWith('.')).sort() } catch { return [] } }
 // One background waiter per conversation; another's, alive, means its comments are left for it.
 const waiterFile = (dir, sid = sessionId()) => join(inboxDir(dir), 'waiters', `${sid}.json`)
-const waiting = (dir, sid) => { const w = readJson(waiterFile(dir, sid), null); return !!w && alive(w.pid) }
 
 // A batch that can't be taken or read is said so (on stderr), never skipped without a word, and
 // once: `--wait` takes again every few seconds and would say it each time.
 const told = new Set()
 const tell = (id, what) => { if (!told.has(id)) { told.add(id); console.error(`batch ${id} ${what}`) } }
-function take(dir) {
+function take(dir, ids = batchesIn(dir, 'new')) {
   const taken = []
   mkdirSync(join(inboxDir(dir), 'taken'), { recursive: true })
   const sid = sessionId(), held = {}
-  for (const id of batchesIn(dir, 'new')) {
+  for (const id of ids) {
     const from = join(inboxDir(dir), 'new', id)
     // Another conversation's comments, while it listens or waits, are left for it (app/listener.mjs wakes()).
-    const owner = readJson(join(from, 'batch.json'), null)?.owner
-    if (owner && owner !== sid && (wakes(dir, owner) === owner || waiting(dir, owner))) { held[owner] = (held[owner] || 0) + 1; continue }
+    const batch = readJson(join(from, 'batch.json'), null)
+    if (!batch) { if (existsSync(from)) tell(id, 'is not readable yet, left in the inbox'); continue }
+    const owner = batch.owner
+    if (owner && owner !== sid && wakes(dir, owner) === owner) { held[owner] = (held[owner] || 0) + 1; continue }
     try { moveDir(from, join(inboxDir(dir), 'taken', id)) } catch (e) { if (existsSync(from)) tell(id, `could not be taken (${e?.code ?? e?.message ?? e})`); continue /* else another reader took it */ }
     const file = join(inboxDir(dir), 'taken', id, 'batch.json')
     const b = readJson(file, null)
@@ -2811,29 +2812,30 @@ async function inbox() {
   // Wakes the moment the page's server renames a batch into new/ (it arrives whole), or after a
   // second to check the server is still up. Polling once a second added half a second on average
   // between Send and this waking. The watcher is closed before a batch is moved out of new/:
-  // Windows can refuse a rename in a directory something holds open. seen: new/ as last read, so a
-  // batch that landed before the watcher was up isn't left for the second's check.
+  // Windows can refuse a rename in a directory something holds open.
   const fresh = join(inboxDir(dir), 'new')
   mkdirSync(fresh, { recursive: true })
   const arrival = seen => new Promise(ok => {
     let w = null
     const go = () => { clearTimeout(t); try { w?.close() } catch { /* gone */ } ok() }
     const t = setTimeout(go, 1000)
-    try { w = watch(fresh, go) } catch { /* no watcher here: the second's check still runs */ }
-    if (batchesIn(dir, 'new').join() !== seen) go()
+    try {
+      w = watch(fresh, go)
+      w.on('error', () => w.close()) // keep the timeout if the watcher fails
+    } catch { /* no watcher here: the second's check still runs */ }
+    // Close the gap between the last listing and installing the watcher, even with held batches.
+    if (batchesIn(dir, 'new').join() !== seen.join()) go()
   })
   while (Date.now() < end) {
     const ids = batchesIn(dir, 'new')
     if (ids.length) {
-      // Taken as it lands; a second send waits in new/ for the next listen, which takes it at once.
-      // A batch copied in (Windows, when a rename is refused) may not be whole yet.
-      if (!ids.every(id => readJson(join(fresh, id, 'batch.json'), null))) await sleep(1500)
-      const got = take(dir)
+      // Claim this snapshot together. Later sends stay in new/ for the next listen.
+      const got = take(dir, ids)
       if (got.length) await sharedTaken(dir, got)
       if (got.length) { done(); got.forEach(b => printBatch(dir, b)); stillOpen(dir, got.map(b => b.id)); return }
     }
     if (!alive(readSession(dir)?.pid)) { done(); return console.log('the server stopped, so no comments can come. `proto up`, then listen again.') }
-    await arrival(ids.join())
+    await arrival(ids)
   }
   done()
   console.log(`no comments in ${minutes} min. Listen again: proto inbox --wait`)

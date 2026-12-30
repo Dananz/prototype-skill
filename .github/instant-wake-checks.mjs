@@ -28,15 +28,18 @@ async function fixture(t, { listening = true } = {}) {
   // A webhook that answers at once, late (held), or with an error.
   const hook = { hits: [], code: 200, held: null }
   const server = createServer((req, res) => {
+    if (req.method === 'PATCH') return res.end(JSON.stringify({ ...hook.viewer, status: 'sent' }))
     let body = ''
     req.on('data', d => { body += d }).on('end', async () => { hook.hits.push(JSON.parse(body).batchIds); await hook.held; res.writeHead(hook.code); res.end() })
   })
   await new Promise(ok => server.listen(0, '127.0.0.1', ok))
   t.after(() => { server.closeAllConnections(); server.close() })
-  if (listening) put(join(inbox, 'listeners', 'wake.json'), { url: `http://127.0.0.1:${server.address().port}/`, id: 'task', threadId: 'thread', session: 'wake' })
+  const url = `http://127.0.0.1:${server.address().port}/`
+  const register = (sid, fields) => put(join(inbox, 'listeners', `${sid}.json`), { url, id: sid, threadId: 'thread', session: sid, ...fields })
+  if (listening) register('wake')
   // Written aside and renamed in, as the server and `proto share take` do.
-  const store = id => {
-    put(join(inbox, '.incoming', id, 'batch.json'), { id, at: new Date().toISOString(), comments: [{ n: 1, route: 'one/A', text: `Text of ${id}` }] })
+  const store = (id, owner) => {
+    put(join(inbox, '.incoming', id, 'batch.json'), { id, owner, at: new Date().toISOString(), comments: [{ n: 1, route: 'one/A', text: `Text of ${id}` }] })
     mkdirSync(join(inbox, 'new'), { recursive: true })
     renameSync(join(inbox, '.incoming', id), join(inbox, 'new', id))
   }
@@ -45,7 +48,7 @@ async function fixture(t, { listening = true } = {}) {
   const args = [cli, 'inbox', '--project', project, '--session', 'wake']
   const pump = options => { const p = commentListener(app, options); t.after(() => p.close()); return p }
   const hold = () => { let release; hook.held = new Promise(ok => { release = () => { hook.held = null; ok() } }); return release }
-  return { app, inbox, put, hook, store, take, env, args, pump, hold, waiting: () => readdirSync(join(inbox, 'new')).sort() }
+  return { app, inbox, put, hook, store, take, env, args, pump, hold, register, url, waiting: () => readdirSync(join(inbox, 'new')).sort() }
 }
 
 // The session's own server module, on a bare HTTP server, with every timer and file watcher left out:
@@ -75,7 +78,7 @@ async function serve(t, f) {
     const r = await fetch(`http://127.0.0.1:${http.address().port}/__proto/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const answer = await r.json()
     assert.equal(r.status, 200, JSON.stringify(answer))
-    return answer.sent
+    return answer.sent ?? answer.batch
   }
   return { post, receive }
 }
@@ -93,8 +96,42 @@ test('comments, intake answers and comments from links wake the agent without th
   await heard(await s.post('comments', comment('Taller')))
   f.put(join(f.app, '.proto', 'intake', 'current.json'), { id: 'q1', status: 'open', questions: [{ id: 'job', kind: 'text', title: 'Job?' }] })
   await heard(await s.post('intake', { id: 'q1', answers: { job: ['Bookings'] } }))
-  // What the links tray's Send calls with the host's rows (app/share/routes.mjs).
-  await heard(s.receive(comment('From the tray')).batch.id)
+  // Exercise the real tray route with a loopback owner API and a private file token.
+  for (const [key, value] of Object.entries({ HOME: f.env.HOME, USERPROFILE: f.env.HOME, PROTO_SHARE_TOKEN_STORE: 'file' })) {
+    const before = process.env[key]
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before })
+    process.env[key] = value
+  }
+  const config = join(f.env.HOME, '.config', 'prototype')
+  f.put(join(config, 'hosts.json'), [{ name: 'local', url: f.url, stage: 'local' }])
+  writeFileSync(join(config, 'token-local'), 'test')
+  const id = '00000000-0000-4000-8000-000000000001', share = 'abcdefghjk'
+  f.hook.viewer = { id, share: { id: share, version: 1 }, version: 1, variant: 'one/A', author: { login: 'viewer' }, status: 'new', body: 'From the tray', created_at: 1, updated_at: 1 }
+  f.put(join(f.app, '.proto', 'shares.json'), [{ id: share, host: 'local' }])
+  f.put(join(f.app, '.proto', 'shares', 'tray.json'), { items: { [`${share}/${id}`]: f.hook.viewer } })
+  await heard(await s.post('share/send', { ids: [id] }))
+})
+
+test('a refused folder rename copies every attachment before exposing batch.json', async t => {
+  const f = await fixture(t), { receive } = await serve(t, f)
+  const rename = fs.renameSync, copy = fs.cpSync, wait = Atomics.wait
+  let published = false
+  try {
+    // Force the Windows sharing violation fallback, skipping its forty sleeps.
+    Atomics.wait = () => {}
+    fs.renameSync = () => { throw Object.assign(Error('busy'), { code: 'EBUSY' }) }
+    fs.cpSync = (from, to, options) => {
+      copy(from, to, options)
+      if (to.endsWith('batch.json')) {
+        const image = JSON.parse(readFileSync(to)).comments[0].images[0].file
+        assert.equal(readFileSync(join(to, '..', image), 'utf8'), 'abc')
+        published = true
+      } else assert.equal(existsSync(join(to, 'batch.json')), false)
+    }
+    syncBuiltinESMExports()
+    receive({ comments: [{ route: 'one/A', text: 'Image', images: [{ dataUrl: 'data:image/png;base64,YWJj' }] }] })
+  } finally { fs.renameSync = rename; fs.cpSync = copy; Atomics.wait = wait; syncBuiltinESMExports() }
+  assert.ok(published)
 })
 
 test('the page is answered while the webhook still hangs, and quick sends share its wake', async t => {
@@ -103,7 +140,8 @@ test('the page is answered while the webhook still hangs, and quick sends share 
   await until(() => f.hook.hits.length, 'the webhook was never called')
   ids.push(...await Promise.all(Array.from({ length: 20 }, (_, i) => s.post('comments', comment(`Quick ${i}`)))))
   release()
-  await sleep(300)
+  await until(() => existsSync(join(f.inbox, 'listeners', 'wake-notified.json')), 'webhook not recorded')
+  await new Promise(ok => setImmediate(ok))
   assert.deepEqual(f.hook.hits, [[ids[0]]], 'one wake covers every batch still waiting')
   assert.deepEqual(f.waiting(), ids.sort())
 })
@@ -113,21 +151,52 @@ test('a batch that lands during a delivery is woken for when the agent already t
   f.store('b1'); pump.wake()
   await until(() => f.hook.hits.length === 1, 'no first wake')
   f.take('b1'); f.store('b2'); pump.wake(); pump.wake()
-  await sleep(50); release()
+  await new Promise(ok => setImmediate(ok))
+  assert.deepEqual(f.hook.hits, [['b1']])
+  release()
   await until(() => f.hook.hits.length === 2, 'the second batch was lost')
-  await sleep(100)
+  await pump.flush()
   assert.deepEqual(f.hook.hits, [['b1'], ['b2']])
 })
 
+test('a live waiter gets its own batch without waking the fallback listener', async t => {
+  const f = await fixture(t), pump = f.pump({ intervalMs: 0 })
+  const waiter = join(f.inbox, 'waiters', 'other.json')
+  f.put(waiter, { pid: process.pid })
+  f.store('b1', 'other')
+  await pump.flush()
+  assert.deepEqual(f.hook.hits, [])
+  rmSync(waiter)
+  await pump.flush()
+  assert.deepEqual(f.hook.hits, [['b1']])
+})
+
+test('while another owner is being notified, a pickup or opt-out cancels the stale delivery', async t => {
+  const f = await fixture(t), pump = f.pump({ intervalMs: 0 }), release = f.hold()
+  f.register('x'); f.register('y')
+  for (const sid of ['wake', 'x', 'y']) f.store(sid, sid)
+  const sending = pump.flush()
+  await until(() => f.hook.hits.length, 'no wake')
+  const [taken, closed] = f.waiting().filter(id => id !== f.hook.hits[0][0])
+  f.take(taken); f.register(closed, { lifecycle: 'closed' })
+  release(); await sending
+  assert.equal(f.hook.hits.length, 1)
+})
+
 test('a webhook that is down is left to the poll, however many sends come', async t => {
-  const f = await fixture(t), pump = f.pump({ intervalMs: 50, retryMs: 600 })
+  let now = Date.now()
+  const f = await fixture(t), pump = f.pump({ intervalMs: 50, retryMs: 600, now: () => now })
   f.hook.code = 503
-  for (const id of ['b1', 'b2', 'b3', 'b4']) { f.store(id); pump.wake(); await sleep(20) }
-  assert.equal(f.hook.hits.length, 1, 'sends must respect the retry delay')
+  f.store('b1'); pump.wake()
   await until(() => listenerStatus(f.app).error, 'the failure is not reported')
   f.hook.code = 200
-  await until(() => f.hook.hits.length === 2, 'the poll never retried')
-  await sleep(700)
+  for (const id of ['b2', 'b3', 'b4']) { f.store(id); pump.wake() }
+  await new Promise(ok => setImmediate(ok))
+  await pump.flush()
+  assert.equal(f.hook.hits.length, 1, 'sends must respect the retry delay')
+  now += 600
+  await until(() => !listenerStatus(f.app).error, 'the poll never retried')
+  await pump.flush()
   assert.deepEqual(f.hook.hits[1], ['b1', 'b2', 'b3', 'b4'])
   assert.equal(f.hook.hits.length, 2)
   assert.equal(listenerStatus(f.app).error, null)
@@ -137,48 +206,92 @@ test('the poll finds a batch another process stored, and a closed listener wakes
   const f = await fixture(t), pump = f.pump({ intervalMs: 50 })
   f.store('b1')
   await until(() => f.hook.hits.length === 1, 'the poll missed it')
-  await sleep(100); f.take('b1'); f.store('b2'); pump.close(); pump.wake()
-  await sleep(150)
+  await pump.flush()
+  f.take('b1'); f.store('b2'); pump.wake(); pump.close(); pump.wake()
+  await new Promise(ok => setImmediate(ok))
+  await pump.flush()
   assert.deepEqual(f.hook.hits, [['b1']])
+  const restarted = f.pump({ intervalMs: 0 })
+  await restarted.flush()
+  await restarted.flush()
+  assert.deepEqual(f.hook.hits, [['b1'], ['b2']])
 })
 
 // A background `proto inbox --wait` that is listening (or already ended), with its output so far.
-async function waiter(t, f) {
-  const p = spawn(process.execPath, [...f.args, '--wait', '--timeout', '1'], { env: f.env, stdio: ['ignore', 'pipe', 'pipe'] })
-  t.after(() => p.kill())
+async function waiter(t, f, preload = '') {
+  const args = preload ? ['--import', 'data:text/javascript,' + encodeURIComponent(preload)] : []
+  const p = spawn(process.execPath, [...args, ...f.args, '--wait', '--timeout', '1'], { env: f.env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 })
+  t.after(() => { if (p.exitCode === null) p.kill() })
   const w = { out: '' }
   p.stdout.on('data', d => { w.out += d })
-  w.ended = new Promise(ok => p.on('exit', ok))
+  p.stderr.on('data', d => { w.out += d })
+  w.ended = new Promise(ok => p.on('close', ok))
   await until(() => w.out.includes('listening for') || p.exitCode !== null, 'never listened', 20_000)
   return w
 }
 
-test('--wait takes a batch as it lands, and the next one takes what came in between', async t => {
-  const f = await fixture(t, { listening: false }), took = []
-  // The best of three: a busy machine is slow once, a fixed wait every time.
-  for (let i = 0; i < 3; i++) {
-    const w = await waiter(t, f)
-    await sleep(200)
-    const at = performance.now()
-    f.store(`b${i}`)
-    await until(() => w.out.includes(`Text of b${i}`), 'the batch was not printed')
-    took.push(performance.now() - at)
-    await w.ended
-  }
-  assert.ok(Math.min(...took) < 1200, `took ${took.map(Math.round)} ms`)
-  f.store('between')
+test('--wait closes the watch registration gap, then takes later sends together on rearm', async t => {
+  const f = await fixture(t, { listening: false })
+  // Land between listing and watch(). Neither the poll nor a fixed grace period may be needed.
+  const w = await waiter(t, f, `
+    import fs from 'node:fs'
+    import { join } from 'node:path'
+    import { syncBuiltinESMExports } from 'node:module'
+    const watch = fs.watch, timer = setTimeout
+    fs.watch = (dir, fn) => {
+      fs.mkdirSync(join(dir, 'gap'))
+      fs.writeFileSync(join(dir, 'gap', 'batch.json'), JSON.stringify({ id: 'gap', comments: [{ n: 1, route: 'one/A', text: 'In the gap' }] }))
+      return watch(dir, fn)
+    }
+    syncBuiltinESMExports()
+    globalThis.setTimeout = (fn, ms, ...args) => timer(() => {
+      if (ms >= 1000) console.log('delayed pickup')
+      fn(...args)
+    }, ms)
+  `)
+  assert.equal(await w.ended, 0, w.out)
+  assert.match(w.out, /In the gap/)
+  assert.doesNotMatch(w.out, /delayed pickup/)
+  f.store('between'); f.store('second')
   const next = await waiter(t, f)
-  await next.ended
+  assert.equal(await next.ended, 0, next.out)
   assert.match(next.out, /Text of between/)
-  assert.equal(next.out.match(/^batch /gm).length, 1, 'only the new batch is handed over')
+  assert.match(next.out, /Text of second/)
+  assert.equal(next.out.match(/^batch /gm).length, 2)
   assert.deepEqual(f.waiting(), [])
 })
 
-test('--wait gives a batch that is still being copied in time to be whole', async t => {
-  const f = await fixture(t, { listening: false }), w = await waiter(t, f)
+test('--wait falls back to the poll on a watcher error and closes the watch before pickup', async t => {
+  const f = await fixture(t, { listening: false })
+  const w = await waiter(t, f, `
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    const watch = fs.watch
+    fs.watch = dir => {
+      const w = watch(dir, () => {})
+      w.on('close', () => console.log('watch closed'))
+      queueMicrotask(() => w.emit('error', Error('watch unavailable')))
+      return w
+    }
+    syncBuiltinESMExports()
+  `)
+  await until(() => w.out.includes('watch closed') || w.out.includes('watch unavailable'), 'watch leaked after error')
+  assert.match(w.out, /watch closed/)
+  f.store('after')
+  assert.equal(await w.ended, 0, w.out)
+  assert.match(w.out, /Text of after/)
+})
+
+test('a partial copy stays in new/ and does not block other sends', async t => {
+  const f = await fixture(t, { listening: false })
   mkdirSync(join(f.inbox, 'new', 'slow'), { recursive: true })
-  await sleep(300)
+  f.store('ready')
+  const first = await waiter(t, f)
+  assert.equal(await first.ended, 0, first.out)
+  assert.match(first.out, /Text of ready/)
+  assert.deepEqual(f.waiting(), ['slow'])
+  const w = await waiter(t, f)
   f.put(join(f.inbox, 'new', 'slow', 'batch.json'), { id: 'slow', comments: [{ n: 1, route: 'one/A', text: 'Text of slow' }] })
-  await w.ended
+  assert.equal(await w.ended, 0, w.out)
   assert.match(w.out, /Text of slow/)
 })
