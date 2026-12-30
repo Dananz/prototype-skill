@@ -75,7 +75,9 @@ test('a star alone keeps the gallery still, including after an atomic meta.ts re
   t.mock.method(Date, 'now', () => now)
   const readers = new Set([{ url: '/src/registry.ts' }]), main = new Set([{ url: '/src/main.ts' }])
   const sheet = { importers: new Set([{ url: '/shell/shell.css' }]) }
-  const variant = { transformResult: {} }
+  const shared = { url: '/src/protos/about/parts.tsx', importedModules: new Set(), transformResult: { code: 'export const Tile = () => null' } }
+  const variant = { url: '/src/protos/home/A.tsx', importedModules: new Set([shared]), transformResult: { code: "import { Tile } from '../about/parts'" } }
+  variant.importedModules.add(variant) // React refresh can add a self-import
   const modules = file => {
     if (file === meta) return new Set([sheet, { importers: readers }])
     if (file.endsWith('registry.ts')) return new Set([sheet, { importers: main }])
@@ -137,19 +139,19 @@ test('a star alone keeps the gallery still, including after an atomic meta.ts re
     variant.transformResult = null
     replace(star)
     assert.notEqual(key(), base, 'a variant has not loaded yet')
-    variant.transformResult = {}
+    variant.transformResult = { code: 'export default () => null' }
     const missing = key()
     replace({})
     assert.notEqual(key(() => undefined), missing, 'missing graph')
     const previous = key()
     replace(star)
     assert.notEqual(key(file => new Set([...modules(file), { importers: new Set() }])), previous, 'an unexplained request for metadata')
-    for (const code of ["import m from './meta'", "export { protos } from '../../registry'", "import('./' + file)", "fetch(url)"]) {
-      writeFileSync(helper, code)
+    for (const code of [null, "import m from './meta'", "export { protos } from '../../registry'", "import('./' + file)", "fetch(url)", "new XMLHttpRequest()"]) {
+      shared.transformResult = code && { code }
       replace({})
       const before = key()
       replace(star)
-      assert.notEqual(key(), before, code)
+      assert.notEqual(key(), before, code ?? 'a helper is still loading')
     }
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

@@ -113,10 +113,20 @@ function shellOnly(folder, files, modules) {
       return readers.includes(reader) && readers.every(url => url === reader || url === '/shell/shell.css')
     }
     if (!only(join(folder, 'meta.ts'), '/src/registry.ts') || !only(join(folder, '../../registry.ts'), '/src/main.ts')) return false
+    // A shared helper can fetch the metadata without importing it. Check Vite's loaded
+    // code even outside this folder, stopping at the shell and installed packages.
+    const seen = new Set()
+    const safe = m => {
+      if (seen.has(m) || m.url.includes('/node_modules/') || /^\/(shell\/|@vite\/|@react-refresh$)/.test(m.url)) return true
+      seen.add(m)
+      const code = m.transformResult?.code
+      if (typeof code !== 'string' || /\b(fetch|XMLHttpRequest|favorites|registry)\b|\/meta\b|\bimport\s*\(/.test(code)) return false
+      return [...m.importedModules].every(safe)
+    }
     return files.every(([name]) => {
-      const file = join(folder, name)
-      if (/^[A-Z]{1,2}\.[jt]sx$/.test(name) && ![...modules(file) ?? []].some(m => m.transformResult)) return false
-      return !/\b(meta|registry|favorites|fetch|XMLHttpRequest)\b|\bimport\s*\(/.test(readFileSync(file, 'utf8'))
+      if (!/^[A-Z]{1,2}\.[jt]sx$/.test(name)) return true
+      const loaded = [...modules(join(folder, name)) ?? []].filter(m => m.transformResult)
+      return loaded.length === 1 && safe(loaded[0])
     })
   } catch { return false }
 }
