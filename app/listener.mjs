@@ -239,23 +239,23 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
     }
   }
   const flush = () => running || (running = deliver().catch(() => { for (const sid of listenerSids(root)) nextTry.set(sid, now() + retryMs) }).finally(() => { running = null }))
-  // Queue one scan after the response. If a webhook is in flight, wait for its receipts first:
-  // any sends that arrived since its scan are either covered by it or need a fresh wake after pickup.
-  let queued = false
+  // Give simultaneous sends a turn before starting the webhook timeout. On a large project their
+  // status responses can otherwise block the event loop for the whole timeout. Never extend this
+  // window on another send. If a delivery is already in flight, scan again once it records receipts.
+  let queued
   const wake = () => {
     if (queued || closed) return
-    queued = true
-    setImmediate(async () => {
+    queued = setTimeout(async () => {
       if (running) await running
-      queued = false
+      queued = null
       if (!closed) flush()
-    })
+    }, 8)
   }
   // The poll retries what failed, and finds batches another process stored.
   const timer = intervalMs > 0 ? setInterval(flush, intervalMs) : null
   timer?.unref()
   return {
     flush, wake, status: () => listenerStatus(root),
-    close() { closed = true; clearInterval(timer); controller?.abort() },
+    close() { closed = true; clearInterval(timer); clearTimeout(queued); controller?.abort() },
   }
 }

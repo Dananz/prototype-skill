@@ -141,9 +141,21 @@ test('the page is answered while the webhook still hangs, and quick sends share 
   ids.push(...await Promise.all(Array.from({ length: 20 }, (_, i) => s.post('comments', comment(`Quick ${i}`)))))
   release()
   await until(() => existsSync(join(f.inbox, 'listeners', 'wake-notified.json')), 'webhook not recorded')
-  await new Promise(ok => setImmediate(ok))
+  await sleep(30)
   assert.deepEqual(f.hook.hits, [[ids[0]]], 'one wake covers every batch still waiting')
   assert.deepEqual(f.waiting(), ids.sort())
+})
+
+test('sends queued together share one scan and one webhook payload', async t => {
+  const f = await fixture(t), pump = f.pump({ intervalMs: 0 })
+  const timer = t.mock.method(globalThis, 'setTimeout')
+  f.store('b1'); pump.wake()
+  f.store('b2'); pump.wake()
+  assert.equal(timer.mock.callCount(), 1, 'a second send must not extend the window')
+  timer.mock.restore()
+  await until(() => f.hook.hits.length, 'no wake for the burst')
+  await pump.flush()
+  assert.deepEqual(f.hook.hits, [['b1', 'b2']])
 })
 
 test('a batch that lands during a delivery is woken for when the agent already took the first', async t => {
@@ -151,7 +163,7 @@ test('a batch that lands during a delivery is woken for when the agent already t
   f.store('b1'); pump.wake()
   await until(() => f.hook.hits.length === 1, 'no first wake')
   f.take('b1'); f.store('b2'); pump.wake(); pump.wake()
-  await new Promise(ok => setImmediate(ok))
+  await sleep(30)
   assert.deepEqual(f.hook.hits, [['b1']])
   release()
   await until(() => f.hook.hits.length === 2, 'the second batch was lost')
@@ -191,7 +203,7 @@ test('a webhook that is down is left to the poll, however many sends come', asyn
   await until(() => listenerStatus(f.app).error, 'the failure is not reported')
   f.hook.code = 200
   for (const id of ['b2', 'b3', 'b4']) { f.store(id); pump.wake() }
-  await new Promise(ok => setImmediate(ok))
+  await sleep(30)
   await pump.flush()
   assert.equal(f.hook.hits.length, 1, 'sends must respect the retry delay')
   now += 600
@@ -208,7 +220,7 @@ test('the poll finds a batch another process stored, and a closed listener wakes
   await until(() => f.hook.hits.length === 1, 'the poll missed it')
   await pump.flush()
   f.take('b1'); f.store('b2'); pump.wake(); pump.close(); pump.wake()
-  await new Promise(ok => setImmediate(ok))
+  await sleep(30)
   await pump.flush()
   assert.deepEqual(f.hook.hits, [['b1']])
   const restarted = f.pump({ intervalMs: 0 })
