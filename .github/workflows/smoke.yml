@@ -28,7 +28,7 @@ jobs:
       - name: Comment draft updates
         run: node .github/comment-store-unit-checks.mjs
       - name: One app per project
-        run: node --test .github/project-checks.mjs
+        run: node --test .github/project-checks.mjs .github/pool-checks.mjs
       # The first Chrome launch on a fresh runner can outlast both the daemon and
       # stills startup deadlines. Check it once before the parallel browser tests.
       - name: Verify cold Chrome startup
@@ -52,6 +52,8 @@ jobs:
           node --test .github/skill-checks.mjs
       - name: Inbox broadcasts
         run: node --test .github/inbox-broadcast-checks.mjs
+      - name: Stars and gallery stills
+        run: node --test .github/star-stills-checks.mjs
       - name: Sketch mode
         run: node --test .github/sketch-checks.mjs
       - name: Agent compatibility

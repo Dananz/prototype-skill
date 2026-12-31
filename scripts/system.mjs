@@ -28,10 +28,21 @@ const docIn = dir => { try { const f = readdirSync(dir).find(n => n.toLowerCase(
 const DESIGN_DOC = /^(?:(?:docs|design|\.github)\/)?(?:design(?:[-_](?:system|tokens|guide|guidelines))?|style[-_]?guide|styling|ui[-_](?:guide|guidelines|system|kit))\.md$/i
 
 function otherDocsIn(project, app) {
-  const md = filesOf(project, ['*.md'])
+  // Look for the few names on disk first: git lists the whole project, once per app, to match "*.md".
+  // Its answer still decides (ignored files, submodules), asked only about what is there. filesOf skips .github.
+  const isDoc = rel => DESIGN_DOC.test(rel) && rel.toLowerCase() !== 'design.md'
+  const ls = dir => { try { return readdirSync(join(project, dir)) } catch { return [] } }
+  const there = [...new Set(['', app])].flatMap(at => {
+    const top = ls(at), under = d => at ? `${at}/${d}` : d
+    return [...top, ...top.filter(d => /^(?:docs|design)$/i.test(d)).flatMap(d => ls(under(d)).map(n => `${d}/${n}`))]
+      .filter(isDoc).map(under)
+  })
+  if (!there.length) return []
+  // Both spellings: git may know a file by another case, but misses some new files when told to ignore it.
+  const md = filesOf(project, there.flatMap(f => [`:(literal)${f}`, `:(icase,literal)${f}`])).filter(f => f.endsWith('.md'))
   const at = prefix => md.filter(f => {
     const rel = prefix ? (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : null) : f
-    return rel && DESIGN_DOC.test(rel) && rel.toLowerCase() !== 'design.md'
+    return rel && isDoc(rel)
   }).sort().map(f => join(project, f))
   return [...new Set([...at(''), ...(app ? at(app) : [])])]
 }

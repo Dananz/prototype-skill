@@ -147,7 +147,15 @@ export default function C() { return <main className="share-link-tile"><h1>MARK-
   assert(two.html.includes('MARK-B'), 'publishes are serialized: the second build failed')
   assert(one.ended <= two.started || two.ended <= one.started, `publishes are serialized: the builds overlapped (${one.started}-${one.ended} and ${two.started}-${two.ended})`)
   // The slot is held by C: a share of B alone has no slot, so nothing is plugged in.
-  const onlyB = await buildShare({ sessionDir: app, scope: { protos: [{ id: 'share-link', variants: ['B'] }], start: 'share-link/B' }, info })
+  // Built as the dev server builds it for the page, whose temp folder may have gone with the agent run that started it.
+  const temp = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map(k => [k, process.env[k]])), gone = mkdtempSync(join(tmpdir(), 'share-link-gone-'))
+  rmSync(gone, { recursive: true })
+  for (const k of Object.keys(temp)) process.env[k] = gone
+  let onlyB
+  try { onlyB = await buildShare({ sessionDir: app, scope: { protos: [{ id: 'share-link', variants: ['B'] }], start: 'share-link/B' }, info, localOnly: true }) } catch (e) { fail(`temp folder gone: buildShare threw: ${e?.stack || e}`) } finally {
+    for (const [k, v] of Object.entries(temp)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    rmSync(gone, { recursive: true, force: true })
+  }
   assert(onlyB.html.includes('MARK-B') && !onlyB.html.includes('MARK-SLOT-B') && !onlyB.html.includes('slot-src/B'), 'slot holder: a share without the slot\'s variant carries its plugged-in variant')
   assert(!existsSync(join(app, '.proto', 'shares', '.lock')), 'publishes are serialized: the lock was left behind')
   assert(!readdirSync(join(app, '.proto', 'shares')).length, 'build leaves the session alone: something was left in .proto/shares')

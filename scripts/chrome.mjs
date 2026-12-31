@@ -6,7 +6,8 @@ import { hostname, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export function findChrome() {
+/** The browser's executable, or undefined when this machine has none. */
+export function chromePath() {
   if (process.env.CHROME) return process.env.CHROME
   const env = process.env
   const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean)
@@ -20,6 +21,10 @@ export function findChrome() {
     const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8', windowsHide: true })
     if (r.status === 0) return r.stdout.split(/\r?\n/)[0].trim()
   }
+}
+export function findChrome() {
+  const found = chromePath()
+  if (found) return found
   console.error('No Chrome, Chromium or Edge found. Install Chrome, or set CHROME to a Chromium browser\'s executable.')
   process.exit(1)
 }
@@ -153,16 +158,20 @@ const alive = pid => { try { process.kill(pid, 0); return true } catch (e) { ret
 class ChromeDisconnected extends Error {
   constructor() { super('Chrome connection closed') }
 }
+/** A page whose script never yields (an endless loop in the design) answers nothing, ever. */
+export class PageStuck extends Error {
+  constructor(seconds) { super(`the page stopped answering for ${seconds} s (an endless loop in the design?)`) }
+}
 
 // The page marks <html data-ready="1"> once the shell has drawn. Mid-navigation documentElement can be
-// null and a page error is only "not yet". A lost connection is final. `evaluate` runs an expression in
+// null and a page error is only "not yet". A lost connection or a stuck page is final. `evaluate` runs an expression in
 // the page and resolves to its value. False if the page wasn't ready within tries × every ms.
 export async function waitReady(evaluate, { tries = 700, every = 15 } = {}) {
   for (let i = 0; i < tries; i++) {
     try {
       if (await evaluate('document.documentElement?.dataset.ready === "1"')) return true
     } catch (e) {
-      if (e instanceof ChromeDisconnected) throw e
+      if (e instanceof ChromeDisconnected || e instanceof PageStuck) throw e
     }
     await new Promise(r => setTimeout(r, every))
   }
@@ -219,12 +228,42 @@ function tryOpenWs(wsUrl, timeoutMs = 400) {
 /**
  * Connects to a session's warm headless Chrome (starting the background daemon if needed),
  * or falls back to an ephemeral Chrome instance. Returns `{ ws, send, onEvent, close }`.
+ * Nobody is there to answer a page's alert, confirm or prompt, which blocks it: each is cancelled.
+ * A page that leaves `stuck` checks in a row (one every `every` ms) unanswered while a command waits
+ * on it is closed and its commands fail with PageStuck; other pages go on.
  */
-export async function connectChrome(sessionDir, { prefix = 'proto-chrome-', extraArgs = [] } = {}) {
+export async function connectChrome(sessionDir, { prefix = 'proto-chrome-', extraArgs = [], stuck = 15, every = 1000 } = {}) {
   const wrap = (ws, onClose) => {
     let nextId = 0
     const pending = new Map()
     const listeners = new Set()
+    const targets = new Map(), missed = new Map() // by session: its target, its checks not answered yet
+    const said = new Set()
+    const post = (method, params, sessionId) => { const id = ++nextId; ws.send(JSON.stringify({ id, method, params, sessionId })); return id }
+    const cancel = ({ type, message }, sessionId) => {
+      // A page left through beforeunload is let go; any other dialog gets the answer that changes nothing.
+      post('Page.handleJavaScriptDialog', { accept: type === 'beforeunload' }, sessionId)
+      const line = `chrome: the page opened ${type === 'alert' ? 'an' : 'a'} ${type}(${JSON.stringify(String(message).slice(0, 80))}): cancelled, nobody is there to answer it`
+      if (type !== 'beforeunload' && !said.has(line)) { said.add(line); console.error(line) }
+    }
+    // Checks, not time: a Mac that slept, or a busy script, counts none.
+    const watch = setInterval(() => {
+      const waiting = new Set([...pending.values()].filter(p => p.sessionId && !p.check).map(p => p.sessionId))
+      for (const sessionId of missed.keys()) if (!waiting.has(sessionId)) missed.delete(sessionId)
+      for (const sessionId of waiting) {
+        const n = missed.get(sessionId) ?? 0
+        if (n >= stuck) {
+          if (targets.has(sessionId)) post('Target.closeTarget', { targetId: targets.get(sessionId) }) // else it keeps a core busy in the warm Chrome
+          for (const [id, p] of pending) if (p.sessionId === sessionId) { pending.delete(id); p.fail(new PageStuck(Math.round(stuck * every / 1000))) }
+          missed.delete(sessionId)
+          continue
+        }
+        missed.set(sessionId, n + 1)
+        const answered = () => missed.set(sessionId, 0)
+        try { pending.set(post('Runtime.evaluate', { expression: '1' }, sessionId), { ok: answered, fail: answered, sessionId, check: true }) } catch { /* closing */ }
+      }
+    }, every)
+    watch.unref?.()
     ws.onmessage = e => {
       const msg = JSON.parse(e.data)
       if (msg.id && pending.has(msg.id)) {
@@ -232,6 +271,7 @@ export async function connectChrome(sessionDir, { prefix = 'proto-chrome-', extr
         pending.delete(msg.id)
         msg.error ? fail(new Error(msg.error.message)) : ok(msg.result)
       } else if (msg.method) {
+        if (msg.method === 'Page.javascriptDialogOpening') cancel(msg.params, msg.sessionId)
         for (const fn of listeners) fn(msg)
       }
     }
@@ -239,7 +279,8 @@ export async function connectChrome(sessionDir, { prefix = 'proto-chrome-', extr
     const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
       if (closed || ws.readyState !== WebSocket.OPEN) return fail(new ChromeDisconnected())
       const id = ++nextId
-      pending.set(id, { ok, fail })
+      if (method === 'Target.attachToTarget') { const done = ok; ok = r => { targets.set(r.sessionId, params.targetId); done(r) } }
+      pending.set(id, { ok, fail, sessionId })
       try { ws.send(JSON.stringify({ id, method, params, sessionId })) }
       catch (e) { pending.delete(id); fail(e) }
     })
@@ -247,6 +288,7 @@ export async function connectChrome(sessionDir, { prefix = 'proto-chrome-', extr
     const close = () => {
       if (closed) return
       closed = true
+      clearInterval(watch)
       // No reply can arrive now. Wake every tab, including callers waiting to clean up.
       for (const { fail } of pending.values()) fail(new ChromeDisconnected())
       pending.clear()
