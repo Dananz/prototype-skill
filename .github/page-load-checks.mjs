@@ -65,6 +65,14 @@ export default function Calm() {
     await until(`document.querySelector('[data-sync-bar][data-loadfx="edited"]')`, 'an edit in the shell did not arrive')
     await until(`(await (await fetch('/shell/tweaks.ts')).text()).includes('subscribe')`, 'the shell is still served from the bundle')
     await until(`(await import('/shell/tweaks.ts')).tweaks.change(window.__protoDesign(), 'on', true)`, 'after the edit the shell and the design have a tweaks registry each')
+    // An update (here back to the template's own file) starts the server again, which bundles the shell anew.
+    page.close()
+    proto(['up'])
+    const { localUrl } = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8'))
+    let code = ''
+    // The first try can meet the connection kept open to the server that ended.
+    for (let i = 0; i < 20 && !code; i++) code = await fetch(`${localUrl}shell/tweaks.ts`).then(r => r.text(), () => new Promise(r => setTimeout(r, 100, '')))
+    if (!code.includes('/shell/~')) fail('page load: after an update the shell is still served file by file')
     console.log(`OK: a prototype opens with ${asked.length} requests, and hand edits of its meta.ts and of the shell arrive`)
   } finally {
     writeFileSync(shell, source)

@@ -512,8 +512,9 @@ function scaffold(dir, project) {
 // ---------- update ----------
 /**
  * Brings an existing session's app up to date with the template (scripts/app-sync.mjs), so a fix
- * to the shell reaches a session made before it. Vite picks up changed shell code by itself; new
- * packages, its config and the server need the dev server started again, which `up` then does.
+ * to the shell reaches a session made before it. New packages, Vite's config and the server need the dev
+ * server started again, which `up` then does. Changed shell code reaches open pages without that, but one
+ * file at a time from then on: a new server bundles it again (app/shell-bundle.mjs).
  */
 async function update(dir) {
   let r
@@ -521,7 +522,7 @@ async function update(dir) {
   const { changed, deps, restartWorthy } = r
   if (!changed.length && !deps) return
   console.log(`updated the app: ${changed.length} file${changed.length === 1 ? '' : 's'}${deps ? ', packages' : ''}`)
-  if (deps || restartWorthy) await stop(dir, 'updated')
+  if (deps || restartWorthy || changed.some(f => /^shell[\\/].*\.(?:tsx?|mjs)$/.test(f))) await stop(dir, 'updated')
   if (deps) install(dir)
 }
 
