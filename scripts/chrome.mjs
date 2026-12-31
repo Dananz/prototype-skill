@@ -6,7 +6,8 @@ import { hostname, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export function findChrome() {
+/** The browser's executable, or undefined when this machine has none. */
+export function chromePath() {
   if (process.env.CHROME) return process.env.CHROME
   const env = process.env
   const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean)
@@ -20,6 +21,10 @@ export function findChrome() {
     const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8', windowsHide: true })
     if (r.status === 0) return r.stdout.split(/\r?\n/)[0].trim()
   }
+}
+export function findChrome() {
+  const found = chromePath()
+  if (found) return found
   console.error('No Chrome, Chromium or Edge found. Install Chrome, or set CHROME to a Chromium browser\'s executable.')
   process.exit(1)
 }
