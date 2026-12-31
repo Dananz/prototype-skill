@@ -8,9 +8,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:http'
-import { commentListener, listenerStatus } from '../app/listener.mjs'
+import { commentListener, listenerStatus, sessionFileName } from '../app/listener.mjs'
 
 const cli = fileURLToPath(new URL('../scripts/proto.mjs', import.meta.url))
+test('session IDs are portable, bounded and separate from listener state files', () => {
+  for (const id of ['lifecycle', 'thread_1.2', '01ab-cdef']) assert.equal(sessionFileName(id), id)
+  for (const id of ['', 'two/names', 'NUL.txt', 'name.', 'review-status', 'review-notified', '__proto__', 'a'.repeat(121)]) {
+    assert.throws(() => sessionFileName(id), /session ID/)
+  }
+})
+
 function fixture(t, { legacy = false } = {}) {
   const project = mkdtempSync(join(tmpdir(), 'proto-lifecycle-'))
   t.after(() => rmSync(project, { recursive: true, force: true }))

@@ -214,12 +214,13 @@ function linkModules(cacheNm, nm, pkg) {
   return ready(nm, pkg)
 }
 
+// No package runs code of its own while it is installed: none of the kit's needs to.
 function runPackageInstall(dir) {
   const win = process.platform === 'win32'
   const pnpm = spawnSync(win ? 'where' : 'which', ['pnpm'], { stdio: 'ignore' }).status === 0
   const [bin, args] = pnpm
-    ? ['pnpm', ['install', '--ignore-workspace', '--prefer-offline', '--reporter=silent']]
-    : ['npm', ['install', '--no-audit', '--no-fund', '--loglevel=error']]
+    ? ['pnpm', ['install', '--ignore-workspace', '--ignore-scripts', '--ignore-pnpmfile', '--prefer-offline', '--reporter=silent']]
+    : ['npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error']]
   return spawnSync(bin, args, { cwd: dir, stdio: 'inherit', ...(win ? { shell: true } : {}) }).status === 0
 }
 

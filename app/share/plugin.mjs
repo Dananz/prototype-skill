@@ -5,13 +5,14 @@
 // else. Everything the swapped-out globs would have pulled in is then simply not in the bundle.
 // The shell itself (shell/shell.ts) is swapped for a stand-in too: a share boots the viewer
 // (shell/viewer/), and none of the owner's chrome, or its calls to the session server, goes in.
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { projectClosure, projectFile } from '../project-code.mjs'
 import { metaOf, slotPointers } from '../server.mjs'
-import { trimMeta, trimSession } from './scope.mjs'
+import { ShareError, trimMeta, trimSession } from './scope.mjs'
+import { filesInside, localPath, within } from './paths.mjs'
 import { stampsPlugin } from './stamps.mjs'
 import { imagesPlugin } from './images.mjs'
 import { buildSource, sourceTag } from './source.mjs'
@@ -34,12 +35,6 @@ export function loadSharp() {
 
 const slash = p => p.replaceAll('\\', '/')
 const bare = id => slash(id.split('?')[0])
-const within = (dir, file) => { const r = relative(dir, file); return !!r && !r.startsWith('..') && !r.startsWith(sep) && !/^[a-z]:/i.test(r) }
-const filesIn = dir => {
-  if (!existsSync(dir)) return []
-  return readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? filesIn(join(dir, e.name)) : [join(dir, e.name)])
-}
-
 /**
  * The names a set of files hands to image() as plain string literals, and whether any of them
  * works a name out at run time (then nobody can tell which pictures it needs).
@@ -59,7 +54,7 @@ export function imageNames(sources) {
 
 const IMPORT_RE = /(?:\bfrom|\bimport)\s*\(?\s*(['"])((?:\.{1,2}\/|@project\/)[^'"]+)\1/g
 const RESOLVE_EXTS = ['', '.tsx', '.ts', '.jsx', '.js', '.mjs', '.vue', '.svelte', '/index.tsx', '/index.ts', '/index.jsx', '/index.js']
-const isFile = f => { try { return statSync(f).isFile() } catch { return false } }
+const isFile = (dir, file) => within(dir, file) && localPath(dir, file, { missing: true })?.isFile()
 
 /**
  * The files under dir that entries reach through relative imports (`from './x'`, `import './x.css'`,
@@ -69,14 +64,14 @@ const isFile = f => { try { return statSync(f).isFile() } catch { return false }
 export function reachedFiles(entries, dir, project = null) {
   const seen = new Set()
   const visit = file => {
-    if (seen.has(file) || !within(dir, file)) return
+    if (seen.has(file) || !isFile(dir, file)) return
     seen.add(file)
     if (!CODE_EXTS.test(file)) return
     for (const m of readFileSync(file, 'utf8').matchAll(IMPORT_RE)) {
       const spec = m[2].split('?')[0]
       const base = spec.startsWith('@project/') ? (project ? join(project, spec.slice('@project/'.length)) : null) : join(dirname(file), spec)
       if (!base) continue
-      const hit = RESOLVE_EXTS.map(x => base + x).find(isFile)
+      const hit = RESOLVE_EXTS.map(x => base + x).find(f => isFile(dir, f))
       if (hit) visit(hit)
     }
   }
@@ -119,22 +114,36 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
   // absolute paths they exist to remove.
   const protosDir = join(root, 'src', 'protos')
   const realProject = realpathSync(projectRoot)
+  localPath(root, protosDir)
+  const sourceDir = join(root, 'src'), shellDir = join(root, 'shell'), assetsDir = join(sourceDir, 'assets')
+  // Tailwind reads the source trees itself, so validate them before it starts scanning.
+  const sourceTree = filesInside(root, sourceDir)
+  filesInside(root, shellDir)
+  const read = (file, encoding) => {
+    if (!localPath(root, file).isFile()) throw new ShareError('A share source is not a regular file.')
+    return readFileSync(file, encoding)
+  }
   const shared = new Set(scope.protos.map(p => p.id))
+  const protoName = /^[a-z0-9][a-z0-9-]*$/
+  const variantName = /^[A-Z]{1,3}$/
   const variantFile = (slug, letter) => {
-    const ext = VARIANT_EXTS.find(x => existsSync(join(protosDir, slug, `${letter}.${x}`)))
+    if (!protoName.test(slug) || !variantName.test(letter)) throw new ShareError('A share has an invalid variant reference.')
+    const ext = VARIANT_EXTS.find(x => isFile(root, join(protosDir, slug, `${letter}.${x}`)))
     if (!ext) throw new Error(`src/protos/${slug}/${letter} has no file`)
     return `${slug}/${letter}.${ext}`
   }
+  const readMeta = slug => metaOf(read(join(protosDir, slug, 'meta.ts'), 'utf8'))
 
   // Slots: the variant plugged into each slot that a kept variant holds, right now. The
   // plugged-in variant's code comes along (it is what the shared variant shows); its prototype is
   // not listed. A slot whose holder isn't recorded is kept, since any variant could hold it.
   const kept = new Map(scope.protos.map(p => [p.id, new Set(p.variants)]))
-  const holder = (slug, id) => { try { return metaOf(readFileSync(join(protosDir, slug, 'meta.ts'), 'utf8')).slots?.[id]?.variant } catch { return undefined } }
+  const holder = (slug, id) => { try { return readMeta(slug).slots?.[id]?.variant } catch { return undefined } }
   const slots = Object.fromEntries(Object.entries(slotPointers()).filter(([key]) => {
     const [slug, id] = key.split('/')
+    if (!kept.has(slug)) return false
     const letter = holder(slug, id)
-    return kept.has(slug) && (!letter || kept.get(slug).has(String(letter)))
+    return !letter || kept.get(slug).has(String(letter))
   }))
   const slotFiles = [...new Set(Object.values(slots))].map(use => variantFile(...use.split('/')))
 
@@ -145,16 +154,16 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
   // The designs whose screens are in the share, each screen pinned to the option it shows (the
   // pick stays out, like every meta's): a <Go to> in a shared screen walks them in the viewer.
   const designsDir = join(root, 'src', 'designs')
-  const designs = (existsSync(designsDir) ? readdirSync(designsDir) : []).flatMap(id => {
+  const designs = (localPath(root, designsDir, { missing: true })?.isDirectory() ? readdirSync(designsDir) : []).flatMap(id => {
     let d
-    try { d = metaOf(readFileSync(join(designsDir, id, 'design.ts'), 'utf8')) } catch { return [] }
+    try { d = metaOf(read(join(designsDir, id, 'design.ts'), 'utf8')) } catch { return [] }
     // One that isn't a design (written by hand, half saved) is left out, never the build's end.
     if (!d || typeof d !== 'object') return []
     const flows = (Array.isArray(d.flows) ? d.flows : []).filter(f => f && typeof f === 'object' && typeof f.name === 'string').map(f => ({ name: f.name, screens: (Array.isArray(f.screens) ? f.screens : []).filter(e => typeof e === 'string' && e).flatMap(e => {
       const [slug, pin] = e.split('/')
       if (!kept.has(slug)) return []
       let meta = {}
-      try { meta = metaOf(readFileSync(join(protosDir, slug, 'meta.ts'), 'utf8')) } catch { return [] }
+      try { meta = readMeta(slug) } catch { return [] }
       const letter = pin || meta.picked || Object.keys(meta.variants || {})[0]
       if (!letter || !kept.get(slug).has(letter)) return []
       return [`${slug}/${letter}`]
@@ -166,15 +175,15 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
   const reached = reachedFiles(entries, protosDir, realpathSync(session.project))
 
   const warnings = []
-  const scanned = reached.filter(f => CODE_EXTS.test(f)).map(f => [slash(relative(protosDir, f)), readFileSync(f, 'utf8')])
+  const scanned = reached.filter(f => CODE_EXTS.test(f)).map(f => [slash(relative(protosDir, f)), read(f, 'utf8')])
   const { names, dynamic } = imageNames(scanned)
-  const assets = filesIn(join(root, 'src', 'assets')).filter(f => ASSET_EXTS.test(f))
-  const keptAssets = dynamic.length ? assets : assets.filter(f => names.has(f.slice(join(root, 'src', 'assets').length + 1).replace(/\.\w+$/, '')))
+  const assets = sourceTree.filter(f => within(assetsDir, f) && ASSET_EXTS.test(f))
+  const keptAssets = dynamic.length ? assets : assets.filter(f => names.has(f.slice(assetsDir.length + 1).replace(/\.\w+$/, '')))
   if (dynamic.length) warnings.push(`${dynamic.join(', ')} ${dynamic.length === 1 ? 'calls' : 'call'} image() with a name worked out while it runs, so every picture in src/assets is in the share`)
 
   const modules = {
     [VIRTUAL.registry]: () => {
-      const metas = Object.fromEntries(scope.protos.map(p => [`./protos/${p.id}/meta.ts`, trimMeta(metaOf(readFileSync(join(protosDir, p.id, 'meta.ts'), 'utf8')), p.variants, shared)]))
+      const metas = Object.fromEntries(scope.protos.map(p => [`./protos/${p.id}/meta.ts`, trimMeta(readMeta(p.id), p.variants, shared)]))
       const files = scope.protos.flatMap(p => p.variants.map(v => variantFile(p.id, v)))
       return [
         `import { protosOf } from ${JSON.stringify(join(root, 'src', 'registry-core.ts'))}`,
@@ -187,7 +196,7 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
     [VIRTUAL.session]: () => `export default ${JSON.stringify(trimSession(session))}`,
     [VIRTUAL.images]: () => [
       ...keptAssets.map((f, i) => `import a${i} from ${JSON.stringify(`${f}?url`)}`),
-      `const byName = new Map([${keptAssets.map((f, i) => `[${JSON.stringify(f.slice(join(root, 'src', 'assets').length + 1).replace(/\.\w+$/, ''))}, a${i}]`).join(', ')}])`,
+      `const byName = new Map([${keptAssets.map((f, i) => `[${JSON.stringify(f.slice(assetsDir.length + 1).replace(/\.\w+$/, ''))}, a${i}]`).join(', ')}])`,
       'export const image = name => byName.get(name)',
     ].join('\n'),
     [VIRTUAL.slots]: () => [
@@ -208,6 +217,53 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
     [slash(join(root, 'shell', 'shell.ts')), VIRTUAL.shell],
   ])
   const inProtos = id => within(protosDir, bare(id))
+
+  // A share may hold the app's own files, the project's, and installed packages (which may be links
+  // into a store). What counts is where a file really is, so a link can't bring in anything else;
+  // and session or secret files stay out wherever they are. Resolves with the file's stat, or null
+  // when there is no such file (a virtual module, a guess at an extension).
+  const homes = [root, realProject]
+  const isPrivate = path => path.split(sep).some(part => /^\.(?:env(?:\..*)?|git|proto|npmrc)$/i.test(part) || /^id_(?:rsa|dsa|ecdsa|ed25519)$/i.test(part)) || /\.(?:pem|key|crt|p12|pfx|jks)$/i.test(path)
+  function checkModulePath(file) {
+    let physical
+    try { physical = realpathSync(file) } catch { return null }
+    const home = homes.find(dir => within(dir, physical))
+    const inPackages = physical.split(sep).includes('node_modules')
+    if ((!home && !inPackages) || isPrivate(home ? relative(home, physical) : physical.slice(physical.lastIndexOf('node_modules')))) {
+      throw new ShareError('A share import points outside its allowed source or to private state.')
+    }
+    return statSync(physical)
+  }
+  const boundary = {
+    name: 'proto-share-path-boundary',
+    enforce: 'pre',
+    resolveId: {
+      order: 'pre',
+      async handler(source, importer, options) {
+        if (source.startsWith('\0')) return null
+        const name = bare(source)
+        if (name.startsWith('/@fs/')) checkModulePath(name.slice('/@fs'.length))
+        else if (isAbsolute(name) && [root, realProject, appDir, projectRoot, session.project].some(dir => within(dir, name))) {
+          checkModulePath(name)
+        } else if (name.startsWith('.') && importer && isAbsolute(bare(importer))) {
+          const candidate = resolve(dirname(bare(importer)), name)
+          checkModulePath(candidate)
+        }
+        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+        if (resolved && isAbsolute(bare(resolved.id))) checkModulePath(bare(resolved.id))
+        return resolved
+      },
+    },
+    load: {
+      order: 'pre',
+      handler(id) {
+        const file = bare(id)
+        if (file === join(root, 'session.json') || file === join(appDir, 'session.json')) throw new ShareError('A share can only use the viewer’s trimmed session data.')
+        if (isAbsolute(file)) checkModulePath(file)
+        return null
+      },
+    },
+  }
 
   const swap = {
     name: 'proto-share-modules',
@@ -244,7 +300,7 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
       order: 'pre',
       handler: html => html.replace(/(<link\b[^>]*\brel="icon"[^>]*\bhref=")\/([^"]+\.svg)"/g, (all, head, file) => {
         const path = join(root, file)
-        return existsSync(path) ? `${head}data:image/svg+xml;base64,${readFileSync(path).toString('base64')}"` : all
+        return isFile(root, path) ? `${head}data:image/svg+xml;base64,${read(path).toString('base64')}"` : all
       }),
     },
   }
@@ -340,10 +396,10 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
       order: 'post',
       handler(_, bundle) {
         const files = [...new Set([...this.getModuleIds()].filter(id => !id.startsWith('\0') && !id.includes('/node_modules/')).map(bare))]
-          .filter(file => (CODE_EXTS.test(file) || file.endsWith('.css')) && isFile(file))
+          .filter(file => (CODE_EXTS.test(file) || file.endsWith('.css')) && isAbsolute(file) && checkModulePath(file)?.isFile())
         const text = [JSON.stringify(info), JSON.stringify(trimSession(session)),
           ...files.map(file => readFileSync(file, 'utf8')),
-          ...scope.protos.map(p => JSON.stringify(trimMeta(metaOf(readFileSync(join(protosDir, p.id, 'meta.ts'), 'utf8')), p.variants, shared))),
+          ...scope.protos.map(p => JSON.stringify(trimMeta(readMeta(p.id), p.variants, shared))),
         ].join('\n')
         for (const item of Object.values(bundle)) {
           if (item.type === 'asset' && item.fileName.endsWith('.css')) item.source = pruneShellFonts(String(item.source), text)
@@ -366,5 +422,5 @@ export function sharePlugins({ scope, info, session, sharp, appDir, projectRoot 
     },
   }
 
-  return [swap, tailwindSources, fileNames, icon, noscript, tags, fonts, source, options, stampsPlugin({ protosDir }), imagesPlugin({ sharp, root })]
+  return [boundary, swap, tailwindSources, fileNames, icon, noscript, tags, fonts, source, options, stampsPlugin({ protosDir }), imagesPlugin({ sharp, root })]
 }

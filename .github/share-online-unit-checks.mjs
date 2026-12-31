@@ -24,6 +24,7 @@ test('links, the API origin and the setup hint by stage', () => {
   assert.equal(linkOf(localPath, id), `http://127.0.0.1:8787/s/${id}/`)
   assert.equal(linkOf(workers, id), `https://proto-share.dana-proto.workers.dev/s/${id}/`)
   assert.equal(linkOf(domain, id), `https://prtype.dev/s/${id}/`)
+  assert.equal(linkOf({ ...domain, pathMode: false }, id), `https://${id}.prtype.dev/`)
   assert.equal(shortLinkOf(domain, id), `https://prtype.dev/${id}`)
   // workers.dev has no short link of its own: the one link is the share's path.
   assert.equal(shortLinkOf(workers, id), linkOf(workers, id))
@@ -38,7 +39,7 @@ test('links, the API origin and the setup hint by stage', () => {
 })
 
 test('the owner API disables and enables a link; a host without the method says it needs an update', async () => {
-  const env = await memoryEnv()
+  const env = await memoryEnv({ PATH_MODE: '0' })
   const hostFetch = workerFetch(env)
   const api = client(domain, TOKEN, { fetch: hostFetch })
   const id = await api.create()
@@ -46,16 +47,16 @@ test('the owner API disables and enables a link; a host without the method says 
   await api.put(id, gzipSync('<!doctype html><p>v1'), { title: 'Pricing', session: 's1', projectLabel: 'shop', scope: { protos: [{ id: 'pricing', variants: ['A'] }], start: 'pricing/A' }, lang: 'en' })
   await api.disable(id, true)
   assert.equal((await api.list())[0].disabled, true)
-  assert.equal((await hostFetch(`https://prtype.dev/s/${id}/`)).status, 403)
+  assert.equal((await hostFetch(`https://${id}.prtype.dev/`)).status, 403)
   await api.disable(id, false)
   assert.equal((await api.list())[0].disabled, false)
-  assert.equal((await hostFetch(`https://prtype.dev/s/${id}/`)).status, 200)
+  assert.equal((await hostFetch(`https://${id}.prtype.dev/`)).status, 200)
   const old = client(domain, TOKEN, { fetch: async () => new Response(JSON.stringify({ error: 'Method not allowed.' }), { status: 405 }) })
   await assert.rejects(old.disable(id, true), /needs an update before it can disable links/)
 })
 
 test('the owner API against an online host: create, put, list, comments, patch, usage', async () => {
-  const env = await memoryEnv()
+  const env = await memoryEnv({ PATH_MODE: '0' })
   const api = client(domain, TOKEN, { fetch: workerFetch(env) })
   const id = await api.create()
   const { gzipSync } = await import('node:zlib')
@@ -64,7 +65,7 @@ test('the owner API against an online host: create, put, list, comments, patch, 
   assert.equal((await api.put(id, gzipSync('<!doctype html><p>v2'), meta)).version, 2)
   const rows = await api.list()
   assert.deepEqual(rows.map(r => [r.id, r.version]), [[id, 2]])
-  const page = await workerFetch(env)(`https://prtype.dev/s/${id}/`)
+  const page = await workerFetch(env)(`https://${id}.prtype.dev/`)
   assert.equal(page.status, 200)
   // A viewer's comment, as if one had signed in, then the owner's view of it and a status.
   env.DB.sql.prepare('INSERT INTO viewers (gh_id, login, name, avatar, seen_at) VALUES (?, ?, ?, ?, ?)').run(7, 'dana', 'Dana', null, 1)
@@ -83,7 +84,7 @@ test('the owner API against an online host: create, put, list, comments, patch, 
 })
 
 test('an online host\'s refusals read as what to do: the budget in its own words', async () => {
-  const env = await memoryEnv()
+  const env = await memoryEnv({ PATH_MODE: '0' })
   const api = client(domain, TOKEN, { fetch: workerFetch(env) })
   const id = await api.create()
   const day = new Date().toISOString().slice(0, 10)

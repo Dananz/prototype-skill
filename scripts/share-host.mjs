@@ -61,8 +61,8 @@ const versionOf = name => readJson(join(toolsDir(), 'node_modules', name, 'packa
 
 /**
  * wrangler and sharp at their pinned versions in ~/.prototypes/share-tools, installed the first
- * time (pnpm when it is there, else npm), never into a session's package.json. sharp is null if it
- * would not install: images then stay as they are.
+ * time from this skill's lockfile (pnpm when it is there, else npm).
+ * The installer skips lifecycle scripts and leaves the session's dependencies alone.
  */
 export async function ensureTools() {
   const dir = toolsDir()
@@ -72,11 +72,21 @@ export async function ensureTools() {
     console.log('Installing the share tools (once)…')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'prototype-share-tools', private: true, dependencies: PINS }, null, 2) + '\n')
-    // confirmModulesPurge: a folder npm filled first is replaced without a question no one can answer.
-    const r = has('pnpm')
-      ? spawnSync('pnpm', ['install', '--ignore-workspace', '--config.confirmModulesPurge=false', '--reporter=silent'], { cwd: dir, stdio: 'inherit', shell: process.platform === 'win32' })
-      : spawnSync('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: dir, stdio: 'inherit', shell: process.platform === 'win32' })
-    if (r.status !== 0 || versionOf('wrangler') !== PINS.wrangler) throw new ShareError(`Installing the share tools into ${dir} failed (see above). Check the network and run the command again.`)
+    // The checked-in lock supplies the entire tree, including the native packages for each platform.
+    const pnpm = has('pnpm')
+    const lock = pnpm ? 'pnpm-lock.yaml' : 'package-lock.json'
+    if (!pnpm && existsSync(join(dir, 'npm-shrinkwrap.json'))) {
+      throw new ShareError(`Move npm-shrinkwrap.json out of ${dir} so the share tools can use the supplied lockfile.`)
+    }
+    writeFileSync(join(dir, lock), readFileSync(join(SKILL, 'scripts', 'locks', 'share-tools', lock)))
+    // confirmModulesPurge lets pnpm replace a folder originally installed with npm.
+    const args = pnpm
+      ? ['install', '--ignore-workspace', '--ignore-pnpmfile', '--frozen-lockfile', '--ignore-scripts', '--config.confirmModulesPurge=false', '--reporter=silent']
+      : ['ci', '--ignore-scripts', '--workspaces=false', '--no-audit', '--no-fund', '--loglevel=error']
+    const r = spawnSync(pnpm ? 'pnpm' : 'npm', args, { cwd: dir, stdio: 'inherit', shell: process.platform === 'win32' })
+    if (r.status !== 0 || versionOf('wrangler') !== PINS.wrangler || versionOf('sharp') !== PINS.sharp) {
+      throw new ShareError(`Installing the locked share tools into ${dir} failed (see above). Check the network and run the command again.`)
+    }
   }
   return { wrangler, sharp: existsSync(sharpDir) ? sharpDir : null }
 }

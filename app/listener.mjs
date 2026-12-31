@@ -9,13 +9,25 @@ const read = (file, fallback = null) => { try { return JSON.parse(readFileSync(f
 // One listener per conversation in the project app: .proto/inbox/listeners/<sid>.json, its status and
 // receipts beside it. A session app from before has one, listener.json: the listener without a sid.
 const inboxOf = root => join(root, '.proto', 'inbox')
-const paths = (root, sid) => sid
-  ? { config: join(inboxOf(root), 'listeners', `${sid}.json`), status: join(inboxOf(root), 'listeners', `${sid}-status.json`), receipts: join(inboxOf(root), 'listeners', `${sid}-notified.json`) }
-  : { config: join(inboxOf(root), 'listener.json'), status: join(inboxOf(root), 'listener-status.json'), receipts: join(inboxOf(root), 'notified.json') }
+// Keep the same leaf names for existing host IDs. Reserved suffixes belong to the
+// listener's state files. Device names are reserved even with an extension on Windows.
+export function validSessionId(id) {
+  return typeof id === 'string' && !Object.hasOwn(Object.prototype, id) && /^[a-z0-9_][a-z0-9_.-]{0,119}$/i.test(id)
+    && !/[.]$|-(?:status|notified)$|^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:[.]|$)/i.test(id)
+}
+export function sessionFileName(id) {
+  if (!validSessionId(id)) throw new Error('Use a session ID of up to 120 letters, digits, underscores, dots or hyphens, starting with a letter, digit or underscore and avoiding reserved file names.')
+  return id
+}
+const paths = (root, sid) => {
+  if (sid == null) return { config: join(inboxOf(root), 'listener.json'), status: join(inboxOf(root), 'listener-status.json'), receipts: join(inboxOf(root), 'notified.json') }
+  const base = join(inboxOf(root), 'listeners', sessionFileName(sid))
+  return { config: base + '.json', status: base + '-status.json', receipts: base + '-notified.json' }
+}
 /** The conversations with a listener; null is the one listener.json of before. */
 export function listenerSids(root) {
   const out = existsSync(paths(root).config) ? [null] : []
-  try { for (const f of readdirSync(join(inboxOf(root), 'listeners'))) if (f.endsWith('.json') && !/-(status|notified)\.json$/.test(f) && !f.startsWith('.')) out.push(f.slice(0, -5)) } catch { /* none */ }
+  try { for (const f of readdirSync(join(inboxOf(root), 'listeners'))) if (f.endsWith('.json') && validSessionId(f.slice(0, -5))) out.push(f.slice(0, -5)) } catch { /* none */ }
   return out
 }
 // No sid given: the only listener there is (the old single one first), as a session app had.
@@ -72,6 +84,9 @@ export function batchOwner(root, batch) {
 // Whom a batch wakes: its owner while it listens, else the listening conversation seen last.
 export function wakes(root, owner, live = liveSids(root)) {
   if (live.includes(owner ?? null)) return owner ?? null
+  // A live background waiter takes its own batches. Don't wake a different conversation as well.
+  const pid = owner && read(join(inboxOf(root), 'waiters', `${owner}.json`))?.pid
+  if (pid) try { process.kill(pid, 0); return owner } catch { /* the waiter ended */ }
   const seen = read(join(root, '.proto', 'sessions.json'), {})
   return [...live].sort((a, b) => String(seen[b]?.seenAt ?? '').localeCompare(String(seen[a]?.seenAt ?? '')))[0]
 }
@@ -193,12 +208,16 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
     const live = liveSids(root), routed = new Map(live.map(sid => [sid, []]))
     for (const id of ids) {
       const batch = read(join(inbox, 'new', id, 'batch.json'))
-      const to = wakes(root, batch?.owner ?? null, live)
-      if (to !== undefined) routed.get(to).push({ id, at: batch?.at })
+      if (!batch) continue // already taken, withdrawn, or still being copied
+      const to = wakes(root, batch.owner ?? null, live)
+      routed.get(to)?.push({ id, at: batch.at })
     }
-    for (const [sid, mine] of routed) {
+    for (const [sid, listed] of routed) {
       if (closed || now() < (nextTry.get(sid) ?? 0)) continue
       const p = paths(root, sid), config = read(p.config), receipts = read(p.receipts, {})
+      // Another delivery may have held us up while this owner stopped listening or took the batch.
+      if (!active(config) || config.hostEnabled === false) continue
+      const mine = listed.filter(({ id }) => existsSync(join(inbox, 'new', id, 'batch.json')))
       const pending = mine.filter(({ id }) => receipts[id] !== config.id)
       const outstanding = pending.length < mine.length
       // Receipt metadata and batch IDs are committed together. The file time covers old receipts.
@@ -232,10 +251,23 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
     }
   }
   const flush = () => running || (running = deliver().catch(() => { for (const sid of listenerSids(root)) nextTry.set(sid, now() + retryMs) }).finally(() => { running = null }))
+  // Give simultaneous sends a turn before starting the webhook timeout. On a large project their
+  // status responses can otherwise block the event loop for the whole timeout. Never extend this
+  // window on another send. If a delivery is already in flight, scan again once it records receipts.
+  let queued
+  const wake = () => {
+    if (queued || closed) return
+    queued = setTimeout(async () => {
+      if (running) await running
+      queued = null
+      if (!closed) flush()
+    }, 8)
+  }
+  // The poll retries what failed, and finds batches another process stored.
   const timer = intervalMs > 0 ? setInterval(flush, intervalMs) : null
   timer?.unref()
   return {
-    flush, status: () => listenerStatus(root),
-    close() { closed = true; clearInterval(timer); controller?.abort() },
+    flush, wake, status: () => listenerStatus(root),
+    close() { closed = true; clearInterval(timer); clearTimeout(queued); controller?.abort() },
   }
 }

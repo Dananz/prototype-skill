@@ -20,11 +20,13 @@ jobs:
           node-version: 22
       - name: JavaScript syntax
         shell: bash
-        run: git ls-files -z '*.mjs' | xargs -0 -r -n1 node --check
+        run: node --experimental-vm-modules .github/check-syntax.mjs
       - name: Comment outline edges
         run: node .github/comment-edge-unit-checks.mjs
       - name: Comment image notes
         run: node .github/comment-images-unit-checks.mjs
+      - name: Comment draft updates
+        run: node .github/comment-store-unit-checks.mjs
       - name: One app per project
         run: node --test .github/project-checks.mjs .github/pool-checks.mjs
       # The first Chrome launch on a fresh runner can outlast both the daemon and
@@ -37,7 +39,7 @@ jobs:
           timeout -k 5s 35s "${CHROME:-google-chrome}" --headless=new --no-first-run --no-default-browser-check \
             --user-data-dir="$profile" --dump-dom 'data:text/html,<title>ready</title>' | grep -F '<title>ready</title>'
       - name: Designs
-        run: node --test .github/design-checks.mjs .github/tree-unit-checks.mjs .github/icons-unit-checks.mjs .github/designs-unit-checks.mjs .github/stills-unit-checks.mjs .github/snap-unit-checks.mjs .github/where-unit-checks.mjs
+        run: node --test .github/design-checks.mjs .github/tree-unit-checks.mjs .github/icons-unit-checks.mjs .github/designs-unit-checks.mjs .github/stills-unit-checks.mjs .github/gallery-still-unit-checks.mjs .github/snap-unit-checks.mjs .github/where-unit-checks.mjs
       - name: Theme merge
         run: node --test .github/theme-merge-unit-checks.mjs
       - name: DESIGN.md and component catalog
@@ -48,14 +50,18 @@ jobs:
         run: |
           node scripts/refresh-skills.mjs --check
           node --test .github/skill-checks.mjs
+      - name: Inbox broadcasts
+        run: node --test .github/inbox-broadcast-checks.mjs
       - name: Sketch mode
         run: node --test .github/sketch-checks.mjs
       - name: Agent compatibility
         run: node --test .github/agent-checks.mjs .github/audio-unit-checks.mjs
       - name: Listener lifecycle
-        run: node --test .github/listener-lifecycle-checks.mjs
+        run: node --test .github/listener-lifecycle-checks.mjs .github/instant-wake-checks.mjs
       - name: Share unit checks
-        run: node --test .github/share-unit-checks.mjs .github/share-language-unit-checks.mjs
+        run: node --test .github/share-unit-checks.mjs .github/share-language-unit-checks.mjs .github/share-boundary-unit-checks.mjs
+      - name: Dev server reconnect
+        run: node --test .github/resume-unit-checks.mjs
       - name: Share sign-in and many-user checks
         run: node --test .github/share-signin-unit-checks.mjs .github/share-multiuser-unit-checks.mjs
       - name: Owner page (prtype.dev/me) checks
@@ -68,8 +74,8 @@ jobs:
         run: node --test .github/pick-file-variants-checks.mjs
       - name: Self-update
         run: node --test .github/self-update-checks.mjs
-      - name: Chrome profile cleanup
-        run: node --test .github/chrome-sweep-checks.mjs
+      - name: Chrome connections and profile cleanup
+        run: node --test .github/chrome-connection-checks.mjs .github/chrome-sweep-checks.mjs
       - name: CLI starts
         run: node scripts/proto.mjs stack --project .
 
@@ -83,15 +89,39 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+        with:
+          fetch-depth: 2
+      - name: Check web inputs
+        id: inputs
+        working-directory: .
+        shell: bash
+        run: |
+          # On pull requests HEAD is the test merge and its first parent is the base.
+          # Run on dispatch, an unreadable diff, or any change outside plugin-only paths.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet --no-renames HEAD^1 HEAD -- . \
+               ':(exclude)app/' ':(exclude)scripts/' ':(exclude)references/' \
+               ':(exclude)assets/' ':(exclude)host/' ':(exclude)bench/' \
+               ':(exclude)docs/' ':(exclude)SKILL.md' ':(exclude)README.md' \
+               ':(exclude).github/*.mjs'; then
+            echo "Plugin-only change. Skipping the web install and build."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.inputs.outputs.skip != 'true'
+        uses: pnpm/action-setup@v4
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@v4
+      - if: steps.inputs.outputs.skip != 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm build
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm typecheck
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm lint
+      - if: steps.inputs.outputs.skip != 'true'
+        run: pnpm build

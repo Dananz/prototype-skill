@@ -27,7 +27,10 @@ differ, and the components already known with their import lines.
 `proto add` puts the product's tokens in `src/theme.css` when the theme is still empty (`--app` in a
 monorepo); `proto system theme [--sources <file.css>]` does it any time, and again when they change.
 Use them by name (`bg-brand`, `rounded-control`), and put the class it prints (`app`) on a design's
-root for the product's own font, text and element styles.
+root for the product's own font, text and element styles. Numeric spacing tokens such as
+`--spacing-8` also apply there and to the design's popups. The surrounding controls keep
+Tailwind's spacing scale. If a previously imported theme shrank those controls, rerun
+`proto system theme` with the same app and sources to refresh the generated theme.
 
 When the brief goes through `proto plan`, list the product's own title face under `"brandFonts"`.
 

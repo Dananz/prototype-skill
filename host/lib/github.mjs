@@ -36,14 +36,12 @@ export function safeBack(origin, root, back) {
   try { return new URL(back, origin).origin === origin ? back : root } catch { return root }
 }
 
-// The share's origin as the viewer had it: the path form on 127.0.0.1 (no subdomains there), in path
-// mode, or when they were on it (`back` under /s/<id>/) on this Mac; else <id>.<host>.
-function returnTo(env, protocol, host, id, back) {
-  const prefix = `/s/${id}/`
-  const paths = env.PATH_MODE === '1' || /^127\.0\.0\.1(:|$)/.test(host) || (namesOf(env.BASE).local && typeof back === 'string' && back.startsWith(prefix))
-  const origin = paths ? `${protocol}//${host}` : `${protocol}//${id}.${host}`
-  const root = paths ? prefix : '/'
-  return { origin, root, back: safeBack(origin, root, back) }
+// Viewer sign-in can return only to an isolated share origin. The local IP alias has no
+// subdomains, so localhost is canonical for share origins even when OAuth runs on that alias.
+function shareReturnOrigin(env, protocol, id) {
+  if (env.PATH_MODE === '1' || !isId(id)) return null
+  const { local, names } = namesOf(env.BASE)
+  return `${protocol}//${id}.${local ? names[0] : env.BASE}`
 }
 
 /**
@@ -52,16 +50,14 @@ function returnTo(env, protocol, host, id, back) {
  * state and the ticket. /_in/auth then takes the ticket only with that cookie, so a ticket replayed
  * in another browser, or pushed into a victim's (login CSRF), is refused.
  */
-export function startIn(env, url, share, pathForm) {
-  if (!signinReady(env)) return page('signin', { lang: share.lang })
+export function startIn(env, url, share) {
+  if (url.origin !== shareReturnOrigin(env, url.protocol, share.id) || !signinReady(env)) return page('signin', { lang: share.lang })
   const nonce = random(16)
-  const nc = nonceCookie(url, share.id, pathForm)
-  const apexHost = pathForm ? url.host : url.host.slice(share.id.length + 1)
+  const nc = nonceCookie(url, share.id, false)
   const to = new URL(`${url.protocol}//${env.BASE}/auth/github`)
   to.searchParams.set('share', share.id)
-  to.searchParams.set('back', url.searchParams.get('back') || (pathForm ? `/s/${share.id}/` : '/'))
+  to.searchParams.set('back', url.searchParams.get('back') || '/')
   to.searchParams.set('nonce', nonce)
-  to.searchParams.set('via', apexHost)
   return redirect(to.href, [cookie(nc.name, nonce, { path: nc.path, maxAge: STATE_MS / 1000, secure: nc.secure })])
 }
 
@@ -82,7 +78,7 @@ export async function claimUrl(env, url, ownerId) {
 async function claimStart(env, url, claim) {
   const c = await verify(env.VIEWER_KEY, 'claim', claim)
   if (!c || typeof c.owner !== 'string' || typeof c.cn !== 'string') return page('claimfail', {})
-  if (!await env.DB.prepare('SELECT 1 AS ok FROM owners WHERE id = ?').bind(c.owner).first()) return page('claimfail', {})
+  if (!await env.DB.prepare("SELECT 1 AS ok FROM owners WHERE id = ? AND gh_id IS NULL AND status <> 'banned'").bind(c.owner).first()) return page('claimfail', {})
   return toGitHub(env, url, { claim: c.owner, cn: c.cn, cexp: c.exp })
 }
 
@@ -112,7 +108,7 @@ async function signinStart(env, url, code) {
   return toGitHub(env, url, { signin: code })
 }
 
-/** GET <apex>/auth/github?share=<id>&back=<path>&nonce=<from /_in/start>[&via=<host>], ?claim=<signed>, ?signin=<code> or ?me=1 */
+/** GET <apex>/auth/github?share=<id>&back=<path>&nonce=<from /_in/start>, ?claim=<signed>, ?signin=<code> or ?me=1 */
 export async function authStart(env, url) {
   if (!signinReady(env)) return page('signin', {})
   const q = url.searchParams
@@ -126,23 +122,23 @@ export async function authStart(env, url) {
   }
   if (!NONCE.test(q.get('nonce') || '')) return page('signin', {})
   const id = q.get('share') || ''
-  const row = isId(id) ? await env.DB.prepare('SELECT lang, deleted_at, expires_at, disabled_at FROM shares WHERE id = ?').bind(id).first() : null
+  if (!isId(id)) return page('notfound', {})
+  const origin = shareReturnOrigin(env, url.protocol, id)
+  if (!origin) return page('signin', {})
+  const row = await env.DB.prepare('SELECT lang, deleted_at, expires_at, disabled_at FROM shares WHERE id = ?').bind(id).first()
   if (!row || row.deleted_at || (row.expires_at && row.expires_at <= Date.now())) return page('notfound', { lang: row?.lang })
   if (row.disabled_at) return page('disabled', { lang: row.lang })
   // GitHub matches redirect_uri exactly, so the flow runs on the one name the OAuth App knows
-  // (BASE). A visitor on the other loopback name is sent there, with where they came from.
+  // (BASE). A visitor on the other loopback name is sent there.
   if (url.host.toLowerCase() !== env.BASE.toLowerCase()) {
     const to = new URL(`${url.protocol}//${env.BASE}/auth/github`)
     to.searchParams.set('share', id)
     if (q.has('back')) to.searchParams.set('back', q.get('back'))
     to.searchParams.set('nonce', q.get('nonce'))
-    to.searchParams.set('via', url.host)
     return redirect(to.href)
   }
-  const via = (q.get('via') || '').toLowerCase()
-  const host = namesOf(env.BASE).names.some(n => n.toLowerCase() === via) ? via : url.host
-  const ret = returnTo(env, url.protocol, host, id, q.get('back'))
-  return toGitHub(env, url, { nn: q.get('nonce'), share: id, ...ret })
+  const back = safeBack(origin, '/', q.get('back'))
+  return toGitHub(env, url, { nn: q.get('nonce'), share: id, origin, root: '/', back })
 }
 
 // Avatars are shown as images on every viewer's page, so only GitHub's own image host is kept; a test
@@ -179,6 +175,10 @@ export async function authCallback(req, env, url) {
   const signin = typeof st.signin === 'string' ? st.signin : null
   const me = st.me === 1
   if (claim || signin) bad = () => failed('claimfail')
+  if (!claim && !signin && !me) {
+    const origin = shareReturnOrigin(env, url.protocol, st.share)
+    if (!origin || st.origin !== origin || st.root !== '/' || safeBack(origin, '/', st.back) !== st.back) return bad()
+  }
   // prtype.dev/me: declined or failed, back to its signed-out page, which offers the sign-in again.
   if (me) bad = () => redirect(`${url.origin}/me?failed=1`, [clear])
   if (me && (q.get('error') || !q.get('code'))) return redirect(`${url.origin}/me`, [clear])
@@ -230,7 +230,11 @@ async function claimed(env, st, user, now, clear) {
   await env.DB.prepare('DELETE FROM tickets WHERE exp < ?').bind(now).run()
   const spent = await env.DB.prepare('INSERT INTO tickets (nonce, exp) VALUES (?, ?) ON CONFLICT(nonce) DO NOTHING').bind(`claim:${st.cn}`, st.cexp).run()
   if (!spent.meta?.changes) return bad()
-  const done = await env.DB.prepare('UPDATE owners SET gh_id = ?, gh_login = ?, gh_name = ?, gh_avatar = ? WHERE id = ?').bind(user.gh_id, user.login, user.name, user.avatar, st.claim).run()
+  const done = await env.DB.prepare(
+    `UPDATE owners SET gh_id = ?, gh_login = ?, gh_name = ?, gh_avatar = ?
+     WHERE id = ? AND gh_id IS NULL AND status <> 'banned'
+       AND NOT EXISTS (SELECT 1 FROM owners WHERE gh_id = ?)`,
+  ).bind(user.gh_id, user.login, user.name, user.avatar, st.claim, user.gh_id).run()
   if (!done.meta?.changes) return bad()
   const r = page('claimed', { login: user.login })
   r.headers.append('set-cookie', clear)
@@ -366,12 +370,12 @@ async function signedIn(env, code, user, admitted, now, clear) {
  * GET <share origin>/_in/auth?t=<ticket>: the ticket becomes this origin's viewer cookie, only in the
  * browser holding the ticket's nonce cookie, and only once.
  */
-export async function ticketIn(req, env, url, share, pathForm) {
+export async function ticketIn(req, env, url, share) {
   const bad = page('signin', { lang: share.lang })
-  if (!env.VIEWER_KEY) return bad
+  if (url.origin !== shareReturnOrigin(env, url.protocol, share.id) || !env.VIEWER_KEY) return bad
   const t = await verify(env.VIEWER_KEY, 'ticket', url.searchParams.get('t'))
   if (!t || t.share !== share.id || !Number.isSafeInteger(t.gh) || typeof t.nn !== 'string') return bad
-  const nc = nonceCookie(url, share.id, pathForm)
+  const nc = nonceCookie(url, share.id, false)
   if (!readCookies(req).some(([name, value]) => name === nc.name && value === t.nn)) return bad
   if (!await env.DB.prepare('SELECT 1 AS ok FROM viewers WHERE gh_id = ?').bind(t.gh).first()) return bad
   // Used once: the nonce is the ticket's id. Spent ones are dropped once their ticket has expired.
@@ -379,10 +383,9 @@ export async function ticketIn(req, env, url, share, pathForm) {
   await env.DB.prepare('DELETE FROM tickets WHERE exp < ?').bind(now).run()
   const spent = await env.DB.prepare('INSERT INTO tickets (nonce, exp) VALUES (?, ?) ON CONFLICT(nonce) DO NOTHING').bind(t.nn, t.exp).run()
   if (!spent.meta?.changes) return bad
-  const vc = viewerCookie(url, share.id, pathForm)
+  const vc = viewerCookie(url, share.id, false)
   const value = await sign(env.VIEWER_KEY, 'v', { gh: t.gh, share: share.id, exp: now + COOKIE_S * 1000 })
-  const root = pathForm ? `/s/${share.id}/` : '/'
-  return redirect(url.origin + safeBack(url.origin, root, t.to), [
+  return redirect(url.origin + safeBack(url.origin, '/', t.to), [
     cookie(vc.name, value, { path: vc.path, maxAge: COOKIE_S, secure: vc.secure }),
     cookie(nc.name, '', { path: nc.path, maxAge: 0, secure: nc.secure }),
   ])

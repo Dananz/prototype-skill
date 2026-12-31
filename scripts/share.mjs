@@ -65,6 +65,7 @@ export function links(host, id) {
   const link = linkOf(host, id), short = shortLinkOf(host, id)
   console.log(`link ${short}`)
   if (short !== link) console.log(`opens ${link}`)
+  if (host.pathMode) console.log('This host serves a static preview. Interactive links need a host with a separate address for each share.')
   if (host.stage === 'local') console.log('This link opens only on this Mac while the local host runs.')
 }
 
@@ -156,7 +157,7 @@ export async function signin(flags, { die }, { fetch = globalThis.fetch } = {}) 
   }
   const api = client(host, token, { fetch })
   const before = await api.owner()
-  if (before.login && flags.again !== true) return console.log(`signed in as ${before.login}${before.status === 'pending' ? `. Waiting for the maintainer to approve @${before.login}` : ''} (proto share signin --again signs in with another GitHub account)`)
+  if (before.login) return console.log(`signed in as ${before.login}${before.status === 'pending' ? `. Waiting for the maintainer to approve @${before.login}` : ''}`)
   const { url } = await api.claim()
   console.log(`Sign in with GitHub: ${url}`)
   console.log('The link works once, for 10 minutes.')
@@ -164,9 +165,8 @@ export async function signin(flags, { die }, { fetch = globalThis.fetch } = {}) 
   for (const end = Date.now() + signinWait(); Date.now() < end; await new Promise(r => setTimeout(r, signinEvery()))) {
     let o = null
     try { o = await api.owner() } catch { /* asked again */ }
-    if (o?.login && o.login !== before.login) return console.log(`signed in as ${o.login}`)
+    if (o?.login) return console.log(`signed in as ${o.login}`)
   }
-  if (before.login) return console.log(`still signed in as ${before.login}`)
   die('No sign-in within five minutes: run proto share signin again')
 }
 
@@ -363,7 +363,7 @@ async function setup(flags, die) {
   if (ensureViewerKey()) console.log('made a viewer key for the local host (~/.prototypes/host/.dev.vars); proto share setup --github turns on sign-in')
   const host = await startLocal({ name: flags.name })
   console.log(`local share host on ${host.url} (owner ${host.owner})`)
-  console.log(host.pathMode ? `links: http://127.0.0.1:${new URL(host.url).port}/s/<id>/ (*.localhost does not resolve here)` : `links: http://<id>.localhost:${new URL(host.url).port}/`)
+  console.log(host.pathMode ? 'Interactive links are unavailable because *.localhost did not resolve. Path links can show preview cards.' : `links: http://<id>.localhost:${new URL(host.url).port}/`)
   console.log('Links open only on this Mac while it runs. proto share stop stops it; the next share starts it again.')
 }
 
