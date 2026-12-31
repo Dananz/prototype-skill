@@ -18,9 +18,9 @@ import { LinksTray } from './links'
 import { aboutOf, ACTION, PinDot, PRIMARY, Reply, since, Working, Body, Icon, Listening, spanOf, SrcTag, ViewChip, PictureStrip } from './ui'
 import { besideWords, InlineImage } from './inline-image'
 
-export function useRows() {
+export function useRows(view: 'list' | 'editor' = 'list') {
   const { store, act } = useCtx()
-  const s = useStore(store)
+  const s = useStore(store, view)
   // Nobody is listening and the agent that was is gone: what is sent is waiting for a session that ended.
   const gone = !s.inbox?.listening && s.inbox?.agent === 'gone'
   // The prototype the page is on: its comments only, across its variants (the lobbies, which have no list, see all).

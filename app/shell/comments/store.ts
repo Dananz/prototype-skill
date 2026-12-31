@@ -33,12 +33,18 @@ export function createStore(sessionId: string) {
       }
     }, 250)
   }
+  // The list hides the unfinished comment while its editor is open. Keep that snapshot
+  // stable for draft-only edits, but always publish the full state and persist as usual.
+  let list = state
   const store = {
     get: () => state,
+    getList: () => list,
     set(patch: Partial<State> | ((s: State) => Partial<State>)) {
       const next = typeof patch === 'function' ? patch(state) : patch
       const keep = next.items !== undefined || next.held !== undefined
       state = { ...state, ...next }
+      if (state.mode.kind !== 'compose') list = state
+      else if (next.held === undefined || Object.keys(next).length !== 1) list = { ...state, held: null }
       if (keep) persist()
       if (next.live !== undefined) try { localStorage.setItem(LIVE_KEY, next.live ? '1' : '0') } catch { /* private window: on for this page only */ }
       listeners.forEach(l => l())
@@ -49,8 +55,9 @@ export function createStore(sessionId: string) {
 }
 export type Store = ReturnType<typeof createStore>
 
-export function useStore(store: Store): State {
-  return useSyncExternalStore(store.subscribe, store.get)
+export function useStore(store: Store, view: 'list' | 'editor' = 'list'): State {
+  // A hot reload can leave the previous store instance mounted.
+  return useSyncExternalStore(store.subscribe, view === 'editor' ? store.get : store.getList ?? store.get)
 }
 
 /**
