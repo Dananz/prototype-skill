@@ -1,207 +1,175 @@
-// Real trees and links, with just the package manager stubbed so CI needs no downloads.
+// The shared package pool (scripts/app-sync.mjs): real folders and links, with only the package
+// manager stubbed, so nothing is downloaded.
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { hasBrokenPoolLink, installApp, sessionCache } from '../scripts/app-sync.mjs'
+import { installApp, sessionCache } from '../scripts/app-sync.mjs'
 
 const put = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text) }
 const nm = (dir, ...parts) => join(dir, 'node_modules', ...parts)
 const read = path => readFileSync(path, 'utf8')
-const link = path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false
-const pkg = (dir, version = '8.4.3') => put(join(dir, 'package.json'), JSON.stringify({
-  dependencies: { '@kestrel/ui': '1.0.0' }, devDependencies: { vite: version },
-}))
+const isLink = path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false
+const symlink = fs.symlinkSync
+const manifest = (dir, vite = '8.4.3') => put(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@kestrel/ui': '1.0.0' }, devDependencies: { vite } }))
 
-function fixture(t, install) {
-  const home = mkdtempSync(join(tmpdir(), 'proto pool '))
-  const env = { ...process.env }
+// What an install leaves behind, pnpm's and npm's own files both.
+function packages(dir) {
+  const version = JSON.parse(read(join(dir, 'package.json'))).devDependencies.vite
+  for (const f of ['.pnpm/state', '.bin/vite', '.modules.yaml', '.package-lock.json', 'vite/bin/vite.js', 'vite/package.json']) put(nm(dir, f), version)
+  put(nm(dir, '@kestrel/ui/package.json'), '{}')
+  return true
+}
+
+function fixture(t, install = packages) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'proto pool ')))
+  const env = { ...process.env }, calls = []
   process.env.HOME = process.env.USERPROFILE = home
   delete process.env.PROTO_NO_CACHE
-  const calls = []
   t.mock.method(childProcess, 'spawnSync', (bin, args, options) => {
     if (bin === 'which' || bin === 'where') return { status: 0 }
-    const dir = options.cwd
-    calls.push(dir)
-    return { status: install(dir) ? 0 : 1 }
+    assert.ok(args.includes('--ignore-scripts'))
+    calls.push(options.cwd)
+    return { status: install(options.cwd, options) ? 0 : 1 }
   })
   syncBuiltinESMExports()
   t.after(() => {
     t.mock.restoreAll()
     syncBuiltinESMExports()
-    for (const key of ['HOME', 'USERPROFILE', 'PROTO_NO_CACHE']) {
-      if (key in env) process.env[key] = env[key]
-      else delete process.env[key]
-    }
+    for (const key of ['HOME', 'USERPROFILE', 'PROTO_NO_CACHE']) if (key in env) process.env[key] = env[key]; else delete process.env[key]
     rmSync(home, { recursive: true, force: true })
   })
-  const app = name => { const dir = join(home, name); pkg(dir); return dir }
-  return { calls, a: app('a'), b: app('b'), c: app('c') }
+  const cache = join(home, '.prototypes', '_cache')
+  return { calls, cache, pools: () => readdirSync(cache).sort(), app: name => { const dir = join(home, name); manifest(dir); return dir } }
 }
 
-function packages(dir) {
-  const version = JSON.parse(read(join(dir, 'package.json'))).devDependencies.vite
-  put(nm(dir, '.pnpm', 'state'), version)
-  put(nm(dir, '.bin', 'vite'), version)
-  put(nm(dir, '.modules.yaml'), version)
-  put(nm(dir, '@kestrel/ui/package.json'), '{}')
-  put(nm(dir, 'vite/package.json'), '{}')
-  put(nm(dir, 'vite/bin/vite.js'), version)
-  return true
+// A session as versions before this one linked it: the package manager's own files too.
+function legacyLink(pool, dir) {
+  mkdirSync(nm(dir), { recursive: true })
+  for (const name of ['.bin', '.pnpm', 'vite']) symlinkSync(nm(pool, name), nm(dir, name), 'junction')
 }
 
-test('a damaged pool is rebuilt once, without moving the old tree or sharing writable state', t => {
-  const { a, b, c, calls } = fixture(t, packages)
+test('a damaged pool costs one install, not two in every new project', t => {
+  const f = fixture(t), a = f.app('a'), b = f.app('b'), c = f.app('c')
   assert.ok(installApp(a))
   const old = sessionCache(a)
   rmSync(nm(old, 'vite'), { recursive: true })
-  symlinkSync(nm(old, '.pnpm', 'missing'), nm(old, 'vite'), 'junction')
+  symlinkSync(nm(old, '.pnpm', 'pruned'), nm(old, 'vite'), 'junction')
   assert.ok(installApp(b))
   assert.ok(installApp(c))
-  assert.equal(calls.length, 2)
+  assert.equal(f.calls.length, 2)
+  assert.equal(f.pools().length, 2)
   assert.equal(sessionCache(b), sessionCache(c))
   assert.notEqual(sessionCache(b), old)
-  assert.equal(sessionCache(a), old)
-  assert.ok(link(nm(old, 'vite')))
+  // Sessions still on the damaged one keep what is left of it.
+  assert.ok(isLink(nm(old, 'vite')))
   assert.equal(read(nm(a, '@kestrel/ui/package.json')), '{}')
-  assert.ok(link(nm(c, '@kestrel/ui')))
-  assert.ok(!link(nm(b, '.bin')))
-  assert.ok(!existsSync(nm(b, '.pnpm')))
-  assert.ok(!existsSync(nm(b, '.modules.yaml')))
-  put(nm(b, '.bin/vite'), 'mine')
-  assert.equal(read(nm(c, '.bin/vite')), '8.4.3')
-  assert.equal(read(nm(sessionCache(c), '.bin/vite')), '8.4.3')
 })
 
-test('the first new app can still use a healthy legacy pool offline, with private bins', t => {
-  const { a, calls } = fixture(t, () => false)
-  const old = sessionCache(a).replace(/-1$/, '')
-  pkg(old)
-  packages(old)
-  assert.ok(installApp(a))
-  assert.deepEqual(calls, [])
-  assert.equal(sessionCache(a), old)
-  assert.ok(!existsSync(nm(a, '.pnpm')))
-  assert.ok(!link(nm(a, '.bin')))
-  assert.equal(read(nm(a, '.bin/vite')), '8.4.3')
-})
-
-test('a template bump detaches legacy writable links, keeps local additions and leaves siblings alone', t => {
-  const { a, b, calls } = fixture(t, dir => {
-    assert.ok(!link(nm(dir, '.bin')))
-    assert.ok(!link(nm(dir, '.pnpm')))
-    assert.ok(!link(nm(dir, '.pnpm-workspace-state-v1.json')))
-    rmSync(nm(dir, 'vite'))
-    return packages(dir)
-  })
-  const old = sessionCache(a).replace(/-1$/, '')
-  pkg(old)
-  packages(old)
-  for (const dir of [a, b]) {
-    mkdirSync(nm(dir))
-    for (const name of ['.bin', '.pnpm', 'vite']) symlinkSync(nm(old, name), nm(dir, name), 'junction')
-  }
-  if (process.platform !== 'win32') symlinkSync(nm(old, '.pnpm-workspace-state-v1.json'), nm(a, '.pnpm-workspace-state-v1.json'))
-  put(nm(a, '@extra/local/index.js'), 'custom')
-  pkg(a, '8.4.6')
-  assert.equal(sessionCache(b), old)
-  assert.notEqual(sessionCache(a), old)
-  assert.ok(installApp(a))
-  assert.deepEqual(calls, [a])
-  assert.equal(read(nm(a, '@extra/local/index.js')), 'custom')
-  assert.equal(read(nm(a, 'vite/bin/vite.js')), '8.4.6')
-  for (const f of ['vite/bin/vite.js', '.pnpm/state', '.bin/vite']) assert.equal(read(nm(b, f)), '8.4.3')
-})
-
-test('a dangling framework plugin needs repair even with working Vite and local packages', t => {
-  const { a } = fixture(t, packages)
-  assert.ok(installApp(a))
-  const old = sessionCache(a), plugin = '@vitejs/plugin-react'
-  mkdirSync(nm(a, '@vitejs'))
-  symlinkSync(join(a, 'unavailable'), nm(a, 'motion'), 'junction')
-  put(nm(a, 'extra/package.json'), '{}')
-  symlinkSync(nm(old, plugin), nm(a, plugin), 'junction')
-  assert.equal(hasBrokenPoolLink(a, 'react'), false)
-  const file = join(a, 'package.json'), manifest = JSON.parse(read(file))
-  manifest.dependencies.motion = '^14.1.0'
-  manifest.devDependencies[plugin] = '^6.1.0'
-  put(file, JSON.stringify(manifest))
-  assert.equal(hasBrokenPoolLink(a, 'react'), true)
-  assert.equal(hasBrokenPoolLink(a, 'vue'), false)
-  put(nm(old, plugin, 'package.json'), '{}')
-  assert.equal(hasBrokenPoolLink(a, 'react'), false)
-})
-
-test('a concurrent builder wins both publications without cleanup deleting its links', t => {
-  const { a, calls } = fixture(t, dir => {
-    if (calls.length === 1) {
-      assert.ok(installApp(a))
-      put(nm(a, 'local/extra'), 'keep')
-    }
-    return packages(dir)
-  })
-  assert.ok(installApp(a))
-  assert.equal(calls.length, 2)
-  assert.equal(read(nm(a, 'local/extra')), 'keep')
-  assert.equal(readlinkSync(nm(a, 'vite')), nm(sessionCache(a), 'vite'))
-  assert.equal(readdirSync(dirname(sessionCache(a))).length, 1)
-  assert.deepEqual(readdirSync(a).sort(), ['node_modules', 'package.json'])
-})
-
-test('an add during a build cannot publish the old packages into the session', t => {
-  const { a, b, calls } = fixture(t, dir => {
-    if (calls.length === 1) pkg(a, '8.4.6')
-    return packages(dir)
-  })
-  assert.ok(installApp(a))
-  assert.equal(calls.at(-1), a)
-  assert.equal(read(nm(a, 'vite/bin/vite.js')), '8.4.6')
-  assert.ok(installApp(b))
-  assert.equal(read(nm(b, 'vite/bin/vite.js')), '8.4.3')
-  assert.equal(calls.length, 2)
-})
-
-test('failed linking discards only staging and falls back to a clean local install', t => {
-  const { a, b, calls } = fixture(t, dir => {
-    assert.ok(!existsSync(nm(dir)))
-    return packages(dir)
-  })
-  assert.ok(installApp(a))
-  put(nm(sessionCache(a), '@unreadable'), 'not a scope directory')
-  assert.ok(installApp(b))
-  assert.equal(calls.at(-1), b)
-  assert.ok(!link(nm(b, 'vite')))
-  assert.deepEqual(readdirSync(b).sort(), ['node_modules', 'package.json'])
-  assert.ok(link(nm(a, 'vite')))
-})
-
-test('a broken dependency or cache link is skipped, a failed build falls back locally', t => {
-  const { a, b, calls } = fixture(t, dir => dir === b || calls.length === 1 ? packages(dir) : false)
-  mkdirSync(dirname(sessionCache(a)), { recursive: true })
-  symlinkSync(join(a, 'missing'), sessionCache(a), 'junction')
+test('a pool without the framework plugin is damaged too', t => {
+  const f = fixture(t), a = f.app('a'), b = f.app('b'), c = f.app('c')
   assert.ok(installApp(a))
   rmSync(nm(sessionCache(a), '@kestrel/ui'), { recursive: true })
   assert.ok(installApp(b))
-  assert.equal(calls.length, 3)
-  assert.equal(calls.at(-1), b)
-  assert.ok(!link(nm(b, 'vite')))
-  assert.ok(existsSync(nm(b, '@kestrel/ui/package.json')))
+  assert.ok(installApp(c))
+  assert.equal(f.calls.length, 2)
+  assert.equal(read(nm(c, '@kestrel/ui/package.json')), '{}')
 })
 
-test('no-cache and failed installs preserve user files, the previous links and a dangling node_modules', t => {
-  const { a, b, calls } = fixture(t, () => false)
+test('a session shares packages and nothing the package manager writes to', t => {
+  const f = fixture(t), a = f.app('a'), b = f.app('b')
+  assert.ok(installApp(a))
+  assert.ok(installApp(b))
+  assert.equal(f.calls.length, 1)
+  assert.deepEqual(readdirSync(nm(b)).sort(), ['.bin', '@kestrel', 'vite'])
+  assert.ok(isLink(nm(b, 'vite')) && isLink(nm(b, '@kestrel/ui')) && !isLink(nm(b, '.bin')))
+  put(nm(b, '.bin/vite'), 'mine')
+  assert.equal(read(nm(a, '.bin/vite')), '8.4.3')
+  assert.equal(read(nm(sessionCache(a), '.bin/vite')), '8.4.3')
+})
+
+test('a healthy pool from an older version is used as it is, offline', t => {
+  const f = fixture(t), a = f.app('a')
+  assert.ok(installApp(a))
   const pool = sessionCache(a)
-  put(nm(a, 'local/index.js'), 'keep')
-  symlinkSync(nm(pool, '.pnpm'), nm(a, '.pnpm'), 'junction')
-  symlinkSync(join(b, 'missing'), nm(b), 'junction')
-  process.env.PROTO_NO_CACHE = '1'
+  assert.match(basename(pool), /^base-[a-f0-9]{12}$/)
+  t.mock.method(childProcess, 'spawnSync', () => assert.fail('installed'))
+  syncBuiltinESMExports()
+  const b = f.app('b')
+  assert.ok(installApp(b))
+  assert.equal(sessionCache(b), pool)
+})
+
+test('new packages in a session linked by an older version leave the pool alone', t => {
+  const f = fixture(t, dir => {
+    assert.ok(!isLink(nm(dir, '.pnpm')) && !isLink(nm(dir, '.bin')))
+    rmSync(nm(dir, 'vite'), { force: true })
+    return packages(dir)
+  })
+  const pool = join(f.cache, 'base-0123456789ab'), a = f.app('a'), b = f.app('b')
+  manifest(pool)
+  packages(pool)
+  legacyLink(pool, a)
+  legacyLink(pool, b)
+  put(nm(a, 'local/index.js'), 'custom')
+  symlinkSync(join(f.cache, '..', 'elsewhere'), nm(a, '.vite'), 'junction')
+  manifest(a, '8.4.6')
+  assert.ok(installApp(a))
+  assert.deepEqual(f.calls, [a])
+  assert.equal(read(nm(a, 'vite/bin/vite.js')), '8.4.6')
+  assert.equal(read(nm(a, 'local/index.js')), 'custom')
+  assert.ok(isLink(nm(a, '.vite')), 'a link of the user\'s own went')
+  assert.equal(sessionCache(a), null)
+  assert.equal(sessionCache(b), pool)
+  for (const file of ['vite/bin/vite.js', '.pnpm/state', '.bin/vite']) assert.equal(read(nm(b, file)), '8.4.3')
+})
+
+test('an install that fails gives the session its links back', t => {
+  const f = fixture(t, () => false), pool = join(f.cache, 'base-0123456789ab'), a = f.app('a')
+  manifest(pool)
+  packages(pool)
+  legacyLink(pool, a)
   assert.equal(installApp(a), false)
-  assert.deepEqual(calls, [a])
-  assert.equal(read(nm(a, 'local/index.js')), 'keep')
-  assert.equal(readlinkSync(nm(a, '.pnpm')), nm(pool, '.pnpm'))
-  assert.equal(installApp(b), false)
-  assert.ok(link(nm(b)))
+  for (const file of ['vite/bin/vite.js', '.pnpm/state', '.bin/vite']) assert.equal(read(nm(a, file)), '8.4.3')
+})
+
+test('of two builders at once the first pool stays, and nothing is left over', t => {
+  const f = fixture(t, dir => {
+    if (f.calls.length === 1) assert.ok(installApp(b))
+    return packages(dir)
+  })
+  const a = f.app('a'), b = f.app('b')
+  assert.ok(installApp(a))
+  assert.equal(f.calls.length, 2)
+  assert.equal(f.pools().length, 1)
+  assert.equal(sessionCache(a), sessionCache(b))
+})
+
+test('without a pool to use, the session gets its own packages', t => {
+  const f = fixture(t), a = f.app('a'), b = f.app('b')
+  process.env.PROTO_NO_CACHE = '1'
+  assert.ok(installApp(a))
+  assert.ok(!existsSync(f.cache))
+  delete process.env.PROTO_NO_CACHE
+  put(f.cache, 'a file where the pools go')
+  assert.ok(installApp(b))
+  assert.deepEqual(f.calls, [a, b])
+  assert.ok(!isLink(nm(b, 'vite')))
+})
+
+test('on Windows a session is linked with junctions alone, which need no privilege', t => {
+  const f = fixture(t, (dir, options) => { assert.equal(options.shell, true); return packages(dir) })
+  const real = process.platform, types = []
+  t.after(() => Object.defineProperty(process, 'platform', { value: real }))
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  t.mock.method(fs, 'symlinkSync', (to, path, type) => { types.push(type); symlink(to, path, type) })
+  syncBuiltinESMExports()
+  const a = f.app('a'), b = f.app('b')
+  assert.ok(installApp(a))
+  assert.ok(installApp(b))
+  assert.equal(f.calls.length, 1)
+  assert.deepEqual([...new Set(types)], ['junction'])
 })

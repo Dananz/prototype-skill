@@ -155,7 +155,7 @@ const reportShared = (dir, comments, status) => comments?.some(c => c?.from?.sha
   ? import('../app/share/owner.mjs').then(m => m.report(dir, comments, status)).catch(() => null)
   : Promise.resolve()
 import { sharedLines } from '../app/share/viewer-text.mjs'
-import { BASE, SHELL, STACKS, hasBrokenPoolLink, installApp, syncApp } from './app-sync.mjs'
+import { BASE, SHELL, STACKS, installApp, syncApp } from './app-sync.mjs'
 import { ensureWarmChrome, stopWarmChrome } from './chrome.mjs'
 import { scheduleSkillUpdate, skillUpdateCached } from './self-update.mjs'
 import { legacySessions, locked as lockApp, longPath, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
@@ -574,8 +574,7 @@ async function up() {
   printRules(dir, [active ? `${active.proto}/${active.variant}` : PROJECT])
   // --no-serve: the app and the registry only, no install, server or tailnet (the CLI checks).
   if (flags['no-serve']) { scheduleMaintenance(); return console.log(`dir ${dir}`) }
-  if (depsMoved || !existsSync(join(dir, 'node_modules', 'vite', 'bin', 'vite.js')) ||
-      (!alive(s.pid) && hasBrokenPoolLink(dir, s.stack))) install(dir)
+  if (!existsSync(join(dir, 'node_modules', 'vite')) || depsMoved) install(dir)
 
   // Check if already running (and in parallel verify existing tailnet URL to skip tailscale CLI calls on warm `proto up`).
   const existingLocal = s.port ? `http://127.0.0.1:${s.port}/` : null

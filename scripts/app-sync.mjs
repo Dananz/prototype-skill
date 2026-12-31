@@ -6,9 +6,9 @@
 // installs: the caller does what the result asks for.
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const SKILL = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -140,67 +140,48 @@ export function syncApp(dir) {
   return { changed, deps, restartWorthy: changed.some(f => RESTART_WORTHY.includes(f)) }
 }
 
-/** Deterministic key for the session app's package.json dependencies (for node_modules cache). */
+/** Deterministic key for a session app's package.json dependencies (for node_modules cache). */
 function depsKey(pkg) {
   const norm = obj => Object.keys(obj || {}).sort().map(k => `${k}@${obj[k]}`).join(',')
   const raw = `${norm(pkg.dependencies)}|${norm(pkg.devDependencies)}`
   return createHash('sha256').update(raw).digest('hex').slice(0, 12)
 }
-
-const entry = path => lstatSync(path, { throwIfNoEntry: false })
 const cacheRoot = () => join(homedir(), '.prototypes', '_cache')
+const isLink = path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false
 
-// A dangling link still identifies its pool. Never infer ownership from a package name alone.
-function linkedPool(nm, name) {
-  const path = join(nm, name)
-  if (!entry(path)?.isSymbolicLink()) return null
-  const target = readlinkSync(path)
-  const modules = name.startsWith('@') ? dirname(dirname(target)) : dirname(target)
-  const pool = dirname(modules)
-  return dirname(pool) === cacheRoot() && /^base-[a-f0-9]{12}(-\d+)?$/.test(basename(pool)) &&
-    target === join(pool, 'node_modules', name) ? pool : null
-}
+/** Whether every package the app asks for is there. A link to a package that is gone doesn't count. */
+const complete = (nm, pkg) => existsSync(join(nm, 'vite', 'bin', 'vite.js')) &&
+  Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every(name => existsSync(join(nm, name, 'package.json')))
 
-// Vite can survive a prune that removed its framework plugin. Only a broken pool link
-// for an app package warrants repair, never a missing optional package or a user's link.
-export function hasBrokenPoolLink(dir, stack) {
-  const nm = join(dir, 'node_modules'), kit = STACKS[stack]
-  const pkg = readJson(join(dir, 'package.json'), null)
-  if (!kit || !pkg) return false
-  return Object.keys({ ...BASE, ...SHELL, ...kit.deps, ...kit.craft, ...kit.dev }).some(name =>
-    (pkg.dependencies?.[name] || pkg.devDependencies?.[name]) &&
-    !existsSync(join(nm, name, 'package.json')) && linkedPool(nm, name))
-}
-
-function ready(nm, pkg) {
-  return existsSync(join(nm, 'vite', 'bin', 'vite.js')) &&
-    Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every(name => existsSync(join(nm, name, 'package.json')))
-}
-
-// Keep the catalog confined to the session's own pool, including sessions on the old layout.
-// Keep a healthy legacy pool usable offline. Never replace a published directory: even a
-// damaged one can have working packages in use by another server.
-export function sessionCache(dir, pkg = readJson(join(dir, 'package.json'), null)) {
-  if (!pkg) return null
-  const base = join(cacheRoot(), `base-${depsKey(pkg)}`)
-  const linked = linkedPool(join(dir, 'node_modules'), 'vite')
-  if (linked && (linked === base || linked.startsWith(base + '-'))) return linked
-  for (let i = 0; ; i++) {
-    const pool = i ? `${base}-${i}` : base, st = entry(pool)
-    if (st?.isDirectory() && ready(join(pool, 'node_modules'), pkg)) return pool
-    if (i && !st) return pool
+// The pool to link a new session to, built or still to be. A damaged one is never repaired in place:
+// sessions still run on what is left of it, so the next number takes over.
+function poolFor(pkg) {
+  for (let n = 1; ; n++) {
+    const pool = join(cacheRoot(), `base${n > 1 ? n : ''}-${depsKey(pkg)}`)
+    if (!existsSync(pool) || complete(join(pool, 'node_modules'), pkg)) return pool
   }
 }
 
-// Only packages are shared. pnpm prunes .pnpm and rewrites .bin on an ordinary add.
-function linkModules(cacheNm, nm, pkg) {
+/** The package pool this session is linked to, or null when its packages are its own. */
+export function sessionCache(dir) {
+  try {
+    const root = realpathSync(cacheRoot()) + sep, vite = realpathSync(join(dir, 'node_modules', 'vite'))
+    return vite.startsWith(root) ? root + vite.slice(root.length).split(sep)[0] : null
+  } catch { return null }
+}
+
+/**
+ * Link top-level node_modules entries into `nm` in ~2 ms, giving each session its own .vite cache.
+ * The package manager's own files (.pnpm, .modules.yaml, .package-lock.json) stay out, and .bin is a
+ * copy: through a link, a `pnpm add` in one session prunes the packages of every other one.
+ */
+function linkModules(cacheNm, nm) {
+  mkdirSync(nm, { recursive: true })
   const type = process.platform === 'win32' ? 'junction' : 'dir'
   for (const e of readdirSync(cacheNm, { withFileTypes: true })) {
     const src = join(cacheNm, e.name), dst = join(nm, e.name)
-    if (e.name.startsWith('.')) {
-      if (e.name === '.bin' && e.isDirectory()) cpSync(src, dst, { recursive: true, verbatimSymlinks: true })
-      continue
-    }
+    if (e.name === '.bin') cpSync(src, dst, { recursive: true, verbatimSymlinks: true })
+    if (e.name.startsWith('.')) continue
     if (e.name.startsWith('@')) {
       mkdirSync(dst, { recursive: true })
       for (const sub of readdirSync(src, { withFileTypes: true })) {
@@ -211,7 +192,7 @@ function linkModules(cacheNm, nm, pkg) {
       symlinkSync(src, dst, st.isDirectory() || st.isSymbolicLink() ? type : 'file')
     }
   }
-  return ready(nm, pkg)
+  return existsSync(join(nm, 'vite', 'bin', 'vite.js'))
 }
 
 // No package runs code of its own while it is installed: none of the kit's needs to.
@@ -224,60 +205,47 @@ function runPackageInstall(dir) {
   return spawnSync(bin, args, { cwd: dir, stdio: 'inherit', ...(win ? { shell: true } : {}) }).status === 0
 }
 
-// A builder owns only its temporary directory. A concurrent winner keeps its entire tree.
-function stage(dest, build) {
-  const tmp = mkdtempSync(dest + '.')
+// Installs in the session's own folder. Older versions linked .pnpm and .bin to the pool, and an
+// install would write through those links, so they go first. They come back if it fails: packages an
+// agent added in such a session are only reached through .pnpm.
+function installOwn(dir, nm) {
+  const shared = []
   try {
-    if (build(tmp)) renameSync(tmp, dest)
-  } catch (e) {
-    if (!entry(dest)) throw e
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
-}
-
-// Existing installs may contain extra packages, lockfiles and local links. Let the package
-// manager update them in place, but first detach the writable links made by older versions.
-function installLocal(dir, nm) {
-  const detached = []
-  try {
-    for (const name of ['.pnpm', '.bin', '.pnpm-workspace-state-v1.json', '.package-lock.json']) {
-      const pool = linkedPool(nm, name)
-      if (!pool) continue
+    for (const name of isLink(nm) ? [] : readdirSync(nm)) {
       const path = join(nm, name)
+      if (!name.startsWith('.') || !isLink(path) || !readlinkSync(path).startsWith(cacheRoot() + sep)) continue
+      shared.push([path, readlinkSync(path)])
       unlinkSync(path)
-      detached.push([path, join(pool, 'node_modules', name)])
     }
-    if (runPackageInstall(dir)) return true
-  } catch { /* don't install through a link we couldn't detach */ }
-  for (const [path, target] of detached) {
-    try { symlinkSync(target, path, path.endsWith('.json') ? 'file' : 'junction') } catch { /* already replaced */ }
-  }
+  } catch { /* no node_modules yet, or a link that can't be removed */ }
+  if (runPackageInstall(dir)) return true
+  for (const [path, to] of shared) try { symlinkSync(to, path, path.endsWith('.json') ? 'file' : 'junction') } catch { /* the install put its own there */ }
   return false
 }
 
 /** Installs the session's packages (instant cached top-level symlink pool when available, else pnpm/npm). */
 export function installApp(dir) {
   const nm = join(dir, 'node_modules')
-  const existing = entry(nm)
-  if (existing) return existing.isDirectory() && installLocal(dir, nm)
   const pkg = readJson(join(dir, 'package.json'), null)
-  if (pkg && process.env.PROTO_NO_CACHE !== '1') {
-    try {
-      const pool = sessionCache(dir, pkg), cacheNm = join(pool, 'node_modules')
-      if (!entry(pool)) {
-        mkdirSync(dirname(pool), { recursive: true })
-        stage(pool, tmp => {
-          writeFileSync(join(tmp, 'package.json'), JSON.stringify(pkg))
-          return runPackageInstall(tmp) && ready(join(tmp, 'node_modules'), pkg)
-        })
-      }
-      // An add may have changed the manifest while the pool was building.
-      if (ready(cacheNm, pkg) && depsKey(readJson(join(dir, 'package.json'), {})) === depsKey(pkg)) {
-        stage(nm, tmp => linkModules(cacheNm, tmp, pkg))
-      }
-    } catch { /* fall through to a local install unless another builder won */ }
-    if (entry(nm)) return ready(nm, readJson(join(dir, 'package.json'), pkg))
+
+  if (pkg && process.env.PROTO_NO_CACHE !== '1' && !existsSync(nm)) {
+    const cacheBase = poolFor(pkg), cacheNm = join(cacheBase, 'node_modules')
+    if (!existsSync(cacheBase)) {
+      // Populate shared base once in an isolated staging dir so concurrent callers never clash.
+      const tmp = `${cacheBase}.${process.pid}.${randomBytes(4).toString('hex')}`
+      try {
+        mkdirSync(tmp, { recursive: true })
+        writeFileSync(join(tmp, 'package.json'), JSON.stringify(pkg))
+        if (runPackageInstall(tmp) && complete(join(tmp, 'node_modules'), pkg)) renameSync(tmp, cacheBase)
+      } catch { /* no pool, or another caller's got there first */ }
+      try { rmSync(tmp, { recursive: true, force: true }) } catch {}
+    }
+    if (complete(cacheNm, pkg)) {
+      try {
+        if (linkModules(cacheNm, nm)) return true
+      } catch { /* fall through to normal install */ }
+      try { rmSync(nm, { recursive: true, force: true }) } catch {}
+    }
   }
-  return runPackageInstall(dir)
+  return installOwn(dir, nm)
 }
