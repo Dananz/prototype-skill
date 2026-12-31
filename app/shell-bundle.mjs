@@ -83,8 +83,8 @@ export async function bundleShell(appDir, mode = 'development') {
       ] },
     }))
   } finally { await build.close() }
-  // import.meta.url, say, would name another file here.
-  for (const x of output) if (x.type !== 'chunk' || /\bimport\.meta\.(?!hot\b|env\b)/.test(x.code)) throw new Error(`${x.fileName} can't be bundled`)
+  // import.meta.url, say, would name another file here, and an accept() not rewritten above another module.
+  for (const x of output) if (x.type !== 'chunk' || /\bimport\.meta\.(?!hot\b|env\b)|\bhot\??\.accept\((?!\s*["'`]\/)/.test(x.code)) throw new Error(`${x.fileName} can't be bundled`)
   const chunks = new Map(output.map(x => [x.fileName, x])), hash = createHash('sha256')
   for (const [name, x] of chunks) hash.update(`${name}\n${x.code}\n`)
   const entries = inputs.map(f => {

@@ -60,7 +60,9 @@ export function resumeHmr(dir) {
     let added = false
     for (const { file, type } of missed) {
       if (type === 'update' && file.endsWith('.html')) return false
-      if (type !== 'delete') for (const m of graph.getModulesByFile(file) ?? []) mods.add(m)
+      // One written and gone again (a temporary file of a save) has nothing importing it, and Vite would
+      // answer its update with a reload: while files come and go, a page would never get past loading.
+      if (type !== 'delete') for (const m of graph.getModulesByFile(file) ?? []) if (m.importers.size || !slash(file).startsWith(protos)) mods.add(m)
       if (LISTED.test(file)) for (const m of graph.getModulesByFile(structural[0]) ?? []) mods.add(m)
       if (type !== 'update' && !REWRITTEN.test(file)) added = true
       if (slash(file).startsWith(protos)) client.send({ type: 'custom', event: 'proto:edit', data: { path: slash(file).slice(slash(dir).length - 1) } })

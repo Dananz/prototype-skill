@@ -149,6 +149,17 @@ test('a page that starts is sent what changed since it was read', () => {
   assert.deepEqual(reloaded, [registry])
 })
 
+test('a file that came and went while a page loaded does not send it back', () => {
+  const plugin = resumeHmr(root), boot = bootOf(plugin), updated = [], module = (name, importers) => ({ name, importers: new Set(importers) })
+  const graph = { 'src/protos/home/A.tsx.tmp.1': module('gone', []), 'src/protos/home/A.tsx': module('design', ['registry']), 'src/main.ts': module('main', []) }
+  let hello
+  plugin.configureServer({ ws: { on: (_, fn) => { hello = data => { let answer; fn(data, { send: m => { answer = m.data } }); return answer } }, send() {} }, config: { logger: { warn() {} } }, environments: { client: { hot: { send() {} }, reloadModule: async m => { updated.push(m.name) }, moduleGraph: { getModulesByFile: f => { const m = graph[f.slice(root.replaceAll('\\', '/').length + 1)]; return m && [m] } } } } })
+  const page = plugin.api.sent(plugin.api.now())
+  for (const file of Object.keys(graph)) plugin.hotUpdate.call({ environment: { name: 'client' } }, { type: 'update', file: join(root, file), modules: [{}] })
+  assert.deepEqual(hello({ boot, page }), { boot, seq: 3 })
+  assert.deepEqual(updated, ['design', 'main'])
+})
+
 test('the design in the address comes along when it is compiled and nobody is editing it', async () => {
   const design = ['/src/protos/home/A.tsx?t=9', '/src/protos/home/parts.tsx'], alone = { hints: START, scripts: ['globalThis.__protoPage = 7:'] }
   for (const url of ['/home/A', '/home/A?dv=1', '/home/A/state']) assert.deepEqual(await page(url), { hints: [...START, ...design].sort(), scripts: ['globalThis.__protoPage = 7:/src/protos/home/A.tsx,/src/protos/home/parts.tsx'] })
