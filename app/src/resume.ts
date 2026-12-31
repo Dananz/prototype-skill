@@ -27,7 +27,8 @@ if (import.meta.hot) {
   }
   // Once when the page starts (its first socket opened before this module ran), and after each
   // reconnect; the answer is what stops the reload below.
-  const hello = () => hot.send('proto:hello', { boot, seen })
+  const sent = globalThis as { __protoBoot?: string }
+  const hello = () => hot.send('proto:hello', boot === undefined ? { boot: sent.__protoBoot } : { boot, seen })
   hello()
   hot.on('proto:hello', (d: Hello) => {
     if (d.reload) return reload()

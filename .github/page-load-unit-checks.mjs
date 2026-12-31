@@ -1,6 +1,6 @@
 // What the dev server hands the browser when a prototype opens, without a browser or Vite.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -8,6 +8,8 @@ import { runInNewContext } from 'node:vm'
 import { brotliDecompressSync } from 'node:zlib'
 import { compression, linkMap } from '../app/compress.mjs'
 import { plainData, registryData } from '../app/registry-data.mjs'
+import { resumeHmr } from '../app/resume.mjs'
+import { shellBundle } from '../app/shell-bundle.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'proto-page-load-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -81,4 +83,34 @@ test('a meta.ts or version.json that changes is a change of registry.ts', () => 
   assert.deepEqual(hot('src/protos/a/meta.ts', [own]), [own, node])
   assert.deepEqual(hot('src/history/b/A/2/version.json'), [node])
   for (const file of ['src/protos/a/A.tsx', 'src/protos/a/deep/meta.ts', 'src/theme.css', 'meta.ts']) assert.equal(hot(file), undefined, file)
+})
+
+// ---- a page whose server changed while it loaded ----
+const handshake = plugin => {
+  let hello
+  plugin.configureServer({ ws: { on: (_, fn) => { hello = fn }, send() {} }, config: { logger: { warn() {} } }, environments: { client: { hot: { send() {} }, moduleGraph: { getModulesByFile: () => undefined } } } })
+  return data => { let answer; hello(data, { send: m => { answer = m.data } }); return answer }
+}
+const bootOf = plugin => plugin.transformIndexHtml()[0].children.match(/'(\w+)'/)[1]
+test('a page from another server, or from before the bundle was given up, loads again', () => {
+  const plugin = resumeHmr(root), hello = handshake(plugin), boot = bootOf(plugin)
+  assert.deepEqual(hello({ boot }), { boot, seq: 0 })
+  assert.deepEqual(hello({ boot: bootOf(resumeHmr(root)) }), { reload: true })
+  plugin.api.renew()
+  assert.deepEqual(hello({ boot }), { reload: true })
+  assert.deepEqual(hello({ boot: bootOf(plugin) }), { boot: bootOf(plugin), seq: 0 })
+})
+
+test('a shell that cannot be bundled is served as it is', async () => {
+  put('plain/shell/shell.ts', 'export const createShell = 1')
+  const app = realpathSync(join(root, 'plain')), plugin = shellBundle(app, () => assert.fail('nothing to give up'))
+  plugin.configureServer({ config: { root: app, mode: 'development' } })
+  const say = console.error, said = []
+  console.error = m => said.push(m)
+  try {
+    assert.equal(await plugin.load(join(app, 'shell', 'shell.ts')), null)
+    await plugin.transformIndexHtml()
+  } finally { console.error = say }
+  assert.match(said.join(), /^the shell is served file by file: /)
+  assert.equal(plugin.resolveId('./x.mjs', join(app, 'shell', 'shell.ts')), null)
 })

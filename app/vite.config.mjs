@@ -9,6 +9,7 @@ import { resumeHmr } from './resume.mjs'
 import { reactSource, vueSource } from './source.mjs'
 import { inlineShellIcons, phosphorIcons } from './icons.mjs'
 import { registryData } from './registry-data.mjs'
+import { shellBundle } from './shell-bundle.mjs'
 import { projectCode } from './project-code.mjs'
 
 const session = JSON.parse(readFileSync(new URL('./session.json', import.meta.url), 'utf8'))
@@ -39,10 +40,16 @@ async function shareMode() {
   return sharePlugins({ scope, info, session, sharp: loadSharp(), appDir, projectRoot, outDir, report: join(dirname(file), 'report.json') })
 }
 
+// The dev server's own plugins.
+function pageServer() {
+  const resume = resumeHmr(appDir)
+  return [phosphorIcons(appDir), inlineShellIcons(appDir), shellBundle(appDir, resume.api.renew), registryData(appDir), prototypeServer(session), resume, reactSource()]
+}
+
 export default defineConfig(async ({ mode }) => ({
   // In a share the share plugins come before Tailwind's, which must see shell.css with its
   // sources narrowed to what is shared.
-  plugins: mode === 'share' ? [projectCode({ root: projectRoot, appDir }), framework, ...await shareMode(), tailwind()] : [projectCode({ root: projectRoot, appDir }), phosphorIcons(appDir), inlineShellIcons(appDir), framework, tailwind(), prototypeServer(session), registryData(appDir), resumeHmr(appDir), reactSource()],
+  plugins: mode === 'share' ? [projectCode({ root: projectRoot, appDir }), framework, ...await shareMode(), tailwind()] : [projectCode({ root: projectRoot, appDir }), framework, tailwind(), ...pageServer()],
   // An inline config stops Vite from loading the project's own PostCSS config from above.
   css: { postcss: {} },
   // A project file's own aliases (`@/lib/cn`) come from the tsconfig nearest to it. A project with its

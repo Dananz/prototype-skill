@@ -36,7 +36,7 @@ const LISTED = /[/\\](meta\.ts|version\.json)$/
 const slash = p => p.replaceAll('\\', '/')
 
 export function resumeHmr(dir) {
-  const boot = randomBytes(8).toString('hex')
+  let boot = randomBytes(8).toString('hex')
   const log = []
   let seq = 0
   let server
@@ -69,6 +69,12 @@ export function resumeHmr(dir) {
   return {
     name: 'prototype-resume',
     apply: 'serve',
+    api: {
+      // Every page known so far is to load again: the ones away find out when they come back.
+      renew: () => { boot = randomBytes(8).toString('hex') },
+    },
+    // Which server this page's modules come from, for one that changed or ended while they loaded.
+    transformIndexHtml: () => [{ tag: 'script', children: `globalThis.__protoBoot = '${boot}'`, injectTo: 'head-prepend' }],
     configureServer(s) {
       server = s
       s.ws.on('proto:hello', (data, client) => {

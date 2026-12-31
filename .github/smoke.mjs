@@ -86,6 +86,7 @@ import { headerChecks } from './header-checks.mjs'
 import { phoneFrameChecks, phoneTurnChecks } from './phone-frame-checks.mjs'
 import { phoneOneDesignChecks } from './phone-one-design-checks.mjs'
 import { brokenGlobalChecks } from './broken-global-checks.mjs'
+import { pageLoadChecks } from './page-load-checks.mjs'
 import { resumeChecks } from './resume-checks.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -304,6 +305,12 @@ if (process.argv.includes('--card-text-only')) {
 }
 if (process.argv.includes('--resume-only')) {
   await resumeChecks({ proto, app, local, openPage, fail })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
+if (process.argv.includes('--page-load-only')) {
+  await pageLoadChecks({ proto, app, openPage, fail })
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   process.exit(0)
@@ -2189,6 +2196,9 @@ await builtChecks({ proto, app, project, local, openPage, postJson })
 // A clean catalog keeps the import counts independent of every preceding smoke fixture.
 const catalogRun = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--catalog-only'], { stdio: 'inherit', timeout: 300_000 })
 if (catalogRun.status !== 0) fail('component catalog and Inspect')
+// On a server of its own: it edits the shell, which is served file by file from then on.
+const pageLoadRun = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--page-load-only'], { stdio: 'inherit', timeout: 300_000 })
+if (pageLoadRun.status !== 0) fail('how a prototype opens')
 
 proto(['stop'])
 for (let i = 0; i < 40 && await answers(`${local}__proto/status`); i++) await new Promise(r => setTimeout(r, 250))
