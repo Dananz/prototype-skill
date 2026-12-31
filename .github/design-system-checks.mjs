@@ -2,8 +2,9 @@
 // writing the format, the code's tokens and where they differ, a theme that leaves the page alone, and
 // the CLI from a first component to a shared file, with the project's git status clean until then.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import child, { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -11,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { projectFile, runsElsewhere } from '../app/project-code.mjs'
 import { aboutComponent, appOfFile, appsOf, codeTokens, findComponents, themeCss, tokenFiles } from '../scripts/code-design.mjs'
 import { conflicts, docComponents, docTokens, entryText, frontMatter, mergeCatalog, rgba, sameValue, withEntries, withoutEntry } from '../scripts/design-md.mjs'
-import { classOf, designOf, forget, importLine, record, writeTheme } from '../scripts/system.mjs'
+import { classOf, designLines, designOf, forget, importLine, record, writeTheme } from '../scripts/system.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
 const made = []
@@ -153,6 +154,44 @@ test('apps: one package is one app; in a monorepo a library belongs to the apps 
   assert.equal(appOfFile(apps, 'packages/ui/src/x.tsx'), null)
   assert.deepEqual(findComponents(dir, 'apps/web', 'dropdowns').map(c => [c.name, c.file]), [['Select', 'packages/ui/src/select/index.tsx']], 'another app\'s component is not offered')
   assert.match(proto(dir, ['system'], { ok: false }), /--app apps\/admin \| --app apps\/web/)
+})
+
+test('a monorepo is not listed again for every app: design documents by name, styles once and in the app only', t => {
+  const app = n => ({ [`apps/${n}/package.json`]: `{"name":"${n}","dependencies":{"react":"1"}}` })
+  const doc = name => `## Components\n\n- **${name}**: \`@src/x.tsx\`\n`
+  const files = { 'package.json': '{"workspaces":["apps/*"]}', '.gitignore': 'ui-kit.md\n', ...app('web'), ...app('admin'), ...app('[id]') }
+  const dir = project(files), asked = [], real = child.spawnSync
+  t.mock.method(child, 'spawnSync', (bin, args, ...rest) => { if (args.includes('ls-files')) asked.push(args.slice(args.indexOf('--') + 1)); return real(bin, args, ...rest) })
+  syncBuiltinESMExports()
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  designLines(dir)
+  assert.deepEqual(asked, [], 'no such document anywhere: git has nothing to say')
+  const put = (f, text) => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text) }
+  put('apps/web/src/index.css', ':root { --color-brand: #0f5e52; }')
+  put('apps/web/src/_more.scss', '$accent: #aa3311;\n')
+  put('apps/[id]/src/index.css', ':root { --color-paper: #ffffff; }')
+  put('apps/admin/src/theme.ts', 'export const colors = { brand: "#112233" }')
+  const listed = (app, n) => { asked.length = 0; const out = tokenFiles(dir, app); assert.equal(asked.length, n); assert.ok(asked.flat().every(p => p.startsWith('apps/'))); return out }
+  assert.deepEqual(listed('apps/web', 1), ['apps/web/src/index.css', 'apps/web/src/_more.scss'])
+  assert.deepEqual(listed('apps/[id]', 1), ['apps/[id]/src/index.css'], 'a folder named like a pattern')
+  assert.deepEqual(listed('apps/admin', 2), ['apps/admin/src/theme.ts'])
+
+  // Git still decides: new and renamed documents count, ignored ones and another repository's don't.
+  const labels = app => designOf(dir, app).docs.map(d => d.label)
+  put('docs/style-guide.md', doc('Shared'))
+  put('ui-kit.md', doc('Ignored'))
+  put('notes.md', doc('Notes'))
+  put('apps/web/Styling.md', doc('Own'))
+  put('apps/web/design/design-guide.md', doc('Nested'))
+  put('apps/admin/docs/styling.md', doc('Elsewhere'))
+  run(join(dir, 'apps/admin/docs'), 'git', 'init', '-q')
+  assert.deepEqual(labels('apps/web'), ['docs/style-guide.md', 'apps/web/Styling.md', 'apps/web/design/design-guide.md'])
+  assert.deepEqual(labels('apps/admin'), ['docs/style-guide.md'])
+  run(dir, 'git', 'add', 'docs')
+  renameSync(join(dir, 'docs/style-guide.md'), join(dir, 'docs/ui-guide.md'))
+  assert.deepEqual(labels(''), ['docs/ui-guide.md'])
+  const plain = project({ ...files, 'docs/styling.md': doc('Plain'), 'dist/styling.md': doc('Built') }, { git: false })
+  assert.deepEqual(designOf(plain, 'apps/web').docs.map(d => d.label), ['docs/styling.md'], 'and without git')
 })
 
 test('tokens in the code: var() followed, dark ones apart, a theme written in JS', () => {
