@@ -6,7 +6,7 @@
 // installs: the caller does what the result asks for.
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -172,16 +172,15 @@ export function sessionCache(dir) {
 
 /**
  * Link top-level node_modules entries into `nm` in ~2 ms, giving each session its own .vite cache.
- * The package manager's own files (.pnpm, .modules.yaml, .package-lock.json) stay out, and .bin is a
- * copy: through a link, a `pnpm add` in one session prunes the packages of every other one.
+ * Only packages: through a link to the pool's .pnpm or .bin, a `pnpm add` in one session prunes the
+ * packages of every other one.
  */
 function linkModules(cacheNm, nm) {
   mkdirSync(nm, { recursive: true })
   const type = process.platform === 'win32' ? 'junction' : 'dir'
   for (const e of readdirSync(cacheNm, { withFileTypes: true })) {
-    const src = join(cacheNm, e.name), dst = join(nm, e.name)
-    if (e.name === '.bin') cpSync(src, dst, { recursive: true, verbatimSymlinks: true })
     if (e.name.startsWith('.')) continue
+    const src = join(cacheNm, e.name), dst = join(nm, e.name)
     if (e.name.startsWith('@')) {
       mkdirSync(dst, { recursive: true })
       for (const sub of readdirSync(src, { withFileTypes: true })) {
@@ -192,6 +191,9 @@ function linkModules(cacheNm, nm) {
       symlinkSync(src, dst, st.isDirectory() || st.isSymbolicLink() ? type : 'file')
     }
   }
+  // For `npx vite` in the session's folder. A file of its own, never a link a package manager could write through.
+  mkdirSync(join(nm, '.bin'))
+  writeFileSync(join(nm, '.bin', 'vite'), '#!/bin/sh\nexec node "$(dirname "$0")/../vite/bin/vite.js" "$@"\n', { mode: 0o755 })
   return existsSync(join(nm, 'vite', 'bin', 'vite.js'))
 }
 

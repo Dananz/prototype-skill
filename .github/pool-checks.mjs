@@ -85,10 +85,7 @@ test('a session shares packages and nothing the package manager writes to', t =>
   assert.ok(installApp(b))
   assert.equal(f.calls.length, 1)
   assert.deepEqual(readdirSync(nm(b)).sort(), ['.bin', '@kestrel', 'vite'])
-  assert.ok(isLink(nm(b, 'vite')) && isLink(nm(b, '@kestrel/ui')) && !isLink(nm(b, '.bin')))
-  put(nm(b, '.bin/vite'), 'mine')
-  assert.equal(read(nm(a, '.bin/vite')), '8.4.3')
-  assert.equal(read(nm(sessionCache(a), '.bin/vite')), '8.4.3')
+  assert.ok(isLink(nm(b, 'vite')) && isLink(nm(b, '@kestrel/ui')) && !isLink(nm(b, '.bin')) && !isLink(nm(b, '.bin/vite')))
 })
 
 test('a healthy pool from an older version is used as it is, offline', t => {
