@@ -98,7 +98,7 @@
 //   proto share setup --domain prtype.dev   the host behind prtype.dev: short links, GitHub sign-in to comment
 //   proto share setup --local [--name <owner>]   a share host on this Mac (wrangler dev); links open only here
 //   proto share setup --github [--client-id <id>] [--restart]   the local host's GitHub OAuth App (secret on stdin)
-//   proto share signin [--no-open] [--code] [--again]   sign in with GitHub to share (prtype.dev with no setup; a new link needs
+//   proto share signin [--no-open] [--code]   sign in with GitHub to share (prtype.dev with no setup; a new link needs
 //             it): prints and opens the link, waits up to five minutes, keeps this Mac's token in the Keychain
 //   proto share signout      revoke this Mac's token on the host and forget it here
 //   proto share where <link|id> [--bring]   which project on this Mac made that link, to change it there

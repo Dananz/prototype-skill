@@ -12,7 +12,7 @@ import { imagesPlugin } from '../app/share/images.mjs'
 import { imageNames, loadSharp, shareTags } from '../app/share/plugin.mjs'
 import { inlineHtml } from '../app/share/inline.mjs'
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -213,35 +213,45 @@ test('stampsPlugin only touches files under protosDir', { skip: noParser }, () =
   const out = plugin.transform.call(ctx, transformed, '/Users/me/s/src/protos/pricing/parts.tsx?v=2')
   assert.ok(out.code.includes('fileName: "/src/protos/pricing/parts.tsx"'))
 })
-test('imagesPlugin without sharp leaves the file and says so', async () => {
-  const plugin = imagesPlugin({ sharp: null, root: '/s' })
+// The plugin only takes real files inside the app, so the names here are empty files in a folder of their own.
+const pictureRoot = (t, ...files) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'proto-pictures-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const f of files) { mkdirSync(join(root, f, '..'), { recursive: true }); writeFileSync(join(root, f), '') }
+  return root
+}
+test('imagesPlugin without sharp leaves the file and says so', async t => {
+  const root = pictureRoot(t, 'src/protos/a/hero.png')
+  const plugin = imagesPlugin({ sharp: null, root })
   imagesPlugin.warnings.length = 0
   assert.equal(plugin.enforce, 'pre')
-  assert.equal(await plugin.load('/s/src/protos/a/hero.png'), null)
+  assert.equal(await plugin.load(`${root}/src/protos/a/hero.png`), null)
   assert.equal(imagesPlugin.warnings.length, 1)
-  assert.equal(await plugin.load('/s/src/protos/a/app.tsx'), null)
+  assert.equal(await plugin.load(`${root}/src/protos/a/app.tsx`), null)
   assert.equal(imagesPlugin.warnings.length, 1)
 })
-test('imagesPlugin turns a picture into a capped WebP', async () => {
+test('imagesPlugin turns a picture into a capped WebP', async t => {
+  const root = pictureRoot(t, 'a.png', 'b.jpeg')
   const calls = []
   const fake = (meta = { width: 4000, height: 3000 }) => file => {
     const img = { rotate: () => (calls.push(['rotate']), img), metadata: async () => (calls.push(['metadata']), meta), resize: o => (calls.push(['resize', o.width]), img), webp: o => (calls.push(['webp', o.quality]), img), toBuffer: async () => Buffer.from('WEBP') }
     calls.push(['input', file])
     return img
   }
-  const plugin = imagesPlugin({ sharp: fake(), root: '/s' })
+  const plugin = imagesPlugin({ sharp: fake(), root })
   assert.equal(await plugin.load('/elsewhere/a.png'), null)
-  assert.equal(await plugin.load('/s/a.png'), `export default "data:image/webp;base64,${Buffer.from('WEBP').toString('base64')}"`)
-  assert.deepEqual(calls, [['input', '/s/a.png'], ['rotate'], ['metadata'], ['resize', 2560], ['webp', 82]])
-  assert.ok((await plugin.load('/s/b.jpeg?url')).startsWith('export default "data:image/webp'))
+  assert.equal(await plugin.load(`${root}/a.png`), `export default "data:image/webp;base64,${Buffer.from('WEBP').toString('base64')}"`)
+  assert.deepEqual(calls, [['input', `${root}/a.png`], ['rotate'], ['metadata'], ['resize', 2560], ['webp', 82]])
+  assert.ok((await plugin.load(`${root}/b.jpeg?url`)).startsWith('export default "data:image/webp'))
 })
-test('imagesPlugin turns a photo upright before it measures it', async () => {
+test('imagesPlugin turns a photo upright before it measures it', async t => {
+  const root = pictureRoot(t, 'phone.jpg')
   const calls = []
   const sharp = () => {
     const img = { rotate: () => (calls.push('rotate'), img), metadata: async () => (calls.push('metadata'), { width: 3000, height: 1800, orientation: 6 }), resize: o => (calls.push(`resize ${o.width}`), img), webp: () => img, toBuffer: async () => Buffer.from('W') }
     return img
   }
-  await imagesPlugin({ sharp, root: '/s' }).load('/s/phone.jpg')
+  await imagesPlugin({ sharp, root }).load(`${root}/phone.jpg`)
   // Stored 3000 wide but shown 1800 wide (a quarter turn), so 1800 is the width and it is not enlarged.
   assert.deepEqual(calls, ['rotate', 'metadata', 'resize 1800'])
 })
@@ -400,13 +410,13 @@ test('put refuses what is not a share', async () => {
 test('links expire 30 days after publication or update, including pinned pages and viewer APIs', async t => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
-  const env = await makeEnv({ PATH_MODE: '1' })
+  const env = await makeEnv()
   const { id } = await publish(env)
   const expiry = () => env.DB.sql.prepare('SELECT expires_at FROM shares WHERE id = ?').get(id).expires_at
   const lifetime = 30 * 86_400_000
   assert.equal(expiry(), now + lifetime)
   assert.equal((await (await call(env, `http://${BASE}/api/shares`, { headers: auth })).json())[0].expiresAt, expiry())
-  const urls = [`http://${BASE}/${id}`, `http://${BASE}/s/${id}/`, `http://${BASE}/s/${id}/?v=1`, `http://${id}.${BASE}/`, `http://${BASE}/s/${id}/_in/start`]
+  const urls = [`http://${BASE}/${id}`, `http://${id}.${BASE}/`, `http://${id}.${BASE}/?v=1`, `http://${id}.${BASE}/_in/start`]
   now += lifetime - 1
   assert.equal((await call(env, urls[1])).status, 200)
   assert.equal((await call(env, urls[2])).headers.get('cache-control'), 'private, no-cache')
@@ -417,7 +427,7 @@ test('links expire 30 days after publication or update, including pinned pages a
     assert.match(await res.text(), /This link has expired/)
   }
   for (const route of ['state', 'comments', 'config', 'me', 'here']) {
-    const res = await call(env, `http://${BASE}/s/${id}/api/${route}`, { headers: { 'x-proto': '1' } })
+    const res = await call(env, `http://${id}.${BASE}/api/${route}`, { headers: { 'x-proto': '1' } })
     assert.equal(res.status, 410, route)
     assert.equal((await res.json()).code, 'expired')
   }
@@ -437,32 +447,32 @@ test('existing links without expiry stay available until updated', async () => {
   await call(env, `http://${BASE}/api/shares/${id}`, { method: 'PUT', headers: { ...auth, 'x-share-meta': meta() }, body: gzipSync('updated') })
   assert.ok(env.DB.sql.prepare('SELECT expires_at FROM shares WHERE id = ?').get(id).expires_at > Date.now())
 })
-test('path mode', async () => {
-  const env = await makeEnv({ PATH_MODE: '1' })
-  const { id, body } = await publish(env)
-  const bare = await call(env, `http://${BASE}/s/${id}`, { redirect: 'manual' })
-  assert.equal(bare.status, 301)
-  assert.equal(bare.headers.get('location'), `http://${BASE}/s/${id}/`)
-  noCors(bare)
-  const res = await call(env, `http://${BASE}/s/${id}/`)
-  assert.deepEqual(await bytesOf(res), body)
-  assert.equal(res.headers.get('content-encoding'), 'gzip')
-  noCors(res)
-  const state = await call(env, `http://${BASE}/s/${id}/api/state`, { headers: { 'x-proto': '1' } })
-  assert.equal((await state.json()).version, 1)
-  // One origin per share in production: the path form there moves to the share's own name.
-  const off = await makeEnv({ PATH_MODE: '0', BASE: 'prtype.dev' })
-  const prod = await publish(off)
-  const moved = await call(off, `https://prtype.dev/s/${prod.id}/`, { redirect: 'manual' })
+test('path-only hosts serve a static preview and legacy paths redirect where isolation is available', async () => {
+  for (const base of [BASE, 'prtype.dev']) {
+    const env = await makeEnv({ BASE: base, PATH_MODE: '1' })
+    const { id } = await publish(env)
+    for (const tail of ['', '/', '/?v=1']) {
+      const res = await call(env, `http://${base}/s/${id}${tail}`)
+      assert.equal(res.status, 409)
+      assert.equal(res.headers.get('content-encoding'), null)
+      assert.match(res.headers.get('content-security-policy'), /default-src 'none'/)
+      assert.match(await res.text(), /each share its own address/)
+    }
+    assert.equal((await call(env, `http://${id}.${base}/`)).status, 404)
+    for (const tail of ['api/state', '_in/start', '_in/auth']) {
+      const res = await call(env, `http://${base}/s/${id}/${tail}`)
+      assert.equal(res.status, 404)
+      assert.equal(res.headers.has('set-cookie'), false)
+    }
+  }
+  const env = await makeEnv({ BASE: 'prtype.dev' })
+  const { id } = await publish(env)
+  const moved = await call(env, `https://prtype.dev/s/${id}/?v=1`, { redirect: 'manual' })
   assert.equal(moved.status, 301)
-  assert.equal(moved.headers.get('location'), `https://${prod.id}.prtype.dev/`)
-  assert.equal((await call(off, `https://${prod.id}.prtype.dev/`)).status, 200)
-  // And a public host in path mode serves the path form only.
-  const on = await makeEnv({ PATH_MODE: '1', BASE: 'prtype.dev' })
-  const pub = await publish(on)
-  assert.equal((await call(on, `https://prtype.dev/s/${pub.id}/`)).status, 200)
-  assert.equal((await call(on, `https://${pub.id}.prtype.dev/`)).status, 404)
+  assert.equal(moved.headers.get('location'), `https://${id}.prtype.dev/?v=1`)
+  assert.equal((await call(env, `https://${id}.prtype.dev/`)).status, 200)
 })
+
 test('update bumps version and drops the old key', async () => {
   const env = await makeEnv()
   const { id } = await publish(env, 'one')
@@ -601,10 +611,10 @@ test('robots.txt keeps crawlers off every page, and lets link previewers in', as
   }
 })
 test('a disabled link refuses viewers, keeps its page and comes back; only its owner can do it', async () => {
-  const env = await makeEnv({ BASE: 'prtype.dev', PATH_MODE: '1' })
+  const env = await makeEnv({ BASE: 'prtype.dev', PATH_MODE: '0' })
   const { id } = await publish(env)
   const flip = (disabled, headers = auth) => call(env, `https://prtype.dev/api/shares/${id}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ disabled }) })
-  const page = () => call(env, `https://prtype.dev/s/${id}/`)
+  const page = () => call(env, `https://${id}.prtype.dev/`)
   const listed = async () => (await (await call(env, 'https://prtype.dev/api/shares', { headers: auth })).json()).find(s => s.id === id)
   assert.equal((await page()).status, 200)
   assert.equal((await listed()).disabled, false)
@@ -619,7 +629,7 @@ test('a disabled link refuses viewers, keeps its page and comes back; only its o
   assert.equal(off.status, 403)
   assert.match(await off.text(), /This link is turned off/)
   assert.equal((await call(env, `https://prtype.dev/${id}`)).status, 403)
-  const viewer = await call(env, `https://prtype.dev/s/${id}/api/state`, { headers: { 'x-proto': '1' } })
+  const viewer = await call(env, `https://${id}.prtype.dev/api/state`, { headers: { 'x-proto': '1' } })
   assert.equal(viewer.status, 403)
   assert.equal((await viewer.json()).code, 'disabled')
   assert.equal((await listed()).disabled, true)
@@ -694,8 +704,7 @@ test('subdomain mode serves a path that starts with /s/ as an ordinary path', as
 })
 
 // The host on this Mac answers on both loopback names, localhost:<port> and 127.0.0.1:<port>, and
-// serves the path form (/s/<id>/) on either whatever PATH_MODE says: *.localhost may not resolve
-// in every browser, and 127.0.0.1 has no subdomains. Production keeps its one name.
+// recognises old path links and redirects them to the canonical per-share localhost origin.
 test('route takes several names for the host', () => {
   const names = ['localhost:8787', '127.0.0.1:8787']
   assert.equal(route(new URL('http://127.0.0.1:8787/api/shares'), names).at, 'api')
@@ -709,21 +718,22 @@ test('the local host answers on 127.0.0.1 too', async () => {
   const list = await call(env, 'http://127.0.0.1:8787/api/shares', { headers: auth })
   assert.equal(list.status, 200)
   assert.equal((await list.json())[0].id, id)
-  for (const url of [`http://127.0.0.1:8787/s/${id}/`, `http://localhost:8787/s/${id}/`, `http://${id}.localhost:8787/`]) {
-    const res = await call(env, url)
-    assert.equal(res.status, 200, url)
-    assert.deepEqual(await bytesOf(res), body, url)
+  const target = `http://${id}.localhost:8787/`
+  for (const url of [`http://127.0.0.1:8787/s/${id}/`, `http://localhost:8787/s/${id}/`, `http://127.0.0.1:8787/s/${id}`]) {
+    const res = await call(env, url, { redirect: 'manual' })
+    assert.equal(res.status, 301)
+    assert.equal(res.headers.get('location'), target)
   }
-  const bare = await call(env, `http://127.0.0.1:8787/s/${id}`, { redirect: 'manual' })
-  assert.equal(bare.headers.get('location'), `http://127.0.0.1:8787/s/${id}/`)
-  assert.equal((await (await call(env, `http://127.0.0.1:8787/s/${id}/api/state`, { headers: { 'x-proto': '1' } })).json()).version, 1)
+  assert.deepEqual(await bytesOf(await call(env, target)), body)
+  assert.equal((await call(env, `http://127.0.0.1:8787/s/${id}/api/state`, { headers: { 'x-proto': '1' } })).status, 404)
   assert.equal((await call(env, `http://127.0.0.1:8788/s/${id}/`)).status, 404)
 })
+
 test('the apex page sends a local visitor to the form their host can open', async () => {
   const env = await makeEnv()
   const { id } = await publish(env)
   const target = async (url, e = env) => /http-equiv="refresh" content="0;url=([^"]+)"/.exec(await (await call(e, url)).text())[1]
-  assert.equal(await target(`http://127.0.0.1:8787/${id}`), `http://127.0.0.1:8787/s/${id}/`)
+  assert.equal(await target(`http://127.0.0.1:8787/${id}`), `http://${id}.localhost:8787/`)
   assert.equal(await target(`http://localhost:8787/${id}`), `http://${id}.localhost:8787/`)
   const paths = await makeEnv({ PATH_MODE: '1' })
   const p = await publish(paths)
@@ -938,30 +948,19 @@ test('sign in with GitHub: apex state, PKCE, the 60 s ticket, then the viewer co
   assert.ok(setCookies(out).some(c => /^v=;/.test(c) && /max-age=0/i.test(c)))
 })
 
-test('sign in from the path form on 127.0.0.1 goes through the canonical apex and comes back to the path form', async () => {
+test('legacy loopback paths cannot start or redeem viewer OAuth', async () => {
   const env = await ghEnv()
   const { id } = await publish(env)
-  const first = await call(env, `http://127.0.0.1:8787/auth/github?share=${id}&back=${encodeURIComponent(`/s/${id}/#/home/B`)}&nonce=${NONCE}`, { redirect: 'manual' })
-  assert.equal(first.status, 302)
-  assert.match(first.headers.get('location'), new RegExp(`^http://${BASE}/auth/github\\?`))
-  const s = await signIn(env, id, { start: `http://127.0.0.1:8787/s/${id}/_in/start`, back: `/s/${id}/#/home/B` })
-  assert.ok(attrs(s.nonceCookie).includes(`path=/s/${id}/`), s.nonceCookie)
-  assert.equal(new URL(s.apex).searchParams.get('via'), '127.0.0.1:8787')
-  assert.ok(s.ticketUrl.startsWith(`http://127.0.0.1:8787/s/${id}/_in/auth?t=`), s.ticketUrl)
-  assert.equal(s.landed.headers.get('location'), `http://127.0.0.1:8787/s/${id}/#/home/B`)
-  assert.ok(attrs(s.cookie).includes(`path=/s/${id}/`), s.cookie)
-  const me = await call(env, `http://127.0.0.1:8787/s/${id}/api/me`, { headers: { ...XP, cookie: s.jar } })
-  assert.equal((await me.json()).login, 'dana-test')
-  // A via that isn't one of the host's names is ignored; a back that leaves the share falls back to its start.
-  const evil = await signIn(env, id, { back: '//evil.example/x' })
-  assert.equal(evil.landed.headers.get('location'), `http://${id}.${BASE}/`)
-  const via = await call(env, `http://${BASE}/auth/github?share=${id}&back=/&via=evil.example&nonce=${NONCE}`, { redirect: 'manual' })
-  const st = await fetch(via.headers.get('location'), { redirect: 'manual' })
-  const cb = await call(env, st.headers.get('location'), { redirect: 'manual', headers: { cookie: pair(setCookies(via)[0]) } })
-  assert.ok(cb.headers.get('location').startsWith(`http://${id}.${BASE}/_in/auth?t=`))
+  for (const tail of ['start', 'auth']) {
+    const res = await call(env, `http://127.0.0.1:8787/s/${id}/_in/${tail}`)
+    assert.equal(res.status, 404)
+    assert.equal(res.headers.has('set-cookie'), false)
+  }
+  const isolated = await signIn(env, id, { back: '//elsewhere.example/x' })
+  assert.equal(isolated.landed.headers.get('location'), `http://${id}.${BASE}/`)
 })
 
-test('over https the cookies are __Host- and Secure; path mode keeps v with the share path', async () => {
+test('over https the cookies are __Host- and Secure', async () => {
   const env = await ghEnv({ BASE: 'prtype.dev' })
   const { id } = await publish(env)
   const s = await signIn(env, id, { start: `https://${id}.prtype.dev/_in/start`, back: '/' })
@@ -975,13 +974,6 @@ test('over https the cookies are __Host- and Secure; path mode keeps v with the 
   assert.ok(a.includes('secure') && a.includes('path=/') && a.includes('httponly') && a.includes('samesite=lax'))
   assert.ok(!a.some(x => x.startsWith('domain=')))
   assert.equal((await (await call(env, `https://${id}.prtype.dev/api/me`, { headers: { ...XP, cookie: s.jar } })).json()).login, 'dana-test')
-  const paths = await ghEnv({ BASE: 'prtype.dev', PATH_MODE: '1' })
-  const p = await publish(paths)
-  const ps = await signIn(paths, p.id, { start: `https://prtype.dev/s/${p.id}/_in/start`, back: `/s/${p.id}/` })
-  assert.match(ps.nonceCookie, /^vn=/)
-  assert.ok(attrs(ps.nonceCookie).includes('secure') && attrs(ps.nonceCookie).includes(`path=/s/${p.id}/`))
-  assert.match(ps.cookie, /^v=/)
-  assert.ok(attrs(ps.cookie).includes('secure') && attrs(ps.cookie).includes(`path=/s/${p.id}/`))
 })
 
 test('the callback refuses a missing or wrong state, and a GitHub refusal goes back unsigned', async () => {
@@ -1380,9 +1372,10 @@ test('every migration runs twice, and none drops anything', () => {
 import { today, CAPS } from '../host/lib/budget.mjs'
 import { CRON } from '../host/lib/cron.mjs'
 
-const ONLINE = { BASE: 'prtype.dev', PATH_MODE: '1' }
+const ONLINE = { BASE: 'prtype.dev', PATH_MODE: '0' }
 const pubEnv = (extra = {}) => makeEnv({ ...ONLINE, ...extra })
 const pubCall = (env, path, init) => call(env, `https://prtype.dev${path}`, init)
+const pubShare = (env, id, path = '/', init) => call(env, `https://${id}.prtype.dev${path}`, init)
 const pubPut = (env, id, html, m = meta()) => pubCall(env, `/api/shares/${id}`, { method: 'PUT', headers: { ...auth, 'x-share-meta': m }, body: gzipSync(html) })
 const used = (env, what) => env.DB.sql.prepare('SELECT n FROM budget WHERE day = ? AND what = ?').get(today(), what)?.n ?? 0
 const setUsed = (env, what, n) => env.DB.sql.prepare('INSERT INTO budget (day, what, n) VALUES (?, ?, ?) ON CONFLICT(day, what) DO UPDATE SET n = excluded.n').run(today(), what, n)
@@ -1392,21 +1385,23 @@ const hardened = res => {
   noCors(res)
 }
 
-test('public path mode: the short link, the share under /s/<id>/, no subdomains, a Secure cookie per path', async () => {
-  const env = await ghEnv(ONLINE)
-  const { id, body } = await publish(env)
-  const short = await pubCall(env, `/${id}`)
-  assert.equal(short.status, 200)
-  const html = await short.text()
-  assert.ok(html.includes(`location.replace("https://prtype.dev/s/${id}/" + location.hash)`), 'the short link goes to the path form and keeps the hash')
-  hardened(short)
-  assert.deepEqual(await bytesOf(await pubCall(env, `/s/${id}/`)), body)
-  assert.equal((await call(env, `https://${id}.prtype.dev/`)).status, 404)
-  const s = await signIn(env, id, { start: `https://prtype.dev/s/${id}/_in/start`, back: `/s/${id}/` })
-  assert.match(s.cookie, /^v=/)
-  const a = attrs(s.cookie)
-  assert.ok(a.includes(`path=/s/${id}/`) && a.includes('secure') && a.includes('httponly') && a.includes('samesite=lax'))
-  assert.equal((await (await pubCall(env, `/s/${id}/api/me`, { headers: { ...XP, cookie: s.jar } })).json()).login, 'dana-test')
+test('public path-only mode rejects share OAuth, including previously signed path state', async () => {
+  const env = await ghEnv({ ...ONLINE, PATH_MODE: '1' })
+  const { id } = await publish(env)
+  const start = await pubCall(env, `/auth/github?share=${id}&nonce=${NONCE}`, { redirect: 'manual' })
+  assert.equal(start.status, 400)
+  assert.equal(start.headers.has('set-cookie'), false)
+  const root = `/s/${id}/`
+  const legacyState = await sign(env.VIEWER_KEY, 'state', {
+    n: NONCE, nn: NONCE, share: id, origin: 'https://prtype.dev', root, back: root, exp: Date.now() + 60_000,
+  })
+  for (const mode of ['1', '0']) {
+    const cb = await pubCall({ ...env, PATH_MODE: mode }, `/auth/github/callback?state=${NONCE}&error=access_denied`, {
+      headers: { cookie: `__Host-gh=${legacyState}` }, redirect: 'manual',
+    })
+    assert.equal(cb.status, 400)
+    assert.equal(cb.headers.has('location'), false)
+  }
 })
 
 test('uploads: any active user, each to their own shares; pending and banned refused; meta.owner_id is no gate', async () => {
@@ -1435,14 +1430,14 @@ test('uploads: any active user, each to their own shares; pending and banned ref
 test('sign-in only where the OAuth App lives: SIGNIN=0 reads comments and shows the signin page', async () => {
   const env = await ghEnv({ ...ONLINE, SIGNIN: '0' })
   const { id } = await publish(env)
-  assert.equal((await (await pubCall(env, `/s/${id}/api/config`, { headers: XP })).json()).comments, false)
-  const start = await pubCall(env, `/s/${id}/_in/start`, { redirect: 'manual' })
+  assert.equal((await (await pubShare(env, id, '/api/config', { headers: XP })).json()).comments, false)
+  const start = await pubShare(env, id, '/_in/start', { redirect: 'manual' })
   assert.equal(start.status, 400)
   assert.ok((await start.text()).includes('Sign-in didn&#39;t finish'))
   assert.equal((await pubCall(env, `/auth/github?share=${id}&nonce=${NONCE}`, { redirect: 'manual' })).status, 400)
   const on = await ghEnv(ONLINE)
   const p = await publish(on)
-  assert.equal((await (await pubCall(on, `/s/${p.id}/api/config`, { headers: XP })).json()).comments, true)
+  assert.equal((await (await pubShare(on, p.id, '/api/config', { headers: XP })).json()).comments, true)
 })
 
 test('the old workers.dev name: 308 to the same path on prtype.dev, 410 for the api, health still 200', async () => {
@@ -1463,8 +1458,8 @@ test('the old workers.dev name: 308 to the same path on prtype.dev, 410 for the 
   }
   assert.equal((await call(env, `https://${LEGACY}/_health`)).status, 200)
   assert.equal((await call(env, `https://other.example/s/${id}/`, { redirect: 'manual' })).status, 308)
-  // 308 keeps the method: a viewer's POST is re-sent to the same path there.
-  assert.equal((await call(env, `https://${LEGACY}/s/${id}/api/comments`, { method: 'POST', redirect: 'manual' })).status, 308)
+  // Legacy viewer API requests are refused locally.
+  assert.equal((await call(env, `https://${LEGACY}/s/${id}/api/comments`, { method: 'POST', redirect: 'manual' })).status, 410)
   assert.equal((await call(env, `https://${LEGACY}/nope`)).status, 404)
 })
 
@@ -1529,8 +1524,8 @@ test('budget: a comment past 90% of the D1 writes is a 429 with code budget', as
   const env = await ghEnv(ONLINE)
   const { id } = await publish(env, '<p>x', realMeta())
   addViewer(env, 4242, 'dana')
-  const jar = await mint(id)
-  const send = () => call(env, `https://prtype.dev/s/${id}/api/comments`, { method: 'POST', headers: { ...XP, cookie: jar, 'content-type': 'application/json' }, body: JSON.stringify({ id: uuid(), body: 'hi', variant: 'pricing/A', target: null }) })
+  const jar = `__Host-${await mint(id)}`
+  const send = () => pubShare(env, id, '/api/comments', { method: 'POST', headers: { ...XP, cookie: jar, 'content-type': 'application/json' }, body: JSON.stringify({ id: uuid(), body: 'hi', variant: 'pricing/A', target: null }) })
   assert.equal((await send()).status, 201)
   assert.ok(used(env, 'd1_write') > 0, 'the comment counted its writes')
   setUsed(env, 'd1_write', CAPS.d1_write)
@@ -1585,7 +1580,7 @@ test('two updates at once: one wins, the other is a 409 race, and only the winne
   assert.match(liveKey(env, id), new RegExp(`^html:${id}:2:`))
   assert.deepEqual(htmlKeys(env, id), [liveKey(env, id)], 'the loser dropped its own key, never the live one')
   const won = a.status === 200 ? 'from a' : 'from b'
-  assert.deepEqual(await bytesOf(await pubCall(env, `/s/${id}/`)), gzipSync(won))
+  assert.deepEqual(await bytesOf(await pubShare(env, id)), gzipSync(won))
   // The loser's retry lands as the next version.
   assert.equal((await (await pubPut(env, id, 'again')).json()).version, 3)
 })
@@ -1601,7 +1596,7 @@ test('delete writes the tombstone before it drops the KV key', async () => {
   assert.equal(seen.length, 1, 'one key: the html (no preview image is written yet)')
   assert.equal(seen[0][0], key)
   assert.ok(seen[0][1] > 0, 'the tombstone was already there')
-  assert.equal((await pubCall(env, `/s/${id}/`)).status, 410)
+  assert.equal((await pubShare(env, id)).status, 410)
   assert.equal(env.DB.sql.prepare('SELECT COUNT(*) AS n FROM kv_trash').get().n, 0, 'a delete that worked leaves nothing queued')
 })
 
@@ -1617,7 +1612,7 @@ test('a KV delete that fails is finished by the cron, for a removed share and an
   try {
     const gone = await pubCall(env, `/api/shares/${a.id}`, { method: 'DELETE', headers: auth })
     assert.equal(gone.status, 200)
-    assert.equal((await pubCall(env, `/s/${a.id}/`)).status, 410)
+    assert.equal((await pubShare(env, a.id)).status, 410)
     // The update has landed even though its old key could not be deleted.
     const up = await pubPut(env, b.id, 'b two')
     assert.equal(up.status, 200)
@@ -1646,7 +1641,7 @@ test('an upload whose body is slow reads the share after it, and lands as the ne
   assert.equal(res.status, 200)
   assert.equal((await res.json()).version, 3)
   assert.deepEqual(htmlKeys(env, id), [liveKey(env, id)])
-  assert.deepEqual(await bytesOf(await pubCall(env, `/s/${id}/`)), gzipSync('slow'))
+  assert.deepEqual(await bytesOf(await pubShare(env, id)), gzipSync('slow'))
 })
 
 test('the hourly cron stays under 50 subrequests with a 1,000-key backlog, a batch at a time', async () => {
@@ -1689,7 +1684,7 @@ test('a version just published but not yet readable in KV is read again, not a 5
   const get = env.KV.get
   let misses = 1
   env.KV.get = async (...a) => misses-- > 0 ? null : get(...a)
-  const res = await pubCall(env, `/s/${id}/`)
+  const res = await pubShare(env, id)
   assert.equal(res.status, 200)
   assert.deepEqual(await bytesOf(res), body)
 })
@@ -1716,14 +1711,14 @@ test('a crash answers JSON on the apis and HTML elsewhere', async () => {
   const quiet = console.error
   console.error = () => {}
   try {
-    for (const path of ['/api/shares', `/s/${id}/api/state`]) {
-      const res = await pubCall(broken, path, { headers: { ...auth, ...XP } })
+    for (const path of ['https://prtype.dev/api/shares', `https://${id}.prtype.dev/api/state`]) {
+      const res = await call(broken, path, { headers: { ...auth, ...XP } })
       assert.equal(res.status, 500, path)
       assert.match(res.headers.get('content-type'), /^application\/json/)
       assert.equal((await res.json()).code, 'error')
       hardened(res)
     }
-    const page = await pubCall(broken, `/s/${id}/`)
+    const page = await pubShare(broken, id)
     assert.equal(page.status, 500)
     assert.match(page.headers.get('content-type'), /^text\/html/)
   } finally { console.error = quiet }

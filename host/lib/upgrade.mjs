@@ -17,6 +17,7 @@ const TABLES = [
 ]
 // ADD COLUMN can't add NOT NULL without a default, hence the defaults.
 const COLUMNS = {
+  ids: [['reserved_by', 'TEXT REFERENCES owners(id)'], ['reserved_until', 'INTEGER']],
   comments: [
     ['gh_id', 'INTEGER'], ['variant', 'TEXT'], ['target', 'TEXT'], ['owner_reply_at', 'INTEGER'],
     ['deleted', 'INTEGER NOT NULL DEFAULT 0'], ['withdrawn', 'INTEGER NOT NULL DEFAULT 0'],

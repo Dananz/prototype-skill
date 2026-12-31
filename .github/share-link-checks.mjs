@@ -375,9 +375,9 @@ async function viewerChecks({ proto, app, openPage, fail, buildShare }) {
       assert(await until(async () => !await isOpen(), 3000), 'full view: All designs did not go back to the desk')
 
       // Signed out, with comments on: Sign in with GitHub, through this share's own _in/start (which
-      // goes on to the apex) with the way back.
+      // goes on to the apex) with the way back, the open design's hash included.
       const signin = await until(() => page.run(`document.querySelector('[data-viewer-header] [data-signin]')?.href ?? ''`), 3000)
-      assert(signin === `${new URL(site.url).origin}/s/smk123/_in/start?back=${encodeURIComponent('/s/smk123/')}`, `sign in: the button goes to ${JSON.stringify(signin)}`)
+      assert(signin.startsWith(`${new URL(site.url).origin}/s/smk123/_in/start?back=${encodeURIComponent('/s/smk123/')}`), `sign in: the button goes to ${JSON.stringify(signin)}`)
 
       // The prototypes of the share, in the header's list.
       assert(await page.run(`!!document.querySelector('[data-proto-switch] [data-caret]')`), 'prototype list: the title has no caret')

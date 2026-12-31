@@ -1,6 +1,7 @@
 // The few HTML pages the host writes itself. One small template, English and Hebrew, dark by the
 // viewer's colour scheme, and never indexed.
 const COPY = {
+  isolation: { status: 409, en: ['This host cannot open the share', 'Ask the owner for a link from a host that gives each share its own address.'], he: ['המארח הזה לא יכול לפתוח את השיתוף', 'כדאי לבקש קישור ממארח שמקצה כתובת נפרדת לכל שיתוף.'] },
   removed: { status: 410, en: ['This link was removed', 'The person who shared it took it down.'], he: ['הקישור הוסר', 'מי ששיתף אותו הסיר אותו.'] },
   disabled: { status: 403, en: ['This link is turned off', 'The person who shared it turned it off for now.'], he: ['הקישור כבוי', 'מי ששיתף אותו כיבה אותו בינתיים.'] },
   notfound: { status: 404, en: ['Link not found', 'Check the address, or ask for a new link.'], he: ['הקישור לא נמצא', 'כדאי לבדוק את הכתובת או לבקש קישור חדש.'] },
@@ -58,15 +59,16 @@ main{padding:24px;max-width:28rem;text-align:center}h1{font-size:1.25rem;margin:
 // Which page a response is, for siteRedirect: kept beside the response, never sent.
 const DRAWN = new WeakMap()
 
-export function page(kind, { lang = 'en', title, login = '' } = {}) {
+export function page(kind, { lang = 'en', title, login = '', card = '' } = {}) {
   const c = COPY[kind] || COPY.error
   const [head, body] = c[lang === 'he' ? 'he' : 'en'].map(s => s.replace('{login}', () => login))
   const dir = lang === 'he' ? 'rtl' : 'ltr'
   const html = `<!doctype html><html lang="${lang === 'he' ? 'he' : 'en'}" dir="${dir}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>${esc(title || head)}</title><style>${STYLE}</style></head>
-<body><main><h1>${esc(head)}</h1><p>${esc(body)}</p></main></body></html>`
-  const res = new Response(html, { status: c.status, headers: HEAD })
+<title>${esc(title || head)}</title><style>${STYLE}img{display:block;width:100%;height:auto;margin-block-start:1rem}</style></head>
+<body><main><h1>${esc(head)}</h1><p>${esc(body)}</p>${card ? `<img src="${esc(card)}" alt="">` : ''}</main></body></html>`
+  const headers = kind === 'isolation' ? { ...HEAD, 'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'" } : HEAD
+  const res = new Response(html, { status: c.status, headers })
   DRAWN.set(res, { kind: COPY[kind] ? kind : 'error', lang: lang === 'he' ? 'he' : 'en', login })
   return res
 }

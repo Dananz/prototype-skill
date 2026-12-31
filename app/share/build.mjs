@@ -16,6 +16,7 @@ import { review } from './review.mjs'
 import { ShareError } from './scope.mjs'
 import { filesOf, inlineHtml } from './inline.mjs'
 import { shareTags } from './plugin.mjs'
+import { localPath } from './paths.mjs'
 
 const LOCK_WAIT = 5 * 60e3
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -96,7 +97,9 @@ function stampShareHtml(templateHtml, scope, info, lang) {
  * published; started and ended are when this build held the session's share lock.
  */
 export async function buildShare({ sessionDir, scope, info, localOnly = false }) {
-  const session = JSON.parse(readFileSync(join(sessionDir, 'session.json'), 'utf8'))
+  const sessionPath = join(sessionDir, 'session.json')
+  if (!localPath(sessionDir, sessionPath).isFile()) throw new ShareError('The share session is not a regular file.')
+  const session = JSON.parse(readFileSync(sessionPath, 'utf8'))
   const fullInfo = { ...info, updatedAt: new Date().toISOString() }
   const cacheKey = process.env.PROTO_NO_CACHE === '1' ? null : bundleCacheKey(sessionDir, session, scope, info.fork)
   const cacheDir = cacheKey ? join(homedir(), '.prototypes', '_cache', 'share-builds', cacheKey) : null
@@ -105,7 +108,9 @@ export async function buildShare({ sessionDir, scope, info, localOnly = false })
     const gz = gzipSync(html, { level: 6 })
     const { projectImports, warnings } = reportData
     const currents = scope.protos.flatMap(p => {
-      const names = metaOf(readFileSync(join(sessionDir, 'src', 'protos', p.id, 'meta.ts'), 'utf8')).variants ?? {}
+      const file = join(sessionDir, 'src', 'protos', p.id, 'meta.ts')
+      if (!localPath(sessionDir, file).isFile()) throw new ShareError('A share prototype metadata file is not a regular file.')
+      const names = metaOf(readFileSync(file, 'utf8')).variants ?? {}
       return p.variants.filter(v => isCurrent(names[v])).map(v => `${p.id}/${v}`)
     })
     const either = path => { let real = path; try { real = realpathSync(path) } catch { /* gone */ } return html.includes(path) || !html.includes(real) ? path : real }

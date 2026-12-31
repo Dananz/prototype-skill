@@ -9,13 +9,25 @@ const read = (file, fallback = null) => { try { return JSON.parse(readFileSync(f
 // One listener per conversation in the project app: .proto/inbox/listeners/<sid>.json, its status and
 // receipts beside it. A session app from before has one, listener.json: the listener without a sid.
 const inboxOf = root => join(root, '.proto', 'inbox')
-const paths = (root, sid) => sid
-  ? { config: join(inboxOf(root), 'listeners', `${sid}.json`), status: join(inboxOf(root), 'listeners', `${sid}-status.json`), receipts: join(inboxOf(root), 'listeners', `${sid}-notified.json`) }
-  : { config: join(inboxOf(root), 'listener.json'), status: join(inboxOf(root), 'listener-status.json'), receipts: join(inboxOf(root), 'notified.json') }
+// Keep the same leaf names for existing host IDs. Reserved suffixes belong to the
+// listener's state files. Device names are reserved even with an extension on Windows.
+export function validSessionId(id) {
+  return typeof id === 'string' && !Object.hasOwn(Object.prototype, id) && /^[a-z0-9_][a-z0-9_.-]{0,119}$/i.test(id)
+    && !/[.]$|-(?:status|notified)$|^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:[.]|$)/i.test(id)
+}
+export function sessionFileName(id) {
+  if (!validSessionId(id)) throw new Error('Use a session ID of up to 120 letters, digits, underscores, dots or hyphens, starting with a letter, digit or underscore and avoiding reserved file names.')
+  return id
+}
+const paths = (root, sid) => {
+  if (sid == null) return { config: join(inboxOf(root), 'listener.json'), status: join(inboxOf(root), 'listener-status.json'), receipts: join(inboxOf(root), 'notified.json') }
+  const base = join(inboxOf(root), 'listeners', sessionFileName(sid))
+  return { config: base + '.json', status: base + '-status.json', receipts: base + '-notified.json' }
+}
 /** The conversations with a listener; null is the one listener.json of before. */
 export function listenerSids(root) {
   const out = existsSync(paths(root).config) ? [null] : []
-  try { for (const f of readdirSync(join(inboxOf(root), 'listeners'))) if (f.endsWith('.json') && !/-(status|notified)\.json$/.test(f) && !f.startsWith('.')) out.push(f.slice(0, -5)) } catch { /* none */ }
+  try { for (const f of readdirSync(join(inboxOf(root), 'listeners'))) if (f.endsWith('.json') && validSessionId(f.slice(0, -5))) out.push(f.slice(0, -5)) } catch { /* none */ }
   return out
 }
 // No sid given: the only listener there is (the old single one first), as a session app had.

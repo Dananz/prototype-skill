@@ -292,6 +292,8 @@ export function shareServer({ root, session, receive, emit, pollMs = pollEvery(p
         const { token } = await reach()
         return { url: (await client(host, token).claim()).url }
       } catch (e) {
+        // Signed in already, from a terminal or another page: the page asks who the owner is again.
+        if (e?.code === 'already_linked') throw failure(409, e.message, { code: 'already_linked' })
         if (e?.code === 'signin_off') throw failure(409, e.message, { code: 'signin_off' })
         if (e?.code === 'rate') throw failure(429, e.message, { code: 'rate' })
         throw e

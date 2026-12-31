@@ -4,6 +4,7 @@
 // <name>--<sid8>), its theme (app/theme-merge.mjs), packages, asks, comments, shares and
 // listener. Shots, snaps and logs are left behind. The legacy folder is marked migratedTo and kept;
 // gc deletes it in time. The caller stops its server (scripts/proto.mjs, up).
+import { sessionFileName } from '../app/listener.mjs'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join, relative } from 'node:path'
@@ -37,7 +38,7 @@ const higher = (a, b) => { const x = version(a), y = version(b); for (let i = 0;
  */
 export function importSession(app, legacy, { first }) {
   // first: told by `proto up` itself; any other conversation is told on its next command.
-  const { dir, json } = legacy, sid = String(json.id), out = { sid, name: json.name || sid, renames: {}, assets: {}, conflicts: [], prototypes: 0, depsChanged: false, ...(first ? { told: true } : {}) }
+  const { dir, json } = legacy, sid = sessionFileName(json.id), out = { sid, name: json.name || sid, renames: {}, assets: {}, conflicts: [], prototypes: 0, depsChanged: false, ...(first ? { told: true } : {}) }
   return locked(app, () => {
     // Another `proto up` may have taken it while this one waited for the lock.
     if (read(join(dir, 'session.json'), {}).migratedTo) return { ...out, already: true }

@@ -122,6 +122,31 @@ test('two users each publish; neither can update, remove, card, or read the comm
   assert.equal((await call(env, `https://${b}.prtype.dev/`)).status, 200)
 })
 
+test('an unused ID belongs to its issuing owner until the reservation expires', async () => {
+  const env = await hostEnv()
+  const ann = await addUser(env, 'u1', 'ann')
+  const bob = await addUser(env, 'u2', 'bob')
+  const reserve = async () => (await (await call(env, '/api/shares', { method: 'POST', headers: bearer(ann) })).json()).id
+  const id = await reserve()
+  assert.equal((await put(env, bob, id)).status, 404)
+  assert.equal(env.KV.store.size, 0)
+  assert.equal((await put(env, ann, id)).status, 200)
+  env.DB.sql.prepare('UPDATE ids SET reserved_until = 0 WHERE id = ?').run(id)
+  assert.equal((await put(env, ann, id, 'update')).status, 200)
+  const expiring = await reserve()
+  const write = env.KV.put.bind(env.KV)
+  env.KV.put = async (key, bytes) => {
+    await write(key, bytes)
+    env.DB.sql.prepare('UPDATE ids SET reserved_until = 0 WHERE id = ?').run(expiring)
+  }
+  assert.equal((await put(env, ann, expiring)).status, 404)
+  assert.equal(env.DB.sql.prepare('SELECT id FROM shares WHERE id = ?').get(expiring), undefined)
+  assert.equal([...env.KV.store.keys()].some(key => key.startsWith(`html:${expiring}:`)), false)
+  const old = 'legacy0001'
+  env.DB.sql.prepare("INSERT INTO ids (id, kind) VALUES (?, 'share')").run(old)
+  assert.equal((await put(env, ann, old)).status, 404)
+})
+
 test('pending waits for a new share but updates and removes its own; banned only reads itself and signs out; admin calls need the role', async () => {
   const env = await hostEnv()
   const pat = await addUser(env, 'u1', 'pat')
@@ -131,7 +156,7 @@ test('pending waits for a new share but updates and removes its own; banned only
   assert.equal(created.status, 403)
   assert.equal(await codeOf(created), 'pending')
   assert.match((await created.json()).error, /approval/)
-  env.DB.sql.prepare("INSERT INTO ids (id, kind) VALUES ('k3x9p2abcd', 'share')").run()
+  env.DB.sql.prepare("INSERT INTO ids (id, kind, reserved_by, reserved_until) VALUES ('k3x9p2abcd', 'share', 'u1', ?)").run(Date.now() + 60_000)
   assert.equal(await codeOf(await put(env, pat, 'k3x9p2abcd')), 'pending', 'a reserved id does not skip the wait')
   assert.equal((await put(env, pat, id, 'v2')).status, 200)
   assert.equal((await call(env, `/api/shares/${id}/card`, { method: 'PUT', headers: bearer(pat), body: JPEG() })).status, 200)
@@ -565,7 +590,7 @@ test('one origin per share: <id>.prtype.dev serves it, /s/<id>/<rest> moves ther
   // Path mode, where set, still serves the path form.
   const paths = await hostEnv({ PATH_MODE: '1' })
   const p = await publish(paths, await addUser(paths, 'u1', 'una'))
-  assert.equal((await call(paths, `/s/${p}/`)).status, 200)
+  assert.equal((await call(paths, `/s/${p}/`)).status, 409)
 })
 
 test('the online config: on the domain, path mode off and exactly the wildcard route; anything else refused', () => {
@@ -634,7 +659,7 @@ test('uploads at once: the day\'s 30, a user\'s 75 MB, the live-link cap and the
   const row = env.DB.sql.prepare("INSERT INTO shares (id, owner_id, session, project_label, title, scope, version, bytes, lang, created_at, updated_at, expires_at) VALUES (?, 'u2', 's', 'p', 't', '[]', 1, 10, 'en', 1, 1, ?)")
   for (let i = 0; i < 23; i++) row.run(`bob${String(i).padStart(7, '0')}`, Date.now() + DAY_MS)
   const fresh = []
-  for (let i = 0; i < 5; i++) { env.DB.sql.prepare("INSERT INTO ids (id, kind) VALUES (?, 'share')").run(`new${i}aaaaaa`); fresh.push(`new${i}aaaaaa`) }
+  for (let i = 0; i < 5; i++) { env.DB.sql.prepare("INSERT INTO ids (id, kind, reserved_by, reserved_until) VALUES (?, 'share', 'u2', ?)").run(`new${i}aaaaaa`, Date.now() + 60_000); fresh.push(`new${i}aaaaaa`) }
   const news = await Promise.all(fresh.map(id => put(env, bob, id)))
   assert.deepEqual(news.map(r => r.status).sort(), [200, 200, 507, 507, 507])
   assert.equal(env.DB.sql.prepare("SELECT COUNT(*) AS n FROM shares WHERE owner_id = 'u2'").get().n, 25)
@@ -769,6 +794,25 @@ test('schema.sql runs on a local database from before 0004 (owners without gh_id
   assert.deepEqual(shapeOf(sql), shapeOf(await fromSchema()))
 })
 
+test('migration 0011 agrees with local upgrade and leaves legacy reservations unbound', async () => {
+  const list = migrations()
+  const migration = list.find(([f]) => f === '0011_share_reservations.sql')
+  assert.ok(migration)
+  const sql = new DatabaseSync(':memory:'), local = new DatabaseSync(':memory:')
+  for (const [f, text] of list) if (f < '0011') { sql.exec(text); local.exec(text) }
+  for (const db of [sql, local]) {
+    db.exec("INSERT INTO ids (id, kind) VALUES ('legacy0001', 'share')")
+  }
+  sql.exec(migration[1])
+  await upgrade(d1Of(local))
+  assert.deepEqual(shapeOf(sql), shapeOf(await fromSchema()))
+  assert.deepEqual(shapeOf(local), shapeOf(sql))
+  for (const db of [sql, local]) {
+    const row = db.prepare("SELECT reserved_by, reserved_until FROM ids WHERE id = 'legacy0001'").get()
+    assert.deepEqual({ ...row }, { reserved_by: null, reserved_until: null })
+  }
+})
+
 test('migration 0010 on top of 0001-0009: signins gain loopback and proof, a sign-in under way keeps its code; schema.sql and upgrade() agree', async () => {
   const list = migrations()
   assert.equal(list[9]?.[0], '0010_signin_loopback.sql')
@@ -778,6 +822,7 @@ test('migration 0010 on top of 0001-0009: signins gain loopback and proof, a sig
   sql.exec(list[9][1])
   assert.deepEqual({ ...sql.prepare("SELECT words, loopback, proof FROM signins WHERE code = 'c'").get() }, { words: 'BCDF-GHJK', loopback: null, proof: null })
   sql.exec("DELETE FROM signins")
+  for (const [, text] of list.slice(10)) sql.exec(text)
   assert.deepEqual(shapeOf(sql), shapeOf(await fromSchema()))
   assert.throws(() => sql.exec(list[9][1]), /duplicate column/i)
   await upgrade(d1Of(local))
@@ -841,12 +886,10 @@ const CSP_WANTED = {
 }
 const cspOf = res => Object.fromEntries((res.headers.get('content-security-policy') || '').split(';').map(d => d.trim().split(/\s+/)).filter(d => d[0]).map(([k, ...v]) => [k, v]))
 
-test('a share page is locked to its own origin, in every mode: subdomain, path and local', async () => {
+test('a share page is locked to its own origin, for the public domain and localhost', async () => {
   const modes = [
     ['subdomain', await hostEnv(), 'https://prtype.dev', id => `https://${id}.prtype.dev/`],
-    ['path', await memoryEnv(), 'https://prtype.dev', id => `https://prtype.dev/s/${id}/`],
     ['local', await memoryEnv({ BASE: 'localhost:8787', PATH_MODE: '0' }), 'http://localhost:8787', id => `http://${id}.localhost:8787/`],
-    ['local path', await memoryEnv({ BASE: 'localhost:8787', PATH_MODE: '0' }), 'http://127.0.0.1:8787', id => `http://127.0.0.1:8787/s/${id}/`],
   ]
   for (const [mode, env, api, at] of modes) {
     const token = await addUser(env, 'u1', 'ann')
