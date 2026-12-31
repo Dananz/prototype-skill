@@ -35,6 +35,9 @@ export default function Calm() {
     const files = asked.filter(p => p.startsWith('/shell/')), metas = asked.filter(p => p.endsWith('/meta.ts'))
     if (files.length > 40) fail(`page load: ${files.length} shell files were asked for`)
     if (metas.length) fail(`page load: ${metas.join()} asked for one by one`)
+    // What the page needs from the start was named in the page.
+    const first = await page.run(`(() => { const named = new Set([...document.querySelectorAll('link[rel=modulepreload]')].map(l => l.getAttribute('href').split('?')[0])); return ['/src/main.ts', '/src/registry.ts', '/shell/shell.ts'].filter(f => !named.has(f)).join() })()`)
+    if (first) fail(`page load: ${first} not named in the page`)
     const maps = await page.run(`(async () => { const code = await (await fetch('/src/protos/loadfx/A.tsx')).text(); const at = code.match(/sourceMappingURL=(.*)/)?.[1] ?? ''; return at.startsWith('data:') ? 'inline' : (await (await fetch(at)).json()).sourcesContent[0].includes('useTweaks([') })()`)
     if (maps !== true) fail(`page load: source map: ${maps}`)
     // The design's tweak is in the registry the shell reads, and turning it redraws the design.

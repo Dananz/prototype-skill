@@ -39,6 +39,9 @@ export function resumeHmr(dir) {
   let boot = randomBytes(8).toString('hex')
   const log = []
   let seq = 0
+  // The pages sent, by number: the last change before their modules were read.
+  const pages = new Map()
+  let page = 0
   let server
   const protos = slash(join(dir, 'src', 'protos')) + '/'
   // A file added or removed changes the registry's globs and the classes Tailwind finds, as
@@ -72,6 +75,12 @@ export function resumeHmr(dir) {
     api: {
       // Every page known so far is to load again: the ones away find out when they come back.
       renew: () => { boot = randomBytes(8).toString('hex') },
+      now: () => seq,
+      sent(since) {
+        pages.set(++page, { since })
+        pages.delete(page - 200)
+        return page
+      },
     },
     // Which server this page's modules come from, for one that changed or ended while they loaded.
     transformIndexHtml: () => [{ tag: 'script', children: `globalThis.__protoBoot = '${boot}'`, injectTo: 'head-prepend' }],
@@ -80,10 +89,12 @@ export function resumeHmr(dir) {
       s.ws.on('proto:hello', (data, client) => {
         const reply = d => client.send({ type: 'custom', event: 'proto:hello', data: d })
         if (data?.boot && data.boot !== boot) return reply({ reload: true })
-        if (data?.boot && typeof data.seen === 'number' && data.seen < seq) {
-          if (!log.length || data.seen < log[0].seq - 1) return reply({ reload: true })
-          const last = log.find(e => e.seq === data.seen)
-          const missed = log.filter(e => e.seq > data.seen || (last && e.at > last.at - MARGIN_MS))
+        // A page that just started was told of nothing that changed since it was sent.
+        const fresh = data?.seen === undefined ? pages.get(data?.page) : undefined, seen = fresh ? fresh.since : data?.seen
+        if (data?.boot && typeof seen === 'number' && seen < seq) {
+          if (!log.length || seen < log[0].seq - 1) return reply({ reload: true })
+          const last = fresh ? null : log.find(e => e.seq === seen)
+          const missed = log.filter(e => e.seq > seen || (last && e.at > last.at - MARGIN_MS))
           let ok = false
           try { ok = replay(missed, client) } catch (e) {
             s.config.logger.warn(`[prototype] catching a page up failed, it reloads: ${e?.message ?? e}`)

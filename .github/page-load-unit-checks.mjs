@@ -7,6 +7,7 @@ import { after, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { brotliDecompressSync } from 'node:zlib'
 import { compression, linkMap } from '../app/compress.mjs'
+import { preload } from '../app/preload.mjs'
 import { plainData, registryData } from '../app/registry-data.mjs'
 import { resumeHmr } from '../app/resume.mjs'
 import { shellBundle } from '../app/shell-bundle.mjs'
@@ -113,4 +114,37 @@ test('a shell that cannot be bundled is served as it is', async () => {
   } finally { console.error = say }
   assert.match(said.join(), /^the shell is served file by file: /)
   assert.equal(plugin.resolveId('./x.mjs', join(app, 'shell', 'shell.ts')), null)
+})
+
+// ---- what the page names up front ----
+const FILES = {
+  '/@vite/client': 'import "/@fs/env.mjs";', '/@fs/env.mjs': '',
+  '/src/main.ts': 'import { a } from "/shell/a.ts?t=5";import session from "/session.json?import";\nimport "/broken.ts";const later = () => import("/shell/panel.ts")',
+  '/shell/a.ts?t=5': 'import{b}from"/shell/b.mjs";export*from"/deps/react.js?v=1"', '/shell/b.mjs': 'import"/src/main.ts"', '/deps/react.js?v=1': '', '/session.json': '',
+  '/src/registry.ts': 'const files = {"./protos/home/A.tsx": () => import("/src/protos/home/A.tsx?t=9").then(m => m.default)}',
+  '/src/protos/home/A.tsx?t=9': 'import "/src/protos/home/parts.tsx";import{b}from"/shell/b.mjs"', '/src/protos/home/parts.tsx': '',
+}
+const page = async (originalUrl, api = {}, cold = []) => {
+  const plugin = preload({ now: () => 7, quiet: () => true, sent: (since, files = []) => `${since}:${[...files].sort()}`, ...api }), transformRequest = async url => { if (!(url in FILES)) throw new Error('500'); return { code: FILES[url] } }
+  plugin.configureServer({ environments: { client: { transformRequest, moduleGraph: { getModuleByUrl: async url => ({ file: url.split('?')[0], transformResult: url in FILES && !cold.includes(url) ? { code: FILES[url] } : null }) } } } })
+  const tags = await plugin.transformIndexHtml.handler('', { originalUrl })
+  return { hints: tags.filter(t => t.attrs?.rel === 'modulepreload').map(t => t.attrs.href).sort(), scripts: tags.filter(t => t.tag === 'script').map(t => t.children) }
+}
+const START = ['/@fs/env.mjs', '/@vite/client', '/deps/react.js?v=1', '/session.json?import', '/shell/a.ts?t=5', '/shell/b.mjs', '/src/main.ts']
+test('the page names what it loads at its start, at the addresses it will ask for', async () => {
+  assert.deepEqual(await page('/'), { hints: START, scripts: ['globalThis.__protoPage = 7:'] })
+})
+
+test('a page that starts is sent what changed since it was read', () => {
+  const plugin = resumeHmr(root), hello = handshake(plugin), boot = bootOf(plugin), registry = { isSelfAccepting: false }
+  const edit = file => plugin.hotUpdate.call({ environment: { name: 'client' } }, { type: 'update', file, modules: [registry] })
+  const reloaded = []
+  plugin.configureServer({ ws: { on: (_, fn) => { hello.now = data => { let answer; fn(data, { send: m => { answer = m.data } }); return answer } }, send() {} }, config: { logger: { warn() {} } }, environments: { client: { hot: { send() {} }, reloadModule: async m => { reloaded.push(m) }, moduleGraph: { getModulesByFile: f => f.endsWith('/registry.ts') ? [registry] : undefined } } } })
+  edit(join(root, 'src/protos/home/meta.ts'))
+  const sent = plugin.api.sent(plugin.api.now())
+  assert.deepEqual(hello.now({ boot, page: sent }), { boot, seq: 1 })
+  assert.equal(reloaded.length, 0)
+  edit(join(root, 'src/protos/away/meta.ts'))
+  assert.deepEqual(hello.now({ boot, page: sent }), { boot, seq: 2 })
+  assert.deepEqual(reloaded, [registry])
 })
