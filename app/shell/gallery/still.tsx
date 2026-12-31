@@ -14,8 +14,10 @@ type Shot = { url: string; thumb?: string }
 type Ask = { job: Promise<Shot | null>; wanted: () => boolean }
 const stills = new Map<string, Shot>(), latest = new Map<string, Shot>(), asked = new Map<string, Ask>()
 type Served = { url?: string; thumb?: string; error?: string }
-const heard = new Map<string, (r: Served) => void>()
-if (import.meta.hot) import.meta.hot.on('proto:still', (d: Served & { hash: string }) => { heard.get(d.hash)?.(d); heard.delete(d.hash) })
+// Different edit stamps can share one server capture. Each request still has its own deadline.
+type Waiter = (result: Served) => void
+const heard = new Map<string, Set<Waiter>>()
+if (import.meta.hot) import.meta.hot.on('proto:still', (d: Served & { hash: string }) => heard.get(d.hash)?.forEach(finish => finish(d)))
 let noServer = !import.meta.hot
 /** The server's still of a route, once it's taken; null where the server takes none. */
 async function served(route: string, w: number, h: number, theme: string): Promise<Served | null> {
@@ -27,8 +29,16 @@ async function served(route: string, w: number, h: number, theme: string): Promi
     if (d.unavailable) { noServer = true; return null }
     if (!d.pending) return d
     return await new Promise<Served>(ok => {
-      heard.set(d.hash, ok)
-      setTimeout(() => { if (heard.get(d.hash) === ok) { heard.delete(d.hash); ok({ error: 'took too long' }) } }, 30_000)
+      const waiters = heard.get(d.hash) ?? new Set<Waiter>()
+      const finish: Waiter = result => {
+        if (!waiters.delete(finish)) return
+        clearTimeout(timer)
+        if (!waiters.size) heard.delete(d.hash)
+        ok(result)
+      }
+      const timer = setTimeout(() => finish({ error: 'took too long' }), 30_000)
+      waiters.add(finish)
+      heard.set(d.hash, waiters)
     })
   } catch { return null }
 }

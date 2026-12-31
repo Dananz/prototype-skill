@@ -14,7 +14,8 @@ import { designOf } from './system.mjs'
 const slash = f => f.split(sep).join('/')
 const web = /\.(?:[mc]?[jt]sx?|vue|svelte)$/
 const code = /\.(?:[mc]?[jt]sx?|vue|svelte|swift|kt|dart)$/
-const stamp = f => { try { const s = statSync(f); return [s.ino, s.mtimeMs, s.size].join(':') } catch { return '' } }
+const versionOf = s => [s.ino, s.mtimeMs, s.size].join(':')
+const stamp = f => { try { return versionOf(statSync(f)) } catch { return '' } }
 const dots = /(?:^|\/)(?:\.{1,2}|node_modules|\.git|\.proto)(?:\/|$)/
 const local = '.prototypes/_design/'
 const protos = '.prototypes/_project/src/protos/'
@@ -30,6 +31,47 @@ export function safePath(root, file, missing = false) {
     try { if (lstatSync(at).isSymbolicLink()) return false } catch (e) { return missing && e.code === 'ENOENT' }
   }
   try { return statSync(at).isFile() && realpathSync(at).startsWith(root + sep) } catch { return false }
+}
+
+// Only compare with an existing result. Never use this shortcut to choose
+// files to read. On POSIX a canonical parent and a regular lstat leaf rule
+// out links. Discard the parent checks after each poll.
+function unchanged(root, files, version, fingerprint) {
+  const dirs = new Set()
+  let offset = 0
+  try {
+    for (const f of files) {
+      if (!clean(f)) continue
+      const path = root + '/' + f, dir = dirname(path)
+      if (!dirs.has(dir)) {
+        if (realpathSync(dir) !== dir) continue
+        dirs.add(dir)
+      }
+      const s = lstatSync(path)
+      if (!s.isFile()) continue
+      const row = (offset ? '\n' : '') + f + ':' + versionOf(s)
+      if (!version.startsWith(row, offset)) return false
+      offset += row.length
+    }
+    return version.slice(offset) === fingerprint()
+  } catch { return false }
+}
+
+// Every regular file without a link on its way, and its version. Like unchanged, only for comparing:
+// what is read is checked with safePath first.
+function versions(root, files) {
+  if (sep !== '/') return files.filter(f => safePath(root, f)).map(f => [f, stamp(join(root, f))])
+  const dirs = new Map(), out = []
+  for (const f of files) {
+    if (!clean(f)) continue
+    const path = root + '/' + f, dir = dirname(path)
+    try {
+      if (!dirs.has(dir)) dirs.set(dir, realpathSync(dir) === dir)
+      const s = dirs.get(dir) && lstatSync(path)
+      if (s && s.isFile()) out.push([f, versionOf(s)])
+    } catch { /* gone since git listed it */ }
+  }
+  return out
 }
 
 function walk(root, dir) {
@@ -160,9 +202,12 @@ export function catalog(project, dir) {
   }
   function scan(full) {
     const files = [...filesOf(root, full ? [] : ['*.md', 'package.json', '*/package.json', 'pnpm-workspace.yaml']), ...walk(root, local), ...walk(root, protos)]
-    const src = files.filter(f => (web.test(f) || /\.(css|scss|json|md|yaml|swift|kt|dart)$/i.test(f)) && safePath(root, f))
+    const candidates = files.filter(f => web.test(f) || /\.(css|scss|json|md|yaml|swift|kt|dart)$/i.test(f))
     const fingerprint = () => [...tracked].map(f => !safePath(root, f, true) ? 'blocked' : stamp(join(root, f))).join('|')
-    const version = src.map(f => f + ':' + stamp(join(root, f))).join('\n') + fingerprint()
+    const hit = stamps.get(full ? 'detail' : 'inventory')
+    if (hit && sep === '/' && unchanged(root, candidates, hit.version, fingerprint)) return hit.value
+    const src = versions(root, candidates)
+    const version = src.map(([f, v]) => f + ':' + v).join('\n') + fingerprint()
     const apps = cached(full ? 'full' : 'inventory', version, () => {
       tracked.clear()
       return appsOf(root).filter(app => !app || safePath(root, app + '/package.json')).map(app => ({
@@ -177,7 +222,9 @@ export function catalog(project, dir) {
         tsconfig: 'auto', alias: { '@project': [root] },
       })
       const edges = []
-      for (const f of src.filter(f => web.test(f))) {
+      // Imports only say where a listed component is used. With none listed no source is read.
+      const users = apps.some(a => a.entries.length) ? src.filter(([f]) => web.test(f) && safePath(root, f)) : []
+      for (const [f] of users) {
         const abs = join(root, f)
         const rows = cached(f, stamp(abs), () => imports(tools.parseSync, f, readFileSync(abs, 'utf8')))
         for (const row of rows) {

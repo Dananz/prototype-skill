@@ -98,7 +98,7 @@
 //   proto share setup --domain prtype.dev   the host behind prtype.dev: short links, GitHub sign-in to comment
 //   proto share setup --local [--name <owner>]   a share host on this Mac (wrangler dev); links open only here
 //   proto share setup --github [--client-id <id>] [--restart]   the local host's GitHub OAuth App (secret on stdin)
-//   proto share signin [--no-open] [--code] [--again]   sign in with GitHub to share (prtype.dev with no setup; a new link needs
+//   proto share signin [--no-open] [--code]   sign in with GitHub to share (prtype.dev with no setup; a new link needs
 //             it): prints and opens the link, waits up to five minutes, keeps this Mac's token in the Keychain
 //   proto share signout      revoke this Mac's token on the host and forget it here
 //   proto share where <link|id> [--bring]   which project on this Mac made that link, to change it there
@@ -413,6 +413,21 @@ async function serves(port, pid, ms = 2500) {
     return at === undefined || at === pid
   } catch { return false }
 }
+// Vite runs one server per project, and leaves a note of which (its pid and address) in its cache. So
+// when a new one stops at once, the one it made way for is found there: busy for a moment, or started
+// by another `proto up` just before. Waits for it to answer; null when there is none.
+async function serverInCharge(dir, not) {
+  const notes = join(dir, 'node_modules', '.vite', 'lock'), until = Date.now() + 30_000
+  let at = null
+  do {
+    const held = (existsSync(notes) ? readdirSync(notes) : []).map(f => readJson(join(notes, f), null)).find(r => r?.command === 'dev' && r.pid !== not && alive(r.pid))
+    if (!held) return null
+    at = { pid: held.pid, port: Number(String(held.urls?.local?.[0]).match(/:(\d+)/)?.[1]) || null }
+    if (at.port && await serves(at.port, at.pid, 1000)) return { ...at, live: true }
+    await sleep(40)
+  } while (Date.now() < until)
+  return at
+}
 const running = async s => !!s?.port && alive(s.pid) && serves(s.port, s.pid)
 const portFree = port => new Promise(ok => {
   const srv = createServer().once('error', () => ok(false)).once('listening', () => srv.close(() => ok(true)))
@@ -513,8 +528,9 @@ function scaffold(dir, project) {
 // ---------- update ----------
 /**
  * Brings an existing session's app up to date with the template (scripts/app-sync.mjs), so a fix
- * to the shell reaches a session made before it. Vite picks up changed shell code by itself; new
- * packages, its config and the server need the dev server started again, which `up` then does.
+ * to the shell reaches a session made before it. New packages, Vite's config and the server need the dev
+ * server started again, which `up` then does. Changed shell code reaches open pages without that, but one
+ * file at a time from then on: a new server bundles it again (app/shell-bundle.mjs).
  */
 async function update(dir) {
   let r
@@ -522,7 +538,7 @@ async function update(dir) {
   const { changed, deps, restartWorthy } = r
   if (!changed.length && !deps) return
   console.log(`updated the app: ${changed.length} file${changed.length === 1 ? '' : 's'}${deps ? ', packages' : ''}`)
-  if (deps || restartWorthy) await stop(dir, 'updated')
+  if (deps || restartWorthy || changed.some(f => /^shell[\\/].*\.(?:tsx?|mjs)$/.test(f))) await stop(dir, 'updated')
   if (deps) install(dir)
 }
 
@@ -603,6 +619,13 @@ async function up() {
     s = patchSession(dir, { pid: child.pid })
     isLive = await waitForServer(() => alive(child.pid), ms => serves(port, child.pid, ms))
     if (isLive) break
+    const other = alive(child.pid) ? null : await serverInCharge(dir, child.pid)
+    if (other?.port) {
+      s = patchSession(dir, { pid: other.pid, port: other.port })
+      if (!other.live) die('the dev server is running and does not answer. Run: proto stop, then proto up')
+      isLive = true
+      break
+    }
     if (alive(child.pid) || await portFree(port)) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
   }
   if (!isLive) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
@@ -1364,7 +1387,7 @@ function setWork(dir, t, ask) {
 // Each ask is about to change the variant: keep it as it is now first (app/history.mjs), so the
 // page can show it beside what the change made. Never in the way of the ask itself.
 function keepVersion(dir, t, texts, at) {
-  try { for (const text of texts) snapshot(dir, t.proto, t.variant, text, { at }) }
+  try { if (texts.length) snapshot(dir, t.proto, t.variant, texts, { at }) }
   catch (e) { console.error(`proto: couldn't keep ${t.proto}/${t.variant} as it was (${e.message}); the ask is noted`) }
 }
 
@@ -1657,14 +1680,26 @@ async function ls() {
       .filter(([, m]) => m && (m.session === sid || ownerOf(m) === sid))
     return console.log(mine.map(([slug, m]) => `${slug}  ${m.title || slug}  ${Object.keys(m.variants || {}).length} variants${m.session !== sid ? '  (joined)' : ''}`).join('\n') || 'no prototypes from this conversation here')
   }
-  const rows = [], count = (dir, sid) => { const root = join(dir, 'src', 'protos'); return (existsSync(root) ? readdirSync(root) : []).filter(slug => { try { return readMeta(dir, slug)?.session === sid } catch { return false } }).length }
+  const rows = []
   for (const dir of index()) {
     const s = readSession(dir)
     if (!s || s.migratedTo) continue
     const days = ((Date.now() - lastEdit(dir)) / 864e5).toFixed(1), live = await running(s) ? 'running' : 'stopped'
     if (basename(dir) !== PROJECT_DIR) { rows.push(`${live}  ${s.name}  ${s.url || '-'}  last edit ${days}d ago${s.keep ? '  kept' : ''}\n  ${tilde(dir)}`); continue }
     rows.push(`project ${s.name}  ${s.url || '-'}  ${live}  last edit ${days}d ago`)
-    for (const [sid, e] of Object.entries(sessionsOf(dir))) { const n = count(dir, sid); rows.push(`  session ${sid}  ${e.name || '-'}  ${n} prototype${n === 1 ? '' : 's'}  seen ${String(e.seenAt || '').slice(0, 16).replace('T', ' ')}`) }
+    const sessions = sessionsOf(dir), root = join(dir, 'src', 'protos')
+    const counts = new Map(Object.keys(sessions).map(sid => [sid, 0]))
+    if (counts.size && existsSync(root)) {
+      for (const slug of readdirSync(root)) {
+        let sid
+        try { sid = readMeta(dir, slug)?.session } catch { continue }
+        if (counts.has(sid)) counts.set(sid, counts.get(sid) + 1)
+      }
+    }
+    for (const [sid, n] of counts) {
+      const e = sessions[sid]
+      rows.push(`  session ${sid}  ${e.name || '-'}  ${n} prototype${n === 1 ? '' : 's'}  seen ${String(e.seenAt || '').slice(0, 16).replace('T', ' ')}`)
+    }
     rows.push(`  ${tilde(dir)}`)
   }
   console.log(rows.join('\n') || 'no prototype apps')
@@ -2282,21 +2317,22 @@ const inboxDir = dir => join(dir, '.proto', 'inbox')
 const batchesIn = (dir, sub) => { try { return readdirSync(join(inboxDir(dir), sub)).filter(f => !f.startsWith('.')).sort() } catch { return [] } }
 // One background waiter per conversation; another's, alive, means its comments are left for it.
 const waiterFile = (dir, sid = sessionId()) => join(inboxDir(dir), 'waiters', `${sid}.json`)
-const waiting = (dir, sid) => { const w = readJson(waiterFile(dir, sid), null); return !!w && alive(w.pid) }
 
 // A batch that can't be taken or read is said so (on stderr), never skipped without a word, and
 // once: `--wait` takes again every few seconds and would say it each time.
 const told = new Set()
 const tell = (id, what) => { if (!told.has(id)) { told.add(id); console.error(`batch ${id} ${what}`) } }
-function take(dir) {
+function take(dir, ids = batchesIn(dir, 'new')) {
   const taken = []
   mkdirSync(join(inboxDir(dir), 'taken'), { recursive: true })
   const sid = sessionId(), held = {}
-  for (const id of batchesIn(dir, 'new')) {
+  for (const id of ids) {
     const from = join(inboxDir(dir), 'new', id)
     // Another conversation's comments, while it listens or waits, are left for it (app/listener.mjs wakes()).
-    const owner = readJson(join(from, 'batch.json'), null)?.owner
-    if (owner && owner !== sid && (wakes(dir, owner) === owner || waiting(dir, owner))) { held[owner] = (held[owner] || 0) + 1; continue }
+    const batch = readJson(join(from, 'batch.json'), null)
+    if (!batch) { if (existsSync(from)) tell(id, 'is not readable yet, left in the inbox'); continue }
+    const owner = batch.owner
+    if (owner && owner !== sid && wakes(dir, owner) === owner) { held[owner] = (held[owner] || 0) + 1; continue }
     try { moveDir(from, join(inboxDir(dir), 'taken', id)) } catch (e) { if (existsSync(from)) tell(id, `could not be taken (${e?.code ?? e?.message ?? e})`); continue /* else another reader took it */ }
     const file = join(inboxDir(dir), 'taken', id, 'batch.json')
     const b = readJson(file, null)
@@ -2384,18 +2420,57 @@ const FAILED = {
 }
 const secs = ms => `${(ms / 1000).toFixed(2)} s`
 const spanOf = c => c.to === undefined ? secs(c.at) : `${(c.at / 1000).toFixed(2)}–${secs(c.to)}`
+// One CLI call prints all its batches together. Snippets and full context must see the same
+// text. Key by the full path so a viewer's saved copy stays separate from the working file.
+const inboxSources = new Map(), useCounts = new Map()
+let sourceBudget = 2_000_000 // characters to retain, even if a component scan walks a large tree
+function inboxSource(file) {
+  if (inboxSources.has(file)) return inboxSources.get(file)
+  const source = { text: readFileSync(file, 'utf8') }
+  if (source.text.length <= sourceBudget) {
+    inboxSources.set(file, source)
+    sourceBudget -= source.text.length
+  }
+  return source
+}
+function inboxLines(file) {
+  const source = inboxSource(file)
+  return source.lines ??= source.text.split(/\r?\n/)
+}
+
+function componentUses(dir, slug, component) {
+  if (!component || !/^[A-Za-z_$][\w$]*$/.test(component)) return 0
+  const root = join(dir, 'src', 'protos', slug), key = `${root}/${component}`
+  if (useCounts.has(key)) return useCounts.get(key)
+  const re = new RegExp(`<${component}[\\s/>]`, 'g')
+  let count = 0
+  const walk = d => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const f = join(d, e.name)
+      if (e.isDirectory()) walk(f)
+      else if (/\.(tsx|jsx|vue)$/.test(e.name)) count += (inboxSource(f).text.match(re) || []).length
+    }
+  }
+  try { walk(root); useCounts.set(key, count) } catch { /* retry an incomplete scan on the next use */ }
+  return count
+}
+
 // The source around where a commented element is written (its src, `today/parts.tsx:30`), so a batch
 // can be acted on without opening each file first. Measured on a 12-comment batch: the comments
 // were done in 48 s, two of the tool calls in it only reading these lines.
 const SNIP = 5
-function printSource(dir, src, base = join(dir, 'src', 'protos')) {
+function printSource(dir, src, shown, base = join(dir, 'src', 'protos')) {
   const m = String(src).match(/^(.*):(\d+)$/)
   if (!m) return
   let lines
-  try { lines = readFileSync(join(base, m[1]), 'utf8').split(/\r?\n/) } catch { return }
+  try { lines = inboxLines(join(base, m[1])) } catch { return }
   const at = Number(m[2]), from = Math.max(1, at - SNIP), to = Math.min(lines.length, at + SNIP)
   const w = String(to).length
+  // Always mark the exact target, including each shared use. Only its neighbors can be redundant.
+  const covered = sourceCoverage(shown, m[1], lines)
   for (let i = from; i <= to; i++) {
+    if (i !== at && (covered?.full || covered?.snippet.has(i))) continue
+    covered?.snippet.add(i)
     const l = lines[i - 1], cut = l.length > 200 ? l.slice(0, 200) + ' …' : l
     console.log(`   ${i === at ? '>' : ' '} ${String(i).padStart(w)}| ${cut}`)
   }
@@ -2405,23 +2480,18 @@ function printSource(dir, src, base = join(dir, 'src', 'protos')) {
 // components around the element are used, innermost first. When any component in that chain is used in more
 // than one place in the prototype, or drawn in a loop (it has a key), the comment is on that one use,
 // so its line is printed with the source around it: the change goes there, not into the component.
-function printUses(dir, t, route) {
+function printUses(dir, t, route, shown) {
   const uses = (t.uses || []).filter(u => u && u.at)
   if (!uses.length) return
   const one = u => `${u.component || '?'} at ${u.at}${u.key != null ? ` (key ${u.key})` : ''}${u.props ? ` {${u.props}}` : ''}`
   console.log(`   used: ${uses.map(one).join(' <- ')}`)
   const slug = String(route || '').split('/')[0]
   for (const [index, u] of uses.entries()) {
-    let count = 0
-    if (u.component && /^[A-Za-z_$][\w$]*$/.test(u.component)) {
-      const re = new RegExp(`<${u.component}[\\s/>]`, 'g')
-      const walk = d => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(tsx|jsx|vue)$/.test(e.name)) count += (readFileSync(f, 'utf8').match(re) || []).length } }
-      try { walk(join(dir, 'src', 'protos', slug)) } catch { /* no such prototype */ }
-    }
+    const count = componentUses(dir, slug, u.component)
     if (count < 2 && u.key == null) continue
     const why = u.key != null ? `drawn in a loop${count > 1 ? `, and written in ${count} places` : ''}` : `used in ${count} places`
     console.log(`   shared: ${u.component} is ${why}; this comment is on the one at ${u.at}${u.key != null ? ` with key ${u.key}` : ''}${u.props ? `, passed ${u.props}` : ''}. Change that one use, not ${u.component} itself, unless the words say all of them.`)
-    printSource(dir, u.at)
+    printSource(dir, u.at, shown)
     if (index) console.log(`   through: pass this use's variation through ${uses.slice(0, index).reverse().map(one).join(' -> ')}; changing those shared definitions alone would change the other uses too.`)
     break
   }
@@ -2515,9 +2585,26 @@ const ASK_AS = {
 const tweakValue = v => typeof v === 'boolean' ? (v ? 'on' : 'off') : JSON.stringify(v)
 const tweakShown = t => `${t.label} = ${tweakValue(t.value)} (default ${tweakValue(t.was)})`
 
+// Only elide lines from the exact same file contents. Forget a changed file, and fall back to
+// printing everything when tracking more files or line numbers would exceed this take's limits.
+function sourceCoverage(shown, rel, lines) {
+  if (!shown) return
+  const prior = shown.files.get(rel)
+  if (prior && (prior.lines === lines || (prior.lines.length === lines.length && lines.every((l, i) => l === prior.lines[i])))) return prior
+  shown.files.delete(rel)
+  if (lines.length > shown.rows) return
+  const chars = lines.reduce((n, l) => n + l.length, rel.length)
+  if (chars > shown.chars) return
+  shown.chars -= chars
+  shown.rows -= lines.length
+  const file = { lines, full: false, snippet: new Set() }
+  shown.files.set(rel, file)
+  return file
+}
+
 // Compact full source context for small variant files + direct local ./ imports referenced by a batch,
 // so comment edits rarely need a separate file-read round-trip. Capped so large files never bloat output.
-function printBatchContext(dir, live) {
+function batchContext(dir, live, shown) {
   const base = join(dir, 'src', 'protos')
   const rels = []
   const addRel = rel => { if (rel && !rels.includes(rel)) rels.push(rel) }
@@ -2537,7 +2624,7 @@ function printBatchContext(dir, live) {
   // Also include direct local sibling imports (e.g. `./parts` -> `<slug>/parts.tsx`) once per batch.
   for (const rel of [...rels]) {
     let text
-    try { text = readFileSync(join(base, rel), 'utf8') } catch { continue }
+    try { text = inboxSource(join(base, rel)).text } catch { continue }
     const folder = dirname(rel)
     for (const m of text.matchAll(/from\s+['"]\.\/([\w-]+)(?:\.[a-z]+)?['"]/g)) {
       for (const ext of ['tsx', 'ts', 'vue', 'jsx', 'js']) {
@@ -2550,13 +2637,17 @@ function printBatchContext(dir, live) {
   const blocks = []
   for (const rel of rels) {
     let lines
-    try { lines = readFileSync(join(base, rel), 'utf8').split(/\r?\n/) } catch { continue }
+    try { lines = inboxLines(join(base, rel)) } catch { continue }
     if (lines.length > 160 || lines.length > budget) continue
+    // Charge repeats too, so the same files fit each batch's budget as before.
     budget -= lines.length
+    const covered = sourceCoverage(shown, rel, lines)
+    if (covered?.full) continue
+    if (covered) covered.full = true
     const w = String(lines.length).length
     blocks.push(`--- src/protos/${rel} (${lines.length} lines) ---\n` + lines.map((l, i) => `${String(i + 1).padStart(w)}| ${l}`).join('\n'))
   }
-  if (blocks.length) console.log(`\nSource files for this batch (already loaded; edit directly without re-reading):\n${blocks.join('\n\n')}`)
+  return blocks
 }
 
 function recordBatchAsks(dir, batches) {
@@ -2574,22 +2665,35 @@ function recordBatchAsks(dir, batches) {
   const summary = []
   const at = new Date().toISOString()
   for (const [route, texts] of byRoute) {
-    let t
-    try { t = target(dir, route) } catch { continue }
-    const key = `${t.proto}/${t.variant}`
-    own(dir, t.proto)
-    keepVersion(dir, t, texts, at)
-    patchSession(dir, now => ({ asks: { ...now.asks, [key]: [...(now.asks?.[key] || []), ...texts.map(text => ({ at, text }))] } }))
-    const n = versionsOf(dir, t.proto, t.variant).length
-    summary.push(`${key} (${texts.length} ask${texts.length === 1 ? '' : 's'}${n ? `, ${n} version${n === 1 ? '' : 's'} kept` : ''})`)
+    const [proto, variant] = route.split('/')
+    // The batch is taken already: target() would end the script here, and no comment would ever print.
+    let meta = null
+    try { meta = readMeta(dir, proto) } catch { /* a meta.ts being edited */ }
+    if (!meta?.variants?.[variant]) {
+      console.log(`ask not recorded: ${routeShown(route)} is not in the app now (removed or renamed since the comment, or its meta.ts can't be read)`)
+      continue
+    }
+    own(dir, proto)
+    keepVersion(dir, { proto, variant }, texts, at)
+    patchSession(dir, now => ({ asks: { ...now.asks, [route]: [...(now.asks?.[route] || []), ...texts.map(text => ({ at, text }))] } }))
+    const n = versionsOf(dir, proto, variant).length
+    summary.push(`${route} (${texts.length} ask${texts.length === 1 ? '' : 's'}${n ? `, ${n} version${n === 1 ? '' : 's'} kept` : ''})`)
   }
   if (summary.length) console.log(`asks recorded: ${summary.join(', ')} (no need to run proto ask again)`)
 }
 
-function printBatch(dir, b) {
+function printBatches(dir, batches) {
+  // Share only within this take. Leave a single comment's inline context intact.
+  const multiple = batches.length > 1 || batches[0]?.comments.filter(c => !c.withdrawn).length > 1
+  const shown = multiple ? { files: new Map(), chars: 2_000_000, rows: 16_000 } : null
+  for (const b of batches) printBatch(dir, b, shown)
+}
+
+function printBatch(dir, b, shown) {
   const vp = b.viewport ? ` · page ${b.viewport.w}x${b.viewport.h}${b.viewport.phone ? ' (phone)' : ''}` : ''
   // A comment the user deleted in the page after sending it is withdrawn: left out, only counted.
   const live = b.comments.filter(c => !c.withdrawn), gone = b.comments.length - live.length
+  const blocks = batchContext(dir, live, shown)
   console.log(`batch ${b.id} · ${live.length} comment${live.length === 1 ? '' : 's'}${gone ? ` (${gone} withdrawn in the page)` : ''}${vp} · ${b.theme}`)
   if (b.orphaned) console.log('   taken earlier by a session that ended before it answered: handle these first')
   for (const c of live) {
@@ -2598,7 +2702,7 @@ function printBatch(dir, b) {
     // source line is shown from the snapshot of the version the viewer saw.
     if (c.from) {
       console.log(`\n${sharedLines({ ...c, route: routeShown(c.route) }).join('\n')}`)
-      if (c.target?.src) printSource(dir, c.target.src, join(dir, '.proto', 'shares', c.from.share, `v${c.from.version}`))
+      if (c.target?.src) printSource(dir, c.target.src, null, join(dir, '.proto', 'shares', c.from.share, `v${c.from.version}`))
       if (c.view) console.log(`   (shoot it: proto shoot ${c.route} --size ${c.view.w}x${c.view.h})`)
       continue
     }
@@ -2622,8 +2726,8 @@ function printBatch(dir, b) {
     if (c.take) console.log(`   at: ${spanOf(c)} of the motion (its take is ${secs(c.take)}): see it with proto shoot ${c.route} ${c.to !== undefined ? `--frames 8 --at ${c.at}-${c.to}` : `--at ${c.at}`}`)
     if (c.catalog && c.target?.whole) console.log('   on: the whole component')
     else if (c.target) console.log(`   ${c.point || c.region ? 'in' : 'on'}: ${where(c.target)}`)
-    if (c.target?.src) printSource(dir, c.target.src)
-    if (c.target?.uses) printUses(dir, c.target, c.route)
+    if (c.target?.src) printSource(dir, c.target.src, shown)
+    if (c.target?.uses) printUses(dir, c.target, c.route, shown)
     // How the user wants it answered, when chosen in the composer (the agent's call is the default and prints nothing).
     if (c.ask && c.ask !== 'agent') console.log(`   answer as: ${ASK_AS[c.ask] ?? c.ask}`)
     // The design as the user had it in Tweaks: values the source does not draw (proto shoot --pin sets them).
@@ -2643,7 +2747,7 @@ function printBatch(dir, b) {
   const targets = owner.map(c => c.route.split('/').slice(0, 2).join('/'))
   for (const route of new Set(targets)) printRules(dir, [route], { allVariants: true })
   if (owner.some(c => !c.action)) console.log('Save clear ongoing instructions with proto rules <scope> --always, future implementation notes with --build. Confirm each in its reply. Skip one-off changes and viewer feedback.')
-  printBatchContext(dir, live)
+  if (blocks.length) console.log(`\nSource files for this batch (already loaded; edit directly without re-reading):\n${blocks.join('\n\n')}`)
   if (live.some(c => !c.catalog && c.target && !c.action)) console.log(`\nSee one as the user saw it (their page size, the way to it opened, beside their pictures): proto shoot --pin ${b.id}/<n>`)
   console.log(`\nReply to all at once: proto reply ${b.id} 1 "…" 2 "…" … --done   (or ${b.id}/<n> "…" for one, ${b.id} "…" for the batch). Each reply: one line, at most 10 words, no values unless asked.\n`)
   // The prototype the owner's comments are on, or the app when they are on several. Intake answers are on none.
@@ -2785,7 +2889,7 @@ async function inbox() {
     if (got.length && !batchesIn(dir, 'new').length) clearDeliveredError(dir, sessionId())
     await sharedTaken(dir, got)
     if (flags.ask && got.length) recordBatchAsks(dir, got)
-    got.forEach(b => printBatch(dir, b))
+    printBatches(dir, got)
     if (!got.length) console.log('no new comments')
     stillOpen(dir, got.map(b => b.id))
     printListener(dir)
@@ -2793,7 +2897,7 @@ async function inbox() {
   }
   // Comments a session that ended took and never answered come first, as an arrival does.
   const lost = orphans(dir)
-  if (lost.length) { await sharedTaken(dir, lost); lost.forEach(b => printBatch(dir, b)); stillOpen(dir, lost.map(b => b.id)); return }
+  if (lost.length) { await sharedTaken(dir, lost); printBatches(dir, lost); stillOpen(dir, lost.map(b => b.id)); return }
   const minutes = Number(flags.timeout) || 115
   const existing = locked(dir, () => {
     const w = readJson(waiterFile(dir), null)
@@ -2812,22 +2916,27 @@ async function inbox() {
   // Windows can refuse a rename in a directory something holds open.
   const fresh = join(inboxDir(dir), 'new')
   mkdirSync(fresh, { recursive: true })
-  const arrival = () => new Promise(ok => {
+  const arrival = seen => new Promise(ok => {
     let w = null
     const go = () => { clearTimeout(t); try { w?.close() } catch { /* gone */ } ok() }
     const t = setTimeout(go, 1000)
-    try { w = watch(fresh, go) } catch { /* no watcher here: the second's check still runs */ }
+    try {
+      w = watch(fresh, go)
+      w.on('error', () => w.close()) // keep the timeout if the watcher fails
+    } catch { /* no watcher here: the second's check still runs */ }
+    // Close the gap between the last listing and installing the watcher, even with held batches.
+    if (batchesIn(dir, 'new').join() !== seen.join()) go()
   })
   while (Date.now() < end) {
-    if (batchesIn(dir, 'new').length) {
-      // A reviewer often sends twice in a row: a moment's grace takes both in one wake.
-      await sleep(1500)
-      const got = take(dir)
+    const ids = batchesIn(dir, 'new')
+    if (ids.length) {
+      // Claim this snapshot together. Later sends stay in new/ for the next listen.
+      const got = take(dir, ids)
       if (got.length) await sharedTaken(dir, got)
-      if (got.length) { done(); got.forEach(b => printBatch(dir, b)); stillOpen(dir, got.map(b => b.id)); return }
+      if (got.length) { done(); printBatches(dir, got); stillOpen(dir, got.map(b => b.id)); return }
     }
     if (!alive(readSession(dir)?.pid)) { done(); return console.log('the server stopped, so no comments can come. `proto up`, then listen again.') }
-    await arrival()
+    await arrival(ids)
   }
   done()
   console.log(`no comments in ${minutes} min. Listen again: proto inbox --wait`)

@@ -1,8 +1,10 @@
 // The map's server stills (app/stills.mjs): what a still's name depends on, and what a request may ask.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -68,6 +70,114 @@ test('a still is named by its route, size, theme and its prototype\'s files', as
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('a gallery shares one asset walk across prototypes, with independent one-second deadlines', t => {
+  const root = app(), other = app()
+  const asset = join(root, 'src', 'assets', 'nested', 'cover.svg')
+  const key = (slug, dir = root) => stillKey(dir, { route: `${slug}/A`, w: 1200, h: 750, theme: 'light' })
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  const stat = t.mock.method(fs, 'statSync')
+  syncBuiltinESMExports()
+  try {
+    mkdirSync(dirname(asset), { recursive: true })
+    writeFileSync(asset, 'one')
+    touch(asset, start / 1000 + 10)
+    key('home')
+    t.mock.timers.tick(990)
+    const before = key('about')
+    assert.notEqual(key('about', other), before)
+    const reads = () => stat.mock.calls.filter(c => c.arguments[0] === asset).length
+    assert.equal(reads(), 1)
+    touch(asset, start / 1000 + 20)
+    t.mock.timers.tick(10)
+    assert.notEqual(key('about'), before, 'the late slug must not keep old shared files alive')
+    assert.equal(reads(), 2)
+  } finally {
+    stat.mock.restore()
+    syncBuiltinESMExports()
+    for (const dir of [root, other]) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('an edit invalidates new and already requested cards, even if the watcher is late', t => {
+  const root = app(), src = join(root, 'src'), watcher = new EventEmitter()
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start })
+  const updates = []
+  const s = stillServer({ root, skill: '', watcher, refresh: slugs => updates.push(slugs) })
+  const req = slug => ({ route: `${slug}/A`, w: 1200, h: 750, theme: 'light' })
+  const ask = slug => s.ask(req(slug))
+  const asset = join(src, 'assets', 'nested', 'file.svg'), moved = join(dirname(asset), 'new.svg')
+  const design = join(src, 'designs', 'nested', 'design.ts'), theme = join(src, 'theme.css')
+  const disk = join(root, '.proto', 'stills')
+  const seed = slug => {
+    const hash = stillKey(root, req(slug))
+    for (const ext of ['.webp', '-s.webp']) writeFileSync(join(disk, hash + ext), '')
+    return hash
+  }
+  try {
+    mkdirSync(disk, { recursive: true })
+    for (const f of [asset, design]) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, '') }
+    let sec = start / 1000 + 10
+    touch(asset, sec)
+    for (const [kind, file, edit] of [
+      ['change', asset, () => touch(asset, ++sec)],
+      ['unlink', asset, () => { renameSync(asset, moved); touch(dirname(asset), ++sec) }],
+      ['unlink', moved, () => { rmSync(moved); touch(dirname(asset), ++sec) }],
+      ['change', design, () => touch(design, ++sec)],
+      ['change', theme, () => touch(theme, ++sec)],
+      ['unlink', theme, () => rmSync(theme)],
+      ['add', theme, () => { writeFileSync(theme, ''); touch(theme, ++sec) }],
+    ]) {
+      const hash = seed('about')
+      ask('home')
+      edit()
+      watcher.emit('all', kind, file)
+      assert.equal(ask('about').unavailable, true, `${kind} ${file} should retire ${hash}`)
+      t.mock.timers.tick(1000)
+      assert.deepEqual(updates.splice(0), [['home']])
+      for (const ext of ['.webp', '-s.webp']) rmSync(join(disk, hash + ext))
+    }
+    const old = seed('about')
+    ask('home')
+    touch(design, ++sec)
+    watcher.emit('all', 'change', join(src, 'assets-old', 'file.svg'))
+    assert.equal(ask('about').hash, old, 'a response can race a watcher event')
+    t.mock.timers.tick(1000)
+    assert.deepEqual(updates.splice(0), [['home', 'about']], 'refresh even when the event never arrived')
+    assert.equal(ask('about').unavailable, true)
+    ask('home')
+    t.mock.timers.tick(1000)
+    assert.deepEqual(updates, [], 'an unchanged burst must not refresh the gallery')
+
+    const standalone = stillServer({ root, skill: '' })
+    try {
+      seed('stall')
+      touch(theme, ++sec)
+      assert.equal(standalone.ask(req('stall')).unavailable, true, 'without a refresh channel, read directly')
+    } finally { standalone.close() }
+
+    ask('home')
+    ask('about')
+    touch(theme, ++sec)
+    watcher.emit('all', 'change', theme)
+    ask('hang')
+    ask('stall')
+    assert.deepEqual(updates.splice(0), [['about']], 'a new burst verifies the previous one only once')
+    touch(theme, ++sec)
+    s.close()
+    t.mock.timers.tick(1000)
+    assert.deepEqual(updates, [], 'closing cancels the pending check')
+  } finally { s.close(); rmSync(root, { recursive: true, force: true }) }
+  assert.equal(watcher.listenerCount('all'), 0)
+})
+
+test('a still server can close with a watcher that has no off method', () => {
+  const watcher = { on() {}, emit() {} }
+  const s = stillServer({ root: tmpdir(), watcher })
+  assert.doesNotThrow(() => s.close())
+})
+
 test('a request names a variant, a sane size and a theme; without the skill nothing is taken', () => {
   const root = app()
   const s = stillServer({ root, origin: () => 'http://127.0.0.1:1', skill: '', emit: () => {} })
@@ -117,6 +227,52 @@ test('a design whose page never settles is taken as it is, and the stills after 
     const after = [700, 800, 900].map(w => s.ask({ route: 'home/A', w, h: 400 }).hash)
     for (const h of after) assert.ok((await done(h, 20_000))?.url, 'the stills after a given-up page should come')
   } finally { s.close(); site.close(); rmSync(root, { recursive: true, force: true }) }
+})
+
+// The server keeps the temp folder of the agent run that started it, and an agent can delete that folder
+// when its run ends. Every still then failed, and the page took them itself, half a minute each.
+test('stills still come once the temp folder the server started with is gone', { skip: !chrome && 'no Chrome', timeout: 60_000 }, async () => {
+  const root = app(), base = mkdtempSync(join(tmpdir(), 'stills-tmp-'))
+  const site = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<!doctype html><body><main>Ready</main><script>document.documentElement.dataset.ready = '1'</script></body>`)
+  })
+  await new Promise(r => site.listen(0, '127.0.0.1', r))
+  const was = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map(k => [k, process.env[k]]))
+  for (const k of Object.keys(was)) process.env[k] = join(base, 'run', 'gone')
+  let heard
+  const s = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => { heard = d } })
+  try {
+    s.ask({ route: 'home/A', w: 400, h: 400 })
+    for (const end = Date.now() + 40_000; Date.now() < end && !heard; await new Promise(r => setTimeout(r, 50))) {}
+    assert.ok(heard?.url, `the still should come (${JSON.stringify(heard)})`)
+  } finally {
+    s.close(); site.close()
+    for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    for (const dir of [root, base]) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// In a process of its own: without a browser scripts/chrome.mjs ends the process, which is right for a
+// command and took the whole dev server down here. No PATH and another platform hide this machine's browser.
+test('a machine with no browser keeps its server, and the page is told to take the stills', async () => {
+  const root = app()
+  try {
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      Object.defineProperty(process, 'platform', { value: 'linux' })
+      const { stillServer } = await import(${JSON.stringify(new URL('../app/stills.mjs', import.meta.url).href)})
+      const heard = []
+      const s = stillServer({ root: ${JSON.stringify(root)}, origin: () => 'http://127.0.0.1:1', skill: ${JSON.stringify(skill)}, emit: d => heard.push(d) })
+      for (const w of [400, 500, 600, 700, 800]) s.ask({ route: 'home/A', w, h: 400 })
+      for (const end = Date.now() + 10_000; Date.now() < end && heard.length < 5; await new Promise(r => setTimeout(r, 20))) {}
+      console.log(JSON.stringify([heard.map(d => d.error), s.ask({ route: 'home/A', w: 900, h: 400 })]))
+      s.close()
+    `], { encoding: 'utf8', env: { ...process.env, CHROME: '', PATH: root, Path: root }, timeout: 30_000 })
+    assert.equal(run.status, 0, run.stderr)
+    const [errors, next] = JSON.parse(run.stdout)
+    assert.deepEqual(errors, Array(5).fill('no Chrome, Chromium or Edge found'))
+    assert.deepEqual(next, { unavailable: true })
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('single-capture downscale produces exact WebP dimensions with and without sharp, including odd phone sizes', { skip: !chrome && 'no Chrome', timeout: 60_000 }, async () => {

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 /** Bump when a capture would come out different for the same files: every still is taken again. */
 const VERSION = 1
@@ -70,37 +70,120 @@ async function downscaleInTab(run, b64, tw, th) {
 }
 
 // The newest change under a path (a folder is walked; a missing one is 0).
-function newest(path) {
+function newest(path, seen) {
   let st
   try { st = statSync(path) } catch { return 0 }
+  seen?.push([path, st.mtimeMs, st.ctimeMs, st.size, st.ino])
   if (!st.isDirectory()) return st.mtimeMs
   let t = st.mtimeMs
-  for (const name of readdirSync(path)) if (!name.startsWith('.')) t = Math.max(t, newest(join(path, name)))
+  for (const name of readdirSync(path)) if (!name.startsWith('.')) t = Math.max(t, newest(join(path, name), seen))
   return t
 }
 
-// A map asks for every board at once: each prototype's folders are walked once a second at most.
+// A star (`favorites` in meta.ts) is drawn by the shell, never in a still, yet writing it makes the
+// folder newer. For a star written by this server (starred() below), keep the time from before it, for
+// as long as the folder is exactly as the star left it. Any other change to it gives its own time again.
+const stars = new Map()
+function timeOf(folder) {
+  const files = [], t = newest(folder, files), star = stars.get(folder)
+  return { files, t: star && star.files === JSON.stringify(files) ? star.t : t }
+}
+
+// Only code that names the marks can draw them: a variant that reads its meta.ts, the registry or the
+// server's files, itself or through a file it imports. Packages and the project's own code know nothing
+// of prototypes. A variant like that, or one that can't be followed, has its still taken again as before.
+const MARKS = /favorite|data-fav|\/meta\b|meta\.glob|src\/protos|__proto\/|\.prototypes|\bfrom\s*['"]\.{1,2}['"]|\bimport\(\s*[^'"\s]/i
+const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|html?)$/
+// The app's own helpers in src/ (scripts/app-sync.mjs), which know no marks. A <Slot> draws another prototype's variant, so it isn't one.
+const HELPER = /^(?:copy|fit|fonts|go|hints|images|motion|parallax|tweaks)\.ts$/
+function readsMarks(src, files) {
+  const todo = files.filter(f => CODE.test(f)), seen = new Set(todo)
+  for (const file of todo) {
+    const text = readFileSync(file, 'utf8')
+    if (MARKS.test(text)) return true
+    for (const [, , path] of text.matchAll(/(['"`])((?:\.{1,2}|\/src)\/[^'"`\n]*)\1/g)) {
+      const to = path.startsWith('/') ? join(src, '..', path.split('?')[0]) : join(dirname(file), path.split('?')[0])
+      const found = ['', '.tsx', '.ts', '.jsx', '.js', '.mjs', '.vue', '.svelte', '/index.tsx', '/index.ts', '/index.jsx', '/index.js'].map(e => to + e).find(f => { try { return statSync(f).isFile() } catch { return false } })
+      if (!found || !found.startsWith(src + sep)) return true
+      if (seen.has(found) || !CODE.test(found) || HELPER.test(relative(src, found))) continue
+      seen.add(found); todo.push(found)
+    }
+  }
+  return false
+}
+
+// Gallery cards arrive together. Each prototype and the files common to all of them have
+// independent deadlines: a late card must never give an old shared walk another second.
+const TTL = 1000
 const walked = new Map()
 const changed = (src, slug) => {
   const was = walked.get(`${src}|${slug}`)
-  if (was && Date.now() - was.at < 1000) return was.t
-  const t = Math.max(...[join(src, 'protos', slug), join(src, 'theme.css'), join(src, 'designs'), join(src, 'assets')].map(newest))
-  walked.set(`${src}|${slug}`, { t, at: Date.now() })
+  const at = Date.now()
+  if (was && at >= was.at && at - was.at < TTL) return was.t
+  const { t } = timeOf(join(src, 'protos', slug))
+  walked.set(`${src}|${slug}`, { t, at })
   return t
 }
 
+const shared = new Map()
+const readShared = src => ['theme.css', 'designs', 'assets'].map(name => newest(join(src, name)))
+function sharedTimes(src, slug, onReuse) {
+  // A server that cannot tell the page about a late edit reads the files directly.
+  if (onReuse === null) return readShared(src)
+  const was = shared.get(src), at = Date.now()
+  if (was && at >= was.at && at - was.at < TTL) {
+    onReuse?.(was, slug)
+    return was.times
+  }
+  const times = readShared(src)
+  shared.set(src, { times, at })
+  return times
+}
+
 /** What the still of a route depends on: its prototype's folder and the app's shared files. */
-export function stillKey(root, { route, w, h, theme }) {
-  const t = changed(join(root, 'src'), route.split('/')[0])
+export function stillKey(root, { route, w, h, theme }, onReuse) {
+  const src = join(root, 'src'), slug = route.split('/')[0]
+  const t = Math.max(changed(src, slug), ...sharedTimes(src, slug, onReuse))
   return createHash('sha1').update(JSON.stringify([VERSION, route, w, h, theme, DPR, t])).digest('hex').slice(0, 20)
 }
+
+const NO_BROWSER = 'no Chrome, Chromium or Edge found'
 
 /**
  * root: the app's folder. origin(): where Chrome opens the page (the dev server's own address).
  * skill: the skill's folder, for its Chrome launcher (PROTO_SKILL); without one stills are unavailable
  * and the page takes them itself. emit(data): tells the page a still is ready (or failed).
  */
-export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emit }) {
+export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emit, watcher, refresh }) {
+  const src = join(root, 'src')
+  const edited = (_, path) => {
+    if (/^(theme\.css$|(?:assets|designs)(?:[/\\]|$))/.test(relative(src, path))) shared.delete(src)
+  }
+  watcher?.on('all', edited)
+
+  // A card can beat the watcher (or the event can be lost). The page keeps its URL,
+  // so verify a reused walk once at its deadline, or against the next walk if earlier.
+  let check
+  const finish = times => {
+    const { was, slugs, timer } = check
+    clearTimeout(timer)
+    check = null
+    if (was.times.some((t, i) => t !== times?.[i])) refresh([...slugs])
+  }
+  const verify = (was, slug) => {
+    if (check && check.was !== was) finish(was.times)
+    if (!check) {
+      const timer = setTimeout(() => {
+        if (shared.get(src) === was) shared.delete(src)
+        let times
+        try { times = readShared(src) } catch { /* uncertain: ask again */ }
+        finish(times)
+      }, TTL - (Date.now() - was.at))
+      check = { was, timer, slugs: new Set() }
+    }
+    check.slugs.add(slug)
+  }
+
   const dir = join(root, '.proto', 'stills')
   const queue = [], queued = new Set()
   let chrome = null, starting = null, running = 0, idle = null, closed = false
@@ -110,7 +193,8 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
   const has = hash => { try { statSync(files(hash).full); statSync(files(hash).thumb); return true } catch { return false } }
 
   async function launch() {
-    const { startChrome, stopChrome, waitReady } = await import(join(skill, 'scripts', 'chrome.mjs'))
+    if (!skill) throw new Error(NO_BROWSER) // one waiting when the browser turned out to be missing
+    const { chromePath, startChrome, stopChrome, waitReady } = await import(join(skill, 'scripts', 'chrome.mjs'))
     const build = async (ws, { shared, proc = null, touch = null }) => {
       let id = 0
       const wait = new Map()
@@ -210,6 +294,11 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
       }
     }
 
+    // startChrome ends the process when there is no browser, and here that is the dev server. From now on
+    // the page is told that stills are unavailable and takes them itself.
+    if (chromePath && !chromePath()) { skill = ''; throw new Error(NO_BROWSER) }
+    // The temp folder is the one of the agent run that started this server, and may have gone with that run.
+    mkdirSync(tmpdir(), { recursive: true })
     const profile = mkdtempSync(join(tmpdir(), 'proto-stills-'))
     // Its tabs all work at once: none is put in the background and slowed.
     const proc = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'])
@@ -374,6 +463,23 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
   const drain = () => { while (!closed && running < TABS && queue.length) void work() }
 
   return {
+    /** Writes a star into a prototype's meta.ts (`write`), leaving its stills as they are when only the star changed. */
+    starred(slug, write) {
+      const folder = join(src, 'protos', slug), meta = join(folder, 'meta.ts')
+      const rest = files => JSON.stringify(files.filter(([f]) => f !== folder && f !== meta))
+      let was = null
+      try {
+        was = timeOf(folder)
+        if (readsMarks(src, was.files.map(([f]) => f).filter(f => f !== meta))) was = null
+      } catch { was = null }
+      write()
+      if (!was) return
+      try {
+        const files = []
+        newest(folder, files)
+        if (rest(files) === rest(was.files)) stars.set(folder, { t: was.t, files: JSON.stringify(files) })
+      } catch { /* unsure: the stills are taken again */ }
+    },
     /** A still now ({url, thumb, tw}), or once it's taken ({pending, hash}, then the page hears `proto:still`). */
     ask(data) {
       const { route, theme = 'light' } = data
@@ -381,7 +487,7 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
       if (typeof route !== 'string' || !ROUTE.test(route)) throw Object.assign(new Error('route is <slug>/<letter>'), { status: 400 })
       if (!(w >= 100 && w <= 4000 && h >= 100 && h <= 4000)) throw Object.assign(new Error('w and h are 100 to 4000'), { status: 400 })
       if (theme !== 'light' && theme !== 'dark') throw Object.assign(new Error('theme is light or dark'), { status: 400 })
-      const hash = stillKey(root, { route, w, h, theme })
+      const hash = stillKey(root, { route, w, h, theme }, refresh ? verify : null)
       const tw = Math.round(w * DPR * THUMB)
       if (has(hash)) return { hash, ...urls(hash), tw }
       if (!skill) return { unavailable: true }
@@ -394,6 +500,11 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
       if (!/^[0-9a-f]{20}(-s)?\.webp$/.test(name)) return null
       try { const path = join(dir, name); statSync(path); return path } catch { return null }
     },
-    close() { closed = true; clearTimeout(idle); queue.length = 0; if (chrome) { chrome.stop(); chrome = null } },
+    close() {
+      watcher?.off?.('all', edited)
+      clearTimeout(check?.timer)
+      shared.delete(src)
+      closed = true; clearTimeout(idle); queue.length = 0; if (chrome) { chrome.stop(); chrome = null }
+    },
   }
 }

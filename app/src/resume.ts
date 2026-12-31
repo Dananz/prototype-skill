@@ -18,10 +18,17 @@ if (import.meta.hot) {
   let pending: number | undefined
   let waiting = 0
   let resuming = false
-  const reload = () => location.reload()
+  let reloading = false
+  const reload = () => {
+    if (reloading) return
+    reloading = true
+    clearTimeout(waiting)
+    location.reload()
+  }
   // Once when the page starts (its first socket opened before this module ran), and after each
   // reconnect; the answer is what stops the reload below.
-  const hello = () => hot.send('proto:hello', { boot, seen })
+  const sent = globalThis as { __protoBoot?: string; __protoPage?: number }
+  const hello = () => hot.send('proto:hello', boot === undefined ? { boot: sent.__protoBoot, page: sent.__protoPage } : { boot, seen })
   hello()
   hot.on('proto:hello', (d: Hello) => {
     if (d.reload) return reload()

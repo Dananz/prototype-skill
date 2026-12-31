@@ -132,8 +132,10 @@ wakeups into this same conversation. Claude Code does, in T3 Code too: run it wi
 tool's `run_in_background: true` and a timeout of 7200000 ms (the command's own default is
 115 minutes, under it), and its exit re-invokes this conversation. A running Codex
 `exec_command`/`write_stdin` session alone does not provide this. Keep one supported wait with `--timeout <minutes>` (default
-115), preserving its host job ID across compaction. On completion or timeout, rearm it
-before processing comments or ending an ordinary turn. Reuse a live wait.
+115), preserving its host job ID across compaction. A wait takes the ready batches together as
+soon as it finds them. A second send that arrives after pickup stays in the inbox for the next
+wait. On completion or timeout, rearm before processing comments or ending an ordinary turn.
+Reuse a live wait.
 
 On explicit feedback completion or opt-out, cancel that exact host wait instead of rearming.
 Without event subscriptions or completion wakeups, report the specific host limitation.

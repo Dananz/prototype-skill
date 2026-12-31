@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -60,6 +60,71 @@ test('nothing changed since the last version: it takes the ask instead of a seco
     // No half version is ever left behind for the page to find.
     assert.ok(readdirSync(join(s.app, 'src', 'history', 'pricing', 'B')).every(d => /^\d+$/.test(d)))
   } finally { s.done() }
+})
+
+test('a group of asks keeps the first timestamp for each distinct note, including on a manual save', t => {
+  const s = session()
+  t.after(s.done)
+  const keep = (texts, at) => snapshot(s.app, 'pricing', 'B', texts, { at })
+  snapshot(s.app, 'pricing', 'B', '', { at: 'first', note: 'Original' })
+  keep([' price ', ' ', 'price', 'badge'], 'second')
+  keep(['badge', 'green', 'price'], 'third')
+  const [original] = versionsOf(s.app, 'pricing', 'B')
+  assert.equal(original.note, 'Original')
+  assert.deepEqual(original.before, [{ text: 'price', at: 'second' }, { text: 'badge', at: 'second' }, { text: 'green', at: 'third' }])
+  writeFileSync(join(s.dir, 'parts.tsx'), 'export const Price = () => null')
+  keep(['green', 'badge', '', 'green'], 'fourth')
+  const [previous, next] = versionsOf(s.app, 'pricing', 'B')
+  assert.deepEqual(previous, original)
+  assert.deepEqual(next.before, [{ text: 'green', at: 'fourth' }, { text: 'badge', at: 'fourth' }])
+})
+
+test('inbox --ask keeps every ask but saves and scans once across batches', t => {
+  const s = session(), project = mkdtempSync(join(tmpdir(), 'proto-asks-'))
+  t.after(s.done)
+  t.after(() => rmSync(project, { recursive: true, force: true }))
+  const app = join(project, '.prototypes', '_project')
+  cpSync(s.app, app, { recursive: true })
+  const target = { src: 'pricing/parts.tsx:1', uses: [{ component: 'Price', at: 'pricing/B.tsx:4' }] }
+  for (const [id, texts] of [['one', ['larger', 'blue']], ['two', [' ', ' larger ', 'bold']]]) {
+    const dir = join(app, '.proto', 'inbox', 'new', id)
+    mkdirSync(dir, { recursive: true })
+    const comments = texts.map((text, i) => ({ n: i + 1, route: 'pricing/B', text, target }))
+    // Same relative path in two saved versions and the working copy. Already done, so no host update.
+    const version = id === 'one' ? 1 : 2
+    const shared = join(app, '.proto', 'shares', 'demo', 'v' + version, 'pricing')
+    mkdirSync(shared, { recursive: true })
+    writeFileSync(join(shared, 'parts.tsx'), 'saved price ' + version)
+    comments.push({ n: 4, route: 'pricing', text: 'viewer', target, done: true, from: { share: 'demo', viewer: 'guest', version } })
+    writeFileSync(join(dir, 'batch.json'), JSON.stringify({ id, comments }))
+  }
+  // A is only scanned. B and parts are also hashed and copied. Each saved copy is read once.
+  const counter = join(project, 'count.cjs')
+  writeFileSync(counter, `
+    const fs = require('node:fs'), { basename } = require('node:path')
+    const counts = { 'A.tsx': 0, 'B.tsx': 0, 'parts.tsx': 0, 'version.json': 0 }
+    const read = fs.readFileSync
+    fs.readFileSync = (file, ...args) => {
+      const name = basename(String(file))
+      if (Object.hasOwn(counts, name)) counts[name]++
+      return read(file, ...args)
+    }
+    require('node:module').syncBuiltinESMExports()
+    process.on('exit', () => fs.writeFileSync(__filename + '.json', JSON.stringify(counts)))
+  `)
+  const r = spawnSync(process.execPath, ['--require', counter, join(skill, 'scripts/proto.mjs'), 'inbox', '--ask', '--project', project, '--session', 'unit'], {
+    encoding: 'utf8', env: { ...process.env, HOME: project, USERPROFILE: project, PROTO_NO_UPDATE: '1', PROTO_NO_GC: '1' },
+  })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /pricing\/B \(4 asks, 1 version kept\)/)
+  assert.equal(r.stdout.match(/shared: Price is used in 3 places/g)?.length, 5)
+  assert.match(r.stdout, /> 4\| export default function B/)
+  assert.match(r.stdout, /> 1\| export const Price/)
+  assert.deepEqual(r.stdout.match(/saved price \d/g), ['saved price 1', 'saved price 2'])
+  const asks = JSON.parse(readFileSync(join(app, 'session.json'), 'utf8')).asks['pricing/B']
+  assert.deepEqual(asks.map(a => a.text), ['larger', 'blue', 'larger', 'bold'])
+  assert.deepEqual(versionsOf(app, 'pricing', 'B')[0].before, [asks[0], asks[1], asks[3]])
+  assert.deepEqual(JSON.parse(readFileSync(counter + '.json')), { 'A.tsx': 1, 'B.tsx': 3, 'parts.tsx': 5, 'version.json': 1 })
 })
 
 test('rewriteImports keeps queries and dynamic imports, and leaves package imports alone', () => {

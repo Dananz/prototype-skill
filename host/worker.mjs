@@ -20,6 +20,7 @@ const MAX_CARD = 300 * 1024
 const MAX_NOTE = 300
 const DAY_MS = 86_400_000
 const SHARE_LIFETIME_MS = 30 * DAY_MS
+const RESERVATION_MS = 60 * 60_000
 
 // A version's KV key. Each upload writes its own (a random part makes two uploads of one version two
 // keys), and shares.html_key names the live one; a version uploaded before that column has none.
@@ -27,14 +28,9 @@ const newKey = (id, version) => `html:${id}:${version}:${newId()}`
 // A version just published may not be readable in KV yet at this location: one short wait, then again.
 const KV_RETRY_MS = 300
 
-// A share seen on the host's own name (not on <id>.<base>) is path mode.
+// Path-only hosts have no origin on which uploaded code can run safely.
 const onBase = (url, env) => namesOf(env.BASE).names.some(n => n.toLowerCase() === url.host.toLowerCase())
-// Path mode is served when the host is set to it, and always by the host on this Mac, which must
-// serve 127.0.0.1:<port>/s/<id>/ whether or not *.localhost resolves.
-const pathsServed = env => env.PATH_MODE === '1' || namesOf(env.BASE).local
-// A host off this Mac in path mode (prtype.dev, workers.dev) serves the path form only: there are no
-// per-share names, and a stray <id>.<base> must not become a second way in.
-const pathsOnly = env => env.PATH_MODE === '1' && !namesOf(env.BASE).local
+const pathsOnly = env => env.PATH_MODE === '1'
 
 // The owner API version this host speaks, and the oldest client it takes (/_health's headers).
 const API = 2
@@ -129,23 +125,20 @@ async function serve(req, env) {
   }
   if (r.at === 'me') return await meFace(req, env, url, r.path, { pathsOnly: pathsOnly(env) })
   if (r.at === 'apex') return await apex(env, url, r.shareId)
-  // One origin per share (decision 23): a path-mode link from before moves to the share's own name.
-  // Its viewer cookie was scoped to the path, so the viewer signs in there once more.
-  if (r.at === 'share' && onBase(url, env) && !pathsServed(env)) return new Response(null, { status: 301, headers: { location: `${url.protocol}//${r.shareId}.${env.BASE}${r.path || '/'}${url.search}`, 'cache-control': 'no-store' } })
-  if (r.at === 'share' && (onBase(url, env) ? pathsServed(env) : !pathsOnly(env))) return await share(req, env, url, r)
+  if (r.at === 'share' && onBase(url, env)) return oldSharePath(req, env, url, r)
+  if (r.at === 'share' && !pathsOnly(env)) return await share(req, env, url, r)
   return page('notfound', {})
 }
 
 // The names the Worker used to answer on (LEGACY, comma-separated: the workers.dev name once the
 // domain is live). Links sent from there keep working: a share or a short link moves to the same
-// path on BASE (308, which keeps the method). The API and sign-in don't move: an old CLI or a
-// half-done sign-in gets a clear 410.
+// path on BASE (308). Legacy API calls and sign-ins receive a 410.
 function moved(url, env) {
   const host = url.host.toLowerCase()
   if (!(env.LEGACY || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean).includes(host)) return null
   const r = route(url, host)
   if (r.at === 'health') return null
-  if (r.at === 'api' || r.at === 'auth') return fail(410, `This host moved to https://${env.BASE}.`, { code: 'moved' })
+  if (r.at === 'api' || r.at === 'auth' || (r.at === 'share' && r.path && r.path !== '/' && r.path !== '/card.jpg')) return fail(410, `This host moved to https://${env.BASE}.`, { code: 'moved' })
   // A Location can't carry the #/route; the browser keeps it across the redirect.
   if (r.at === 'share' || r.at === 'apex' || r.at === 'me') return new Response(null, { status: 308, headers: { location: `https://${env.BASE}${url.pathname}${url.search}`, 'cache-control': 'no-store' } })
   return page('notfound', {})
@@ -170,6 +163,7 @@ async function api(req, env, url, path) {
   if (parts[1] === 'owner' && parts[2] === 'claim' && parts.length === 3) {
     if (req.method !== 'POST') return fail(405, 'Method not allowed.')
     if (!signinReady(env)) return fail(409, 'GitHub sign-in is not set up on this host.', { code: 'signin_off' })
+    if (owner.gh_id !== null) return fail(409, 'This owner is already linked to GitHub.', { code: 'already_linked' })
     return json({ url: await claimUrl(env, url, owner.id) })
   }
   if (parts[1] === 'shares' && parts[3] === 'card' && parts.length === 4) {
@@ -194,7 +188,7 @@ async function api(req, env, url, path) {
     if (refused) return refused
   }
   if (id === undefined) {
-    if (req.method === 'POST') return createShare(env)
+    if (req.method === 'POST') return createShare(env, owner)
     if (req.method === 'GET') return json(await sharesOf(env, [owner.id], { owner }))
     return fail(405, 'Method not allowed.')
   }
@@ -222,11 +216,11 @@ const ownerShape = o => ({ login: o.gh_login ?? null, name: o.gh_name ?? null, a
 const needsSignIn = (env, owner) => signinReady(env) && !owner.gh_id
 const signInFirst = () => fail(403, 'Sign in with GitHub before sharing a new link.', { code: 'sign_in' })
 
-async function createShare(env) {
+async function createShare(env, owner) {
   for (let i = 0; i < 8; i++) {
     const id = newId()
     try {
-      await env.DB.prepare("INSERT INTO ids (id, kind) VALUES (?, 'share')").bind(id).run()
+      await env.DB.prepare("INSERT INTO ids (id, kind, reserved_by, reserved_until) VALUES (?, 'share', ?, ?)").bind(id, owner.id, Date.now() + RESERVATION_MS).run()
       return json({ id })
     } catch (e) {
       if (!/UNIQUE|constraint/i.test(String(e?.message || e))) throw e
@@ -248,10 +242,12 @@ function readMeta(header) {
   } catch { return null }
 }
 
+const reservation = "id = ? AND kind = 'share' AND reserved_by = ? AND reserved_until > ?"
+const hasReservation = (env, id, ownerId) => env.DB.prepare(`SELECT 1 AS ok FROM ids WHERE ${reservation}`).bind(id, ownerId, Date.now()).first()
+
 async function putShare(req, env, owner, id) {
-  const reserved = await env.DB.prepare("SELECT 1 AS ok FROM ids WHERE id = ? AND kind = 'share'").bind(id).first()
   const first = await getShare(env, id)
-  if (!reserved || (first && (first.owner_id !== owner.id || first.deleted_at))) return fail(404, 'No such share.')
+  if (first ? first.owner_id !== owner.id || first.deleted_at : !await hasReservation(env, id, owner.id)) return fail(404, 'No such share.')
   if (Number(req.headers.get('content-length')) > MAX_BYTES) return fail(413, 'A share is at most 20 MiB gzipped.', { code: 'too_big' })
   const meta = readMeta(req.headers.get('x-share-meta'))
   if (!meta) return fail(400, 'x-share-meta must be base64url JSON with title, session, projectLabel, scope and lang (message at most 280 characters, note at most 300).')
@@ -290,19 +286,23 @@ async function putShare(req, env, owner, id) {
   const flipped = old
     ? await env.DB.prepare(
       `UPDATE shares SET session = ?, project_label = ?, title = ?, scope = ?, version = ?, bytes = ?, lang = ?, updated_at = ?, html_key = ?, message = ?, note = ?, expires_at = ?, purged_at = NULL
-       WHERE id = ? AND version = ? AND deleted_at IS NULL`,
-    ).bind(...row, id, old.version).run()
+       WHERE id = ? AND owner_id = ? AND version = ? AND deleted_at IS NULL`,
+    ).bind(...row, id, owner.id, old.version).run()
     // A new share is inserted only while the user has fewer live links than their cap: new shares at
     // once can't all pass the count read before the put.
     : await env.DB.prepare(
       `INSERT INTO shares (session, project_label, title, scope, version, bytes, lang, updated_at, html_key, message, note, expires_at, id, owner_id, created_at)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM shares WHERE owner_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)) < ? ON CONFLICT(id) DO NOTHING`,
-    ).bind(...row, id, owner.id, now, owner.id, now, liveCap(owner)).run()
+       WHERE EXISTS (SELECT 1 FROM ids WHERE ${reservation})
+       AND (SELECT COUNT(*) FROM shares WHERE owner_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)) < ? ON CONFLICT(id) DO NOTHING`,
+    ).bind(...row, id, owner.id, now, id, owner.id, Date.now(), owner.id, now, liveCap(owner)).run()
   if (!flipped.meta?.changes) {
     await dropKey(env, key)
     await failed()
-    if (!old && !await getShare(env, id)) return fail(507, 'You have 25 live links, the most one person can. proto share rm <id> frees one.', { code: 'quota' })
+    if (!old && !await getShare(env, id)) {
+      if (!await hasReservation(env, id, owner.id)) return fail(404, 'No such share.')
+      return fail(507, 'You have 25 live links, the most one person can. proto share rm <id> frees one.', { code: 'quota' })
+    }
     return fail(409, 'Another update of this share landed first. Try again.', { code: 'race' })
   }
   await store.release()
@@ -350,13 +350,23 @@ async function putCard(req, env, owner, id) {
 // new URL and chats that cached the old one fetch it again.
 const cardPath = key => `card.jpg?v=${key.split(':').pop()}`
 
-// Where a share lives, for the visitor of the apex page. On this Mac it stays on the name the
-// visitor came in on (the page answers on both loopback names), and 127.0.0.1 can only take the path
-// form; anywhere else it is BASE.
 function shareOrigin(url, env, id) {
-  const base = namesOf(env.BASE).local ? url.host : env.BASE
-  const paths = env.PATH_MODE === '1' || /^127\.0\.0\.1(:|$)/.test(base)
-  return paths ? `${url.protocol}//${base}/s/${id}/` : `${url.protocol}//${id}.${base}/`
+  const { local, names } = namesOf(env.BASE)
+  const base = local ? names[0] : env.BASE
+  return pathsOnly(env) ? `${url.origin}/s/${id}/` : `${url.protocol}//${id}.${base}/`
+}
+
+async function oldSharePath(req, env, url, { shareId, path }) {
+  // A same-origin legacy path can only serve trusted pages or the public JPEG. In particular,
+  // expired viewer sign-in URLs and viewer API requests must not carry credentials to a new origin.
+  if (path && path !== '/' && path !== '/card.jpg') return page('notfound', {})
+  if (req.method !== 'GET' && req.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } })
+  if (!pathsOnly(env)) {
+    const location = shareOrigin(url, env, shareId) + (path === '/card.jpg' ? 'card.jpg' : '') + url.search
+    return new Response(null, { status: 301, headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } })
+  }
+  const row = await getShare(env, shareId)
+  return unavailable(row) || (path === '/card.jpg' ? await card(env, row) : page('isolation', { lang: row.lang, card: row.card_key ? `/s/${shareId}/${cardPath(row.card_key)}` : '' }))
 }
 
 async function apex(env, url, id) {
@@ -398,18 +408,16 @@ async function counted(env, id) {
 }
 
 async function share(req, env, url, r) {
-  const pathForm = onBase(url, env)
   if (r.path === '/api' || r.path.startsWith('/api/')) {
     const row = await env.DB.prepare(
       'SELECT s.*, o.name AS owner_name, o.gh_login AS owner_login, o.gh_name AS owner_gh_name, o.gh_avatar AS owner_avatar, o.gh_id AS owner_gh_id FROM shares s JOIN owners o ON o.id = s.owner_id WHERE s.id = ?',
     ).bind(r.shareId).first()
-    return viewerApi(req, env, url, row, r.path, pathForm)
+    return viewerApi(req, env, url, row, r.path, false)
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } })
-  if (pathForm && r.path === '') return new Response(null, { status: 301, headers: { location: `${url.origin}/s/${r.shareId}/` } })
   const row = await getShare(env, r.shareId)
-  if (r.path === '/_in/auth') return unavailable(row) || ticketIn(req, env, url, row, pathForm)
-  if (r.path === '/_in/start') return unavailable(row) || startIn(env, url, row, pathForm)
+  if (r.path === '/_in/auth') return unavailable(row) || ticketIn(req, env, url, row)
+  if (r.path === '/_in/start') return unavailable(row) || startIn(env, url, row)
   if (r.path === '/card.jpg') return unavailable(row) || await card(env, row)
   if (r.path !== '/') return page('notfound', { lang: row?.lang })
   const gone = unavailable(row)

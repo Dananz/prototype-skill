@@ -82,9 +82,12 @@ const HAS_SCSS_VARS = /(?:^\s*\$[\w-]+\s*:|(?:@theme\b|:root\b|\.dark\b)[^{]*\{[
 export function tokenFiles(project, app) {
   const mine = f => !app || f.startsWith(`${app}/`), others = app ? [] : packagesOf(project)
   const depth = (a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)
-  const keepStyle = (f, ext) => mine(f) && inProject(project, join(project, f)) && !others.some(o => f.startsWith(`${o}/`)) && !new RegExp(`\\.(?:module|min)\\.${ext}$`).test(f) && !IGNORE_STYLE.test(f)
-  const css = filesOf(project, ['*.css']).filter(f => keepStyle(f, 'css')).sort(depth).slice(0, 200).map(f => [f, read(join(project, f))])
-  const scss = filesOf(project, ['*.scss']).filter(f => keepStyle(f, 'scss')).sort(depth).slice(0, 100).map(f => [f, read(join(project, f))])
+  // Git walks only the app's own folder when every pattern starts with it.
+  const within = globs => filesOf(project, globs.map(g => app ? `${app.replace(/[*?[\]\\]/g, '\\$&')}/${g}` : g))
+  const keepStyle = (f, ext) => f.endsWith(`.${ext}`) && mine(f) && !others.some(o => f.startsWith(`${o}/`)) && !new RegExp(`\\.(?:module|min)\\.${ext}$`).test(f) && !IGNORE_STYLE.test(f) && inProject(project, join(project, f))
+  const styles = within(['*.css', '*.scss'])
+  const css = styles.filter(f => keepStyle(f, 'css')).sort(depth).slice(0, 200).map(f => [f, read(join(project, f))])
+  const scss = styles.filter(f => keepStyle(f, 'scss')).sort(depth).slice(0, 100).map(f => [f, read(join(project, f))])
   const plainCss = css.filter(([, t]) => HAS_VARS.test(t)).map(([f]) => f)
   const plainScss = scss.filter(([, t]) => HAS_SCSS_VARS.test(t)).map(([f]) => f)
   const twConfig = ['ts', 'js', 'mjs', 'cjs'].flatMap(e => [...(app ? [`${app}/tailwind.config.${e}`] : []), `tailwind.config.${e}`]).find(f => inProject(project, join(project, f)) && isFile(join(project, f)))
@@ -97,7 +100,7 @@ export function tokenFiles(project, app) {
     return [...extraCss, entry[0], ...plainScss, ...(needsTw ? [twConfig] : [])]
   }
   if (plainCss.length || plainScss.length || twConfig) return [...plainCss, ...plainScss, ...(twConfig ? [twConfig] : [])]
-  return filesOf(project, ['*.ts', '*.js', '*.mjs', '*.json']).filter(f => mine(f) && JS_TOKENS.test(f) && inProject(project, join(project, f))).sort(depth).slice(0, 8)
+  return within(['*.ts', '*.js', '*.mjs', '*.json']).filter(f => mine(f) && JS_TOKENS.test(f) && inProject(project, join(project, f))).sort(depth).slice(0, 8)
 }
 
 // Where a stylesheet's @import leads: a file of the project (followed), a package's, or nothing.
@@ -286,7 +289,10 @@ export function themeCss({ project, files, dir, cls, defaults }) {
   const imports = outside.map(f => /^(?:https?:)?\/\//.test(f) ? `@import url(${JSON.stringify(f)});` : `@import ${JSON.stringify(slash(relative(dir, f)))};`)
   const theme = [], inline = [], keep = [], base = [], names = new Set()
   const design = `:where(.${cls})`, popups = `:where(.${cls}, body:has(.${cls}) > :not(#app, [data-proto-ui], script, style))`
-  const shell = n => defaults.has(n) || /^--(?:proto|tw|desk|tree|pill|dock|stage|tip)(?:-|$)/.test(n)
+  // Tailwind derives p-8, h-8, etc. from --spacing without listing --spacing-8 in its theme.
+  // A numeric token would override that scale. Keep the product value on the design and its popups.
+  const spacing = n => /^--spacing-(\d+(?:\.\d+)?)$/.exec(n.replace(/_|\\\./g, '.'))?.[1]
+  const shell = n => defaults.has(n) || spacing(n) != null || /^--(?:proto|tw|desk|tree|pill|dock|stage|tip)(?:-|$)/.test(n)
   // A class keeps the layer it was in, so utilities still go over it; what goes in base is in that one.
   const unlayered = wrap => wrap.filter(w => !w.startsWith('@layer'))
   const wrapped = (text, wrap) => wrap.reduceRight((t, w) => `${w} {\n${t}\n}`, text)
@@ -365,6 +371,11 @@ export function themeCss({ project, files, dir, cls, defaults }) {
     if (ownLight.length) base.push(block(popups, ownLight))
     if (darkGlobal.length) keep.push(block('.dark', darkGlobal))
     if (darkOwn.length) base.push(block(`.dark ${popups}`, darkOwn))
+  }
+  // Register a non-inline default so utilities read the scoped variable even for @theme inline.
+  for (const name of names) {
+    const step = spacing(name)
+    if (step != null && !defaults.has(name)) theme.push(`  ${name}: calc(var(--spacing) * ${step});`)
   }
   const sources = [...list.map(s => slash(relative(root, s.file))), ...extraFiles]
   const css = [

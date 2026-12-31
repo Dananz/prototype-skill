@@ -229,8 +229,9 @@ function pick(route, off) {
 // A favorite is the user's own mark on a variant, for finding it again among many: kept in
 // meta.ts as `favorites` (letter IDs in the page's order), where `proto fav` reads and writes it
 // too. Unlike a pick it asks nothing of the agent, so it is no comment. Returns the list as it is now.
+// starred: the stills' own way to write it (stills.mjs), once they are loaded.
 const order = (a, b) => a.length - b.length || a.localeCompare(b)
-function fav({ proto, variant, on }) {
+function fav({ proto, variant, on }, starred = (_, write) => write()) {
   if (typeof proto !== 'string' || typeof variant !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(proto) || !/^[A-Z]{1,2}$/.test(variant)) throw Object.assign(new Error('send { proto, variant, on }'), { status: 400 })
   let text, meta
   try { text = readFileSync(metaFile(proto), 'utf8'); meta = metaOf(text) } catch { throw Object.assign(new Error(`src/protos/${proto}/meta.ts is missing or isn't plain JSON`), { status: 404 }) }
@@ -240,7 +241,7 @@ function fav({ proto, variant, on }) {
   if (now.join() === was.join()) return now
   if (now.length) meta.favorites = now
   else delete meta.favorites
-  writeWhole(metaFile(proto), withMeta(text, meta))
+  starred(proto, () => writeWhole(metaFile(proto), withMeta(text, meta)))
   return now
 }
 
@@ -318,7 +319,17 @@ function moveDir(from, to) {
   for (let i = 0; ; i++) {
     try { return renameSync(from, to) } catch (e) {
       if (!BUSY.has(e.code)) throw e
-      if (i >= 40) { cpSync(from, to, { recursive: true }); rmSync(from, { recursive: true, force: true }); return }
+      if (i >= 40) {
+        // A waiter can see the destination while it is being copied. Publish batch.json last,
+        // after every attachment, so it can't take the folder out from under the copy.
+        const batch = join(from, 'batch.json')
+        if (existsSync(batch)) {
+          cpSync(from, to, { recursive: true, filter: path => path !== batch })
+          cpSync(batch, join(to, 'batch.json'))
+        } else cpSync(from, to, { recursive: true })
+        rmSync(from, { recursive: true, force: true })
+        return
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
     }
   }
@@ -966,9 +977,11 @@ export function prototypeServer(session) {
       sharesReady.catch(e => console.error(`share links are off: ${e?.message || e}`))
       // The map's stills (stills.mjs): taken here in headless Chrome from the page at this server's own
       // address, and served as files. A still that's ready reaches the page as `proto:still`.
+      let starred
       const stillsReady = import('./stills.mjs').then(({ stillServer }) => {
         const stills = stillServer({
-          root: dir,
+          root: dir, watcher: server.watcher,
+          refresh: slugs => server.ws.send({ type: 'custom', event: 'proto:stale-stills', data: slugs }),
           origin: () => {
             const a = server.httpServer?.address()
             const host = !a || typeof a !== 'object' || a.address === '::' || a.address === '0.0.0.0' ? '127.0.0.1' : a.address.includes(':') ? `[${a.address}]` : a.address
@@ -976,6 +989,7 @@ export function prototypeServer(session) {
           },
           emit: data => server.ws.send({ type: 'custom', event: 'proto:still', data }),
         })
+        starred = stills.starred
         server.httpServer?.once('close', () => stills.close())
         return stills
       })
@@ -1028,6 +1042,7 @@ export function prototypeServer(session) {
                 res.statusCode = status
                 res.setHeader('content-type', 'application/json')
                 res.end(JSON.stringify(body))
+                if (route === '/share/send' && body?.batch) listener.wake()
               }, e => fail(500, String(e?.message || e).slice(0, 300)))
               return
             }
@@ -1118,7 +1133,7 @@ export function prototypeServer(session) {
             }
             if (route === '/fav') {
               let favorites
-              try { favorites = fav(data) } catch (e) { return fail(e.status || 500, e.message) }
+              try { favorites = fav(data, starred) } catch (e) { return fail(e.status || 500, e.message) }
               res.setHeader('content-type', 'application/json')
               return res.end(JSON.stringify({ favorites }))
             }
@@ -1128,6 +1143,7 @@ export function prototypeServer(session) {
             const body = JSON.stringify(got ? { ...status(), sent: got.batch.id, moved: got.moved, results } : heard ? { ...status(), sent: heard.id } : took ? { ...status(), withdrawn: took } : status())
             res.setHeader('content-type', 'application/json')
             res.end(body)
+            if (got || heard) listener.wake()
             if (route === '/stop') setTimeout(() => stop('stopped from the page'), 100)
           } catch (e) { fail(500, String(e?.message || e).slice(0, 300)) }
         })
@@ -1138,15 +1154,26 @@ export function prototypeServer(session) {
       mkdirSync(intakeDir, { recursive: true })
       const listener = commentListener(dir)
       server.httpServer?.once('close', () => listener.close())
-      let pending
-      const changed = () => { clearTimeout(pending); pending = setTimeout(() => server.ws.send({ type: 'custom', event: 'proto:inbox', data: inboxStatus() }), 100) }
-      // A dead listener or a new project preference may arrive without an inbox file event.
       const stateKey = s => JSON.stringify([s.listening, s.agent, s.polish, s.batches.map(b => b.state)])
-      let seen = stateKey(inboxStatus())
+      let pending, seen
+      const inboxForPages = () => {
+        if (server.ws.clients?.size !== 0) return inboxStatus()
+        // Skip the batch scan. The first poll after a gap must also send replies outside stateKey.
+        seen = undefined
+      }
+      const changed = () => {
+        clearTimeout(pending)
+        pending = setTimeout(() => {
+          const data = inboxForPages()
+          if (!data) return
+          seen = stateKey(data)
+          server.ws.send({ type: 'custom', event: 'proto:inbox', data })
+        }, 100)
+      }
+      // A dead listener or a new project preference may arrive without an inbox file event.
       setInterval(() => {
-        const key = stateKey(inboxStatus())
-        if (key !== seen) changed()
-        seen = key
+        const data = inboxForPages()
+        if (data && stateKey(data) !== seen) changed()
       }, 5e3).unref()
       // A watched folder that is removed (the session deleted) raises an error event on Windows; it must not stop the server.
       try { watch(intakeDir, changed).on('error', () => {}) } catch { /* the page's status ping still catches up */ }

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import fs, { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -144,4 +146,81 @@ test('a named copy and its default-exported original have independent import bin
     { from: 'unrelated', to: entry.source, name: 'Icon' },
   ])
   assert.deepEqual(entry.uses, ['product', 'prototype'])
+})
+
+test('polls check sibling metadata once and notice a linked parent even with the same files', { skip: process.platform === 'win32' }, async t => {
+  const { root, put, ask } = fixture(t)
+  const dir = join(root, 'docs')
+  const paths = [put('docs/design-guide.md', '## Components\n- **Badge**\n'), put('docs/notes.md', 'Notes')]
+  execFileSync('git', ['init', '-q', root])
+  execFileSync('git', ['-C', root, 'add', 'docs'])
+  const poll = () => ask({ op: 'summary' })
+  await poll()
+  await poll()
+  const calls = []
+  let failOnce = false
+  for (const name of ['lstatSync', 'statSync', 'realpathSync']) {
+    const original = fs[name]
+    t.mock.method(fs, name, (path, ...args) => {
+      if (failOnce && path === dir && name === 'realpathSync') {
+        failOnce = false
+        throw Error('transient directory error')
+      }
+      if (path === dir || paths.includes(path)) calls.push(path)
+      return original(path, ...args)
+    })
+  }
+  syncBuiltinESMExports()
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  assert.equal((await poll()).count, 2)
+  assert.deepEqual(calls.sort(), [dir, ...paths].sort())
+  const outside = join(root, '../docs')
+  renameSync(dir, outside)
+  symlinkSync(outside, dir, 'dir')
+  assert.equal((await poll()).count, 1)
+  rmSync(dir)
+  renameSync(outside, dir)
+  assert.equal((await poll()).count, 2)
+  failOnce = true
+  put('docs/design-guide.md', 'No components')
+  assert.equal((await poll()).count, 1)
+  assert.equal(failOnce, false)
+})
+
+test('reads no source until a component is listed, then finds where it is used', async t => {
+  const { root, app, put, ask } = fixture(t)
+  // Stands in for the session's Vite: reports each parse, and resolves an import to its .tsx file.
+  const lib = app + '/node_modules/', parsed = globalThis.kestrelParsed = []
+  t.after(() => { delete globalThis.kestrelParsed })
+  put(lib + 'vite/package.json', '{"main":"index.js"}')
+  put(lib + 'vite/index.js', '')
+  put(lib + 'rolldown/package.json', '{"exports":{".":"./index.js","./experimental":"./experimental.js"}}')
+  put(lib + 'rolldown/index.js', '')
+  put(lib + 'rolldown/experimental.js', `const { join } = require('node:path')
+exports.parseSync = (file, text) => {
+  globalThis.kestrelParsed.push(file)
+  const rows = [...text.matchAll(/import \\{ (\\w+) \\} from '([^']+)'/g)]
+  return { module: { staticImports: rows.map(m => ({ moduleRequest: { value: m[2] }, entries: [{ importName: { name: m[1] } }] })), staticExports: [], dynamicImports: [] } }
+}
+exports.ResolverFactory = class { sync(from, spec) { return { path: join(from, spec) + '.tsx' } } }`)
+  put('src/Page.tsx', "import { Button } from './Button'\n")
+  put('src/theme.css', ':root { --color-paper: #ffffff; }')
+  const list = async () => { parsed.length = 0; return (await ask({ op: 'list' }))[0] }
+  put('DESIGN.md', '# Kestrel\n')
+  const none = await list()
+  assert.deepEqual([none.entries, none.tokens.map(t => t.name), parsed], [[], ['--color-paper'], []])
+  put('src/theme.css', ':root { --color-ink: #000000; }')
+  assert.deepEqual([(await list()).tokens.map(t => t.name), parsed], [['--color-ink'], []])
+  put('DESIGN.md', '## Components\n- **Button**: `@src/Button.tsx`\n')
+  assert.deepEqual((await list()).entries.map(e => e.uses), [['src/Page.tsx']])
+  assert.deepEqual(parsed.sort(), ['src/Button.tsx', 'src/Page.tsx'])
+  // Edits, a file moved behind a link and a deletion are each seen by the next list.
+  put('src/Other.tsx', "import { Button } from './Button'\n")
+  assert.deepEqual((await list()).entries[0].uses, ['src/Other.tsx', 'src/Page.tsx'])
+  assert.deepEqual(parsed, ['src/Other.tsx'])
+  renameSync(join(root, 'src/Other.tsx'), join(root, '../Other.tsx'))
+  if (process.platform !== 'win32') symlinkSync(join(root, '../Other.tsx'), join(root, 'src/Other.tsx'))
+  assert.deepEqual((await list()).entries[0].uses, ['src/Page.tsx'])
+  rmSync(join(root, 'src/Page.tsx'))
+  assert.deepEqual((await list()).entries[0].uses, [])
 })

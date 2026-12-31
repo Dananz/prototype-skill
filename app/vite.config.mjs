@@ -8,6 +8,10 @@ import { prototypeServer } from './server.mjs'
 import { resumeHmr } from './resume.mjs'
 import { reactSource, vueSource } from './source.mjs'
 import { inlineShellIcons, phosphorIcons } from './icons.mjs'
+import { registryData } from './registry-data.mjs'
+import { shellBundle } from './shell-bundle.mjs'
+import { preload } from './preload.mjs'
+import { sameSheet } from './same-sheet.mjs'
 import { projectCode } from './project-code.mjs'
 
 const session = JSON.parse(readFileSync(new URL('./session.json', import.meta.url), 'utf8'))
@@ -38,10 +42,16 @@ async function shareMode() {
   return sharePlugins({ scope, info, session, sharp: loadSharp(), appDir, projectRoot, outDir, report: join(dirname(file), 'report.json') })
 }
 
+// The dev server's own plugins.
+function pageServer() {
+  const resume = resumeHmr(appDir)
+  return [phosphorIcons(appDir), inlineShellIcons(appDir), shellBundle(appDir, resume.api.renew), registryData(appDir), sameSheet(), prototypeServer(session), resume, reactSource(), preload(resume.api)]
+}
+
 export default defineConfig(async ({ mode }) => ({
   // In a share the share plugins come before Tailwind's, which must see shell.css with its
   // sources narrowed to what is shared.
-  plugins: mode === 'share' ? [projectCode({ root: projectRoot, appDir }), framework, ...await shareMode(), tailwind()] : [projectCode({ root: projectRoot, appDir }), phosphorIcons(appDir), inlineShellIcons(appDir), framework, tailwind(), prototypeServer(session), resumeHmr(appDir), reactSource()],
+  plugins: mode === 'share' ? [projectCode({ root: projectRoot, appDir }), framework, ...await shareMode(), tailwind()] : [projectCode({ root: projectRoot, appDir }), framework, tailwind(), ...pageServer()],
   // An inline config stops Vite from loading the project's own PostCSS config from above.
   css: { postcss: {} },
   // A project file's own aliases (`@/lib/cn`) come from the tsconfig nearest to it. A project with its
@@ -64,7 +74,7 @@ export default defineConfig(async ({ mode }) => ({
     fs: {
       allow: [...new Set([session.project, real(session.project), projectRoot, real(projectRoot), join(homedir(), '.prototypes', '_cache')])],
       // Keep Vite's default exclusions, wakeup credentials, local rules and the briefs that quote them off static routes.
-      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.proto/inbox/listener.json*', '**/.proto/inbox/listeners/**', '**/.proto/rules/**', '**/.proto/decisions/**'],
+      deny: ['.env', '.env.*', '.npmrc', 'id_{rsa,dsa,ecdsa,ed25519}', '*.{crt,pem,key,p12,pfx,jks}', '**/.git/**', '**/.proto/inbox/**', '**/.proto/rules/**', '**/.proto/decisions/**', '**/.proto/*.json'],
     },
     // The server's own log and pid live in .proto/; changes there are not edits.
     watch: { ignored: ['**/.proto/**'] },

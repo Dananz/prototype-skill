@@ -68,7 +68,7 @@ export async function shareCommentsChecks({ app, openPage, fail, buildShare, too
     const { id } = await (await fetch(`${origin}/api/shares`, { method: 'POST', headers: A })).json()
     const meta = Buffer.from(JSON.stringify({ title: 'Comments smoke', session: 'smoke', projectLabel: 'smoke', lang: 'en', scope: { protos: [{ id: 'share-link', variants: ['B', 'C'] }], start: 'share-link/C' } })).toString('base64url')
     assert((await fetch(`${origin}/api/shares/${id}`, { method: 'PUT', headers: { ...A, 'x-share-meta': meta }, body: gzipSync(html) })).status === 200, 'publish failed')
-    const link = `${origin}/s/${id}/`
+    const link = `http://${id}.localhost:${port}/`
     const owned = async () => (await (await fetch(`${origin}/api/owner/comments`, { headers: A })).json()).comments
     const patch = (cid, body) => fetch(`${origin}/api/owner/comments/${cid}`, { method: 'PATCH', headers: { ...A, 'content-type': 'application/json' }, body: JSON.stringify(body) })
 

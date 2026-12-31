@@ -51,12 +51,8 @@ export async function favoritesChecks({ proto, app, local, openPage, fail }) {
     assert(await page.run(`[...document.querySelectorAll('[data-side] [data-act^="mv:favfx:"]')].map(b => b.dataset.act.split(':')[2]).join() === 'B,C,E'`), 'Favorites only should list B, C and E in the sidebar')
     assert(await page.run(`document.querySelector('[data-layers] [data-fav-toggle]').getAttribute('aria-pressed') === 'true'`), 'the toggle should read as on')
     // Reloaded before the dev server sees the write, the page would load the meta.ts from before it and
-    // miss the update that follows while it boots: wait until the page has the version with C.
-    await until(page, `(async () => {
-      const url = (await fetch('/src/registry.ts').then(r => r.text())).match(/\\/src\\/protos\\/favfx\\/meta\\.ts(\\?t=\\d+)?/)?.[0]
-      if (!url || !performance.getEntriesByType('resource').some(e => e.name.endsWith(url))) return false
-      return JSON.stringify(JSON.parse((await fetch(url).then(r => r.text())).match(/export default ([\\s\\S]*?);?\\s*(\\/\\/# sourceMappingURL|$)/)[1]).favorites) === '["B","C","E"]'
-    })()`, 'the page should load the meta.ts with C before the reload')
+    // miss the update that follows while it boots: wait until the server has the version with C.
+    await until(page, `fetch('/src/registry.ts').then(r => r.text()).then(s => s.replaceAll('\\\\', '').includes('"favorites":["B","C","E"]'))`, 'the dev server should have the meta.ts with C before the reload')
     await page.run(`location.reload()`)
     await wait(500)
     await until(page, `document.documentElement.dataset.ready === '1' && document.querySelectorAll('[data-layers] [data-act^="pv:favfx:"]').length === 3`, 'Favorites only should be remembered over a reload')

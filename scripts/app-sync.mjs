@@ -6,9 +6,9 @@
 // installs: the caller does what the result asks for.
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const SKILL = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -30,7 +30,7 @@ export const STACKS = {
 }
 
 // The files a running dev server holds in memory: a change to one takes a new server.
-export const RESTART_WORTHY = ['vite.config.mjs', 'server.mjs', 'source.mjs', 'icons.mjs', 'project-code.mjs', 'compress.mjs', 'assignment.mjs', 'listener.mjs', 'history.mjs', 'brief.mjs', 'rules.mjs', 'resume.mjs', 'skills.mjs', 'skill-catalog.json', 'skill-defaults.json']
+export const RESTART_WORTHY = ['vite.config.mjs', 'server.mjs', 'source.mjs', 'icons.mjs', 'registry-data.mjs', 'shell-bundle.mjs', 'preload.mjs', 'same-sheet.mjs', 'project-code.mjs', 'compress.mjs', 'assignment.mjs', 'listener.mjs', 'history.mjs', 'brief.mjs', 'rules.mjs', 'resume.mjs', 'skills.mjs', 'skill-catalog.json', 'skill-defaults.json']
 
 const readJson = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return fallback } }
 
@@ -140,27 +140,46 @@ export function syncApp(dir) {
   return { changed, deps, restartWorthy: changed.some(f => RESTART_WORTHY.includes(f)) }
 }
 
-/** Deterministic key for the session app's package.json dependencies (for node_modules cache). */
-function depsKey(dir) {
-  const pkg = readJson(join(dir, 'package.json'), null)
-  if (!pkg) return null
+/** Deterministic key for a session app's package.json dependencies (for node_modules cache). */
+function depsKey(pkg) {
   const norm = obj => Object.keys(obj || {}).sort().map(k => `${k}@${obj[k]}`).join(',')
   const raw = `${norm(pkg.dependencies)}|${norm(pkg.devDependencies)}`
   return createHash('sha256').update(raw).digest('hex').slice(0, 12)
 }
+const cacheRoot = () => join(homedir(), '.prototypes', '_cache')
+const isLink = path => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false
 
-// The only package pool this session can be linked to.
-export function sessionCache(dir) {
-  const key = depsKey(dir)
-  return key ? join(homedir(), '.prototypes', '_cache', `base-${key}`) : null
+/** Whether every package the app asks for is there. A link to a package that is gone doesn't count. */
+const complete = (nm, pkg) => existsSync(join(nm, 'vite', 'bin', 'vite.js')) &&
+  Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).every(name => existsSync(join(nm, name, 'package.json')))
+
+// The pool to link a new session to, built or still to be. A damaged one is never repaired in place:
+// sessions still run on what is left of it, so the next number takes over.
+function poolFor(pkg) {
+  for (let n = 1; ; n++) {
+    const pool = join(cacheRoot(), `base${n > 1 ? n : ''}-${depsKey(pkg)}`)
+    if (!existsSync(pool) || complete(join(pool, 'node_modules'), pkg)) return pool
+  }
 }
 
-/** Link top-level node_modules entries (excluding .vite) into `nm` in ~2 ms, giving each session its own .vite cache. */
+/** The package pool this session is linked to, or null when its packages are its own. */
+export function sessionCache(dir) {
+  try {
+    const root = realpathSync(cacheRoot()) + sep, vite = realpathSync(join(dir, 'node_modules', 'vite'))
+    return vite.startsWith(root) ? root + vite.slice(root.length).split(sep)[0] : null
+  } catch { return null }
+}
+
+/**
+ * Link top-level node_modules entries into `nm` in ~2 ms, giving each session its own .vite cache.
+ * Only packages: through a link to the pool's .pnpm or .bin, a `pnpm add` in one session prunes the
+ * packages of every other one.
+ */
 function linkModules(cacheNm, nm) {
   mkdirSync(nm, { recursive: true })
   const type = process.platform === 'win32' ? 'junction' : 'dir'
   for (const e of readdirSync(cacheNm, { withFileTypes: true })) {
-    if (e.name === '.vite' || e.name === '.modules.yaml') continue
+    if (e.name.startsWith('.')) continue
     const src = join(cacheNm, e.name), dst = join(nm, e.name)
     if (e.name.startsWith('@')) {
       mkdirSync(dst, { recursive: true })
@@ -172,47 +191,68 @@ function linkModules(cacheNm, nm) {
       symlinkSync(src, dst, st.isDirectory() || st.isSymbolicLink() ? type : 'file')
     }
   }
+  // For `npx vite` in the session's folder. A file of its own, never a link a package manager could write through.
+  mkdirSync(join(nm, '.bin'))
+  writeFileSync(join(nm, '.bin', 'vite'), '#!/bin/sh\nexec node "$(dirname "$0")/../vite/bin/vite.js" "$@"\n', { mode: 0o755 })
   return existsSync(join(nm, 'vite', 'bin', 'vite.js'))
 }
 
+// No package runs code of its own while it is installed: none of the kit's needs to.
 function runPackageInstall(dir) {
   const win = process.platform === 'win32'
   const pnpm = spawnSync(win ? 'where' : 'which', ['pnpm'], { stdio: 'ignore' }).status === 0
   const [bin, args] = pnpm
-    ? ['pnpm', ['install', '--ignore-workspace', '--prefer-offline', '--reporter=silent']]
-    : ['npm', ['install', '--no-audit', '--no-fund', '--loglevel=error']]
+    ? ['pnpm', ['install', '--ignore-workspace', '--ignore-scripts', '--ignore-pnpmfile', '--prefer-offline', '--reporter=silent']]
+    : ['npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error']]
   return spawnSync(bin, args, { cwd: dir, stdio: 'inherit', ...(win ? { shell: true } : {}) }).status === 0
+}
+
+// Installs in the session's own folder. Older versions linked .pnpm and .bin to the pool, and an
+// install would write through those links, so they go first, and vite's with them: an install cut
+// short then shows as one to do again. All come back if it fails: packages an agent added in such a
+// session are only reached through .pnpm.
+function installOwn(dir, nm) {
+  const shared = []
+  try {
+    for (const name of isLink(nm) ? [] : readdirSync(nm)) {
+      const path = join(nm, name)
+      if (!(name === 'vite' || name.startsWith('.')) || !isLink(path) || !readlinkSync(path).startsWith(cacheRoot() + sep)) continue
+      shared.push([path, readlinkSync(path)])
+      unlinkSync(path)
+    }
+    // pnpm's notes on a .pnpm that just went: with them it can ask before it installs, or do nothing.
+    if (shared.length) rmSync(join(nm, '.modules.yaml'), { force: true })
+  } catch { /* no node_modules yet, or a link that can't be removed */ }
+  if (runPackageInstall(dir)) return true
+  for (const [path, to] of shared) {
+    try { rmSync(path, { recursive: true, force: true }); symlinkSync(to, path, path.endsWith('.json') ? 'file' : 'junction') } catch { /* the next install makes its own */ }
+  }
+  return false
 }
 
 /** Installs the session's packages (instant cached top-level symlink pool when available, else pnpm/npm). */
 export function installApp(dir) {
-  const cacheBase = process.env.PROTO_NO_CACHE === '1' ? null : sessionCache(dir)
-  const cacheNm = cacheBase ? join(cacheBase, 'node_modules') : null
   const nm = join(dir, 'node_modules')
+  const pkg = readJson(join(dir, 'package.json'), null)
 
-  if (cacheNm && !existsSync(nm)) {
-    if (!existsSync(join(cacheNm, 'vite', 'bin', 'vite.js'))) {
+  if (pkg && process.env.PROTO_NO_CACHE !== '1' && !existsSync(nm)) {
+    const cacheBase = poolFor(pkg), cacheNm = join(cacheBase, 'node_modules')
+    if (!existsSync(cacheBase)) {
       // Populate shared base once in an isolated staging dir so concurrent callers never clash.
       const tmp = `${cacheBase}.${process.pid}.${randomBytes(4).toString('hex')}`
       try {
         mkdirSync(tmp, { recursive: true })
-        writeFileSync(join(tmp, 'package.json'), readFileSync(join(dir, 'package.json')))
-        if (runPackageInstall(tmp) && existsSync(join(tmp, 'node_modules', 'vite', 'bin', 'vite.js'))) {
-          mkdirSync(dirname(cacheBase), { recursive: true })
-          try { renameSync(tmp, cacheBase) } catch { rmSync(tmp, { recursive: true, force: true }) }
-        } else {
-          rmSync(tmp, { recursive: true, force: true })
-        }
-      } catch {
-        try { rmSync(tmp, { recursive: true, force: true }) } catch {}
-      }
+        writeFileSync(join(tmp, 'package.json'), JSON.stringify(pkg))
+        if (runPackageInstall(tmp) && complete(join(tmp, 'node_modules'), pkg)) renameSync(tmp, cacheBase)
+      } catch { /* no pool, or another caller's got there first */ }
+      try { rmSync(tmp, { recursive: true, force: true }) } catch {}
     }
-    if (existsSync(join(cacheNm, 'vite', 'bin', 'vite.js'))) {
+    if (complete(cacheNm, pkg)) {
       try {
         if (linkModules(cacheNm, nm)) return true
       } catch { /* fall through to normal install */ }
       try { rmSync(nm, { recursive: true, force: true }) } catch {}
     }
   }
-  return runPackageInstall(dir)
+  return installOwn(dir, nm)
 }

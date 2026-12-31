@@ -169,7 +169,7 @@ export async function commentOverlayChecks({ proto, app, openPage, fail }) {
     // ---- the same part, at every point, as a rule that makes the whole design hit-testable ----
     // q: how the design is drawn, in the artboard's frame or right on the page.
     const SAME = `
-      const url = performance.getEntriesByType('resource').map(e => e.name).find(u => /\\/shell\\/comments\\/dom\\.ts/.test(u))
+      const url = performance.getEntriesByType('resource').map(e => e.name).find(u => /\\/shell\\/comments\\/dom\\.ts/.test(u)) ?? '/shell/comments/dom.ts'
       const { seeThrough } = await import(url)
       const d = D(), root = d.getElementById('ov-stage')
       const sheet = (() => { const s = document.implementation.createHTMLDocument('').createElement('style'), el = d.importNode(s); el.textContent = '[data-mount] * { pointer-events: auto !important; }'; d.head.append(el); el.sheet.disabled = true; return el.sheet })()
