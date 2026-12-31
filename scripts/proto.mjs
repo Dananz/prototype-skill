@@ -1366,7 +1366,7 @@ function setWork(dir, t, ask) {
 // Each ask is about to change the variant: keep it as it is now first (app/history.mjs), so the
 // page can show it beside what the change made. Never in the way of the ask itself.
 function keepVersion(dir, t, texts, at) {
-  try { for (const text of texts) snapshot(dir, t.proto, t.variant, text, { at }) }
+  try { if (texts.length) snapshot(dir, t.proto, t.variant, texts, { at }) }
   catch (e) { console.error(`proto: couldn't keep ${t.proto}/${t.variant} as it was (${e.message}); the ask is noted`) }
 }
 
@@ -2387,6 +2387,41 @@ const FAILED = {
 }
 const secs = ms => `${(ms / 1000).toFixed(2)} s`
 const spanOf = c => c.to === undefined ? secs(c.at) : `${(c.at / 1000).toFixed(2)}–${secs(c.to)}`
+// One CLI call prints all its batches together. Snippets and full context must see the same
+// text. Key by the full path so a viewer's saved copy stays separate from the working file.
+const inboxSources = new Map(), useCounts = new Map()
+let sourceBudget = 2_000_000 // characters to retain, even if a component scan walks a large tree
+function inboxSource(file) {
+  if (inboxSources.has(file)) return inboxSources.get(file)
+  const source = { text: readFileSync(file, 'utf8') }
+  if (source.text.length <= sourceBudget) {
+    inboxSources.set(file, source)
+    sourceBudget -= source.text.length
+  }
+  return source
+}
+function inboxLines(file) {
+  const source = inboxSource(file)
+  return source.lines ??= source.text.split(/\r?\n/)
+}
+
+function componentUses(dir, slug, component) {
+  if (!component || !/^[A-Za-z_$][\w$]*$/.test(component)) return 0
+  const root = join(dir, 'src', 'protos', slug), key = `${root}/${component}`
+  if (useCounts.has(key)) return useCounts.get(key)
+  const re = new RegExp(`<${component}[\\s/>]`, 'g')
+  let count = 0
+  const walk = d => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const f = join(d, e.name)
+      if (e.isDirectory()) walk(f)
+      else if (/\.(tsx|jsx|vue)$/.test(e.name)) count += (inboxSource(f).text.match(re) || []).length
+    }
+  }
+  try { walk(root); useCounts.set(key, count) } catch { /* retry an incomplete scan on the next use */ }
+  return count
+}
+
 // The source around where a commented element is written (its src, `today/parts.tsx:30`), so a batch
 // can be acted on without opening each file first. Measured on a 12-comment batch: the comments
 // were done in 48 s, two of the tool calls in it only reading these lines.
@@ -2395,7 +2430,7 @@ function printSource(dir, src, base = join(dir, 'src', 'protos')) {
   const m = String(src).match(/^(.*):(\d+)$/)
   if (!m) return
   let lines
-  try { lines = readFileSync(join(base, m[1]), 'utf8').split(/\r?\n/) } catch { return }
+  try { lines = inboxLines(join(base, m[1])) } catch { return }
   const at = Number(m[2]), from = Math.max(1, at - SNIP), to = Math.min(lines.length, at + SNIP)
   const w = String(to).length
   for (let i = from; i <= to; i++) {
@@ -2415,12 +2450,7 @@ function printUses(dir, t, route) {
   console.log(`   used: ${uses.map(one).join(' <- ')}`)
   const slug = String(route || '').split('/')[0]
   for (const [index, u] of uses.entries()) {
-    let count = 0
-    if (u.component && /^[A-Za-z_$][\w$]*$/.test(u.component)) {
-      const re = new RegExp(`<${u.component}[\\s/>]`, 'g')
-      const walk = d => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(tsx|jsx|vue)$/.test(e.name)) count += (readFileSync(f, 'utf8').match(re) || []).length } }
-      try { walk(join(dir, 'src', 'protos', slug)) } catch { /* no such prototype */ }
-    }
+    const count = componentUses(dir, slug, u.component)
     if (count < 2 && u.key == null) continue
     const why = u.key != null ? `drawn in a loop${count > 1 ? `, and written in ${count} places` : ''}` : `used in ${count} places`
     console.log(`   shared: ${u.component} is ${why}; this comment is on the one at ${u.at}${u.key != null ? ` with key ${u.key}` : ''}${u.props ? `, passed ${u.props}` : ''}. Change that one use, not ${u.component} itself, unless the words say all of them.`)
@@ -2540,7 +2570,7 @@ function printBatchContext(dir, live) {
   // Also include direct local sibling imports (e.g. `./parts` -> `<slug>/parts.tsx`) once per batch.
   for (const rel of [...rels]) {
     let text
-    try { text = readFileSync(join(base, rel), 'utf8') } catch { continue }
+    try { text = inboxSource(join(base, rel)).text } catch { continue }
     const folder = dirname(rel)
     for (const m of text.matchAll(/from\s+['"]\.\/([\w-]+)(?:\.[a-z]+)?['"]/g)) {
       for (const ext of ['tsx', 'ts', 'vue', 'jsx', 'js']) {
@@ -2553,7 +2583,7 @@ function printBatchContext(dir, live) {
   const blocks = []
   for (const rel of rels) {
     let lines
-    try { lines = readFileSync(join(base, rel), 'utf8').split(/\r?\n/) } catch { continue }
+    try { lines = inboxLines(join(base, rel)) } catch { continue }
     if (lines.length > 160 || lines.length > budget) continue
     budget -= lines.length
     const w = String(lines.length).length
