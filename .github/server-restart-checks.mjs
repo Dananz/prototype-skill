@@ -82,6 +82,27 @@ test('two conversations starting the app at once share one server', () => fixtur
   assert.equal(session().pid, pid)
 }))
 
+test('a server that took the port another start wrote meanwhile is found there', () => fixture(async ({ app, call, ok, session }) => {
+  const moved = `
+import { readFileSync as read, writeFileSync as write } from 'node:fs'
+import { createServer as probe } from 'node:net'
+const s = JSON.parse(read('session.json', 'utf8')), free = probe()
+await new Promise(ok => free.listen(0, '127.0.0.1', ok))
+s.port = free.address().port
+await new Promise(ok => free.close(ok))
+write('session.json', JSON.stringify(s))
+await import('./real.js')
+`
+  const bin = join(app, 'node_modules', 'vite', 'bin')
+  writeFileSync(join(bin, 'real.js'), vite)
+  writeFileSync(join(bin, 'vite.js'), moved)
+  const r = await call('up')
+  ok(r)
+  const { pid, port } = session()
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/`)).json()).pid, pid)
+  assert.match(r.said, new RegExp(`127\\.0\\.0\\.1:${port}/`))
+}))
+
 test('a server that stops for another reason is still an error', () => fixture(async ({ app, call }) => {
   writeFileSync(join(app, 'node_modules', 'vite', 'bin', 'vite.js'), 'process.exit(1)')
   const r = await call('up')

@@ -134,6 +134,7 @@
 // Reply identity: --as claude|codex|agent, then PROTO_AGENT, then the detected agent (or agent).
 // Optional PROTO_AGENT_PID (or CLAUDE_PID) identifies the long-lived agent for comment recovery.
 
+import { waitForServer } from './server-ready.mjs'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { adoptListener, clearDeliveredError, listenerFile, listenerSids, listenerStatus, saveListener, reconcileListener, pendingListenerWork, wakes } from '../app/listener.mjs'
 import { selectSkill, skillCatalog } from '../app/skills.mjs'
@@ -412,16 +413,22 @@ async function serves(port, pid, ms = 2500) {
     return at === undefined || at === pid
   } catch { return false }
 }
+// The notes Vite's dev servers leave in the app's cache: pid and address.
+function serverNotes(dir) {
+  const notes = join(dir, 'node_modules', '.vite', 'lock')
+  return (existsSync(notes) ? readdirSync(notes) : []).map(f => readJson(join(notes, f), null)).filter(r => r?.command === 'dev')
+}
+const notedPort = note => Number(String(note?.urls?.local?.[0]).match(/:(\d+)/)?.[1]) || null
 // Vite runs one server per project, and leaves a note of which (its pid and address) in its cache. So
 // when a new one stops at once, the one it made way for is found there: busy for a moment, or started
 // by another `proto up` just before. Waits for it to answer; null when there is none.
 async function serverInCharge(dir, not) {
-  const notes = join(dir, 'node_modules', '.vite', 'lock'), until = Date.now() + 30_000
+  const until = Date.now() + 30_000
   let at = null
   do {
-    const held = (existsSync(notes) ? readdirSync(notes) : []).map(f => readJson(join(notes, f), null)).find(r => r?.command === 'dev' && r.pid !== not && alive(r.pid))
+    const held = serverNotes(dir).find(r => r.pid !== not && alive(r.pid))
     if (!held) return null
-    at = { pid: held.pid, port: Number(String(held.urls?.local?.[0]).match(/:(\d+)/)?.[1]) || null }
+    at = { pid: held.pid, port: notedPort(held) }
     if (at.port && await serves(at.port, at.pid, 1000)) return { ...at, live: true }
     await sleep(40)
   } while (Date.now() < until)
@@ -616,11 +623,17 @@ async function up() {
     const child = spawn(process.execPath, [`--max-old-space-size=${MAX_HEAP_MB}`, join(dir, 'node_modules', 'vite', 'bin', 'vite.js')], { cwd: dir, detached: true, windowsHide: true, stdio: ['ignore', log, log], env: { ...process.env, PROTO_SKILL: SKILL } })
     child.unref()
     s = patchSession(dir, { pid: child.pid })
-    for (let i = 0; i < 375 && alive(child.pid); i++) {
-      if (await serves(port, child.pid, 1000)) { isLive = true; break }
-      await sleep(40)
+    // The server reads its port from the session, where another `proto up` starting at the same moment
+    // can have written its own by then. So it is looked for where it says it is.
+    let at = port
+    isLive = await waitForServer(() => alive(child.pid), ms => {
+      at = notedPort(serverNotes(dir).find(r => r.pid === child.pid)) ?? port
+      return serves(at, child.pid, ms)
+    })
+    if (isLive) {
+      if (at !== port) s = patchSession(dir, { pid: child.pid, port: at })
+      break
     }
-    if (isLive) break
     const other = alive(child.pid) ? null : await serverInCharge(dir, child.pid)
     if (other?.port) {
       s = patchSession(dir, { pid: other.pid, port: other.port })

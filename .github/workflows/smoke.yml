@@ -63,7 +63,7 @@ jobs:
       - name: Share unit checks
         run: node --test .github/share-unit-checks.mjs .github/share-language-unit-checks.mjs .github/share-boundary-unit-checks.mjs
       - name: Dev server reconnect
-        run: node --test .github/resume-unit-checks.mjs .github/server-restart-checks.mjs
+        run: node --test .github/resume-unit-checks.mjs .github/server-restart-checks.mjs .github/server-ready-checks.mjs
       - name: Page load
         run: node --test .github/page-load-unit-checks.mjs
       - name: Stylesheet on save
