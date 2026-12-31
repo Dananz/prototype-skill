@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { projectFixture } from './project-checks.mjs'
@@ -90,6 +90,26 @@ test('owner comments get relevant rules once, with no automatic promotion of arb
   assert.equal(output.split(motion).length, 2)
   assert.doesNotMatch(output, /native sheet|change everything/)
   assert.doesNotMatch(run('rules', 'home/B'), /Add filters|Turn it blue|change everything/)
+}))
+
+test('a comment on a removed prototype or variant, or beside an unreadable meta.ts, hides no comment of the take', () => fixture(({ app, run }) => {
+  for (const slug of ['gone', 'broken']) run('add', slug, '--variants', 'A:One')
+  const meta = slug => join(app, 'src/protos', slug, 'meta.ts')
+  rmSync(dirname(meta('gone')), { recursive: true })
+  writeFileSync(meta('broken'), 'export default { "title": "Kes')
+  // Three batches in one take, the two that cannot be recorded first, and a letter home never had.
+  const batches = { a: ['gone/A'], b: ['broken/A', 'home/Z'], c: ['home/B'] }
+  for (const [id, routes] of Object.entries(batches)) {
+    const file = join(app, '.proto/inbox/new', id, 'batch.json')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ id, comments: routes.map((route, i) => ({ n: i + 1, route, text: `Comment on ${route}` })) }))
+  }
+  const output = run('inbox', '--ask')
+  for (const route of Object.values(batches).flat()) assert.ok(output.includes(`   Comment on ${route}\n`), route)
+  for (const route of ['gone/A', 'broken/A', 'home/Z']) assert.ok(output.includes(`ask not recorded: ${route}`), route)
+  assert.match(output, /asks recorded: home\/B \(1 ask/)
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(app, 'session.json'), 'utf8')).asks).filter(k => k !== 'home/B' && /gone|broken|Z/.test(k)), [])
+  for (const id of Object.keys(batches)) assert.match(output, new RegExp(`proto reply ${id} 1`))
 }))
 
 test('rules reject unknown targets, conflicting edits and accidental overwrites of custom Markdown', () => fixture(({ app, run, rejects }) => {
