@@ -12,7 +12,7 @@ concurrency:
 jobs:
   quick:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,6 +62,8 @@ jobs:
         run: node --test .github/share-unit-checks.mjs .github/share-language-unit-checks.mjs .github/share-boundary-unit-checks.mjs
       - name: Dev server reconnect
         run: node --test .github/resume-unit-checks.mjs
+      - name: Page load
+        run: node --test .github/page-load-unit-checks.mjs
       - name: Share sign-in and many-user checks
         run: node --test .github/share-signin-unit-checks.mjs .github/share-multiuser-unit-checks.mjs
       - name: Owner page (prtype.dev/me) checks

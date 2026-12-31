@@ -3306,11 +3306,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // scroll up, at the top, or a tap on the bar.
   // The stage's foot follows the comment bar, so a fold resizes the scroller and can clamp its
   // scroll; that move is the fold's, not the user's, and is not read as a scroll up.
-  let foldedAt = 0
+  let foldedAt = -Infinity
   const fold = (on: boolean) => { if (zone.hasAttribute('data-fold') !== on) foldedAt = performance.now(); zone.toggleAttribute('data-fold', on) }
   const scrolledTo = new WeakMap<Element, number>()
   // A zoom moves the scroll too (zoomTo), which is not the design being scrolled.
-  let zoomedAt = 0
+  let zoomedAt = -Infinity
   listen(document, 'scroll', e => {
     const el = e.target === document ? document.scrollingElement : e.target as Element
     if (!el || !layers.contains(el) || !phoneMq.matches || !commentHost() || zone.matches('[data-dock], [data-copy], [data-preview-drawer-open]')) return

@@ -30,6 +30,8 @@ const KEEP = 2000
 const MARGIN_MS = 3000
 // Written whole by a rename, which the watcher can report as a new file; neither adds a prototype.
 const REWRITTEN = /[/\\](session\.json|meta\.ts)$/
+// Read into registry.ts (registry-data.mjs), so a change to one is a change to that.
+const LISTED = /[/\\](meta\.ts|version\.json)$/
 // Compared with forward slashes: the module graph's paths and join's differ on Windows.
 const slash = p => p.replaceAll('\\', '/')
 
@@ -52,6 +54,7 @@ export function resumeHmr(dir) {
     for (const { file, type } of missed) {
       if (type === 'update' && file.endsWith('.html')) return false
       if (type !== 'delete') for (const m of graph.getModulesByFile(file) ?? []) mods.add(m)
+      if (LISTED.test(file)) for (const m of graph.getModulesByFile(structural[0]) ?? []) mods.add(m)
       if (type !== 'update' && !REWRITTEN.test(file)) added = true
       if (slash(file).startsWith(protos)) client.send({ type: 'custom', event: 'proto:edit', data: { path: slash(file).slice(slash(dir).length - 1) } })
     }
