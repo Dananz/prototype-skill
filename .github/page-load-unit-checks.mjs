@@ -1,13 +1,16 @@
 // What the dev server hands the browser when a prototype opens, without a browser or Vite.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { brotliDecompressSync } from 'node:zlib'
 import { compression, linkMap } from '../app/compress.mjs'
+import { preload } from '../app/preload.mjs'
 import { plainData, registryData } from '../app/registry-data.mjs'
+import { resumeHmr } from '../app/resume.mjs'
+import { shellBundle } from '../app/shell-bundle.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'proto-page-load-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -81,4 +84,103 @@ test('a meta.ts or version.json that changes is a change of registry.ts', () => 
   assert.deepEqual(hot('src/protos/a/meta.ts', [own]), [own, node])
   assert.deepEqual(hot('src/history/b/A/2/version.json'), [node])
   for (const file of ['src/protos/a/A.tsx', 'src/protos/a/deep/meta.ts', 'src/theme.css', 'meta.ts']) assert.equal(hot(file), undefined, file)
+})
+
+// ---- a page whose server changed while it loaded ----
+const handshake = plugin => {
+  let hello
+  plugin.configureServer({ ws: { on: (_, fn) => { hello = fn }, send() {} }, config: { logger: { warn() {} } }, environments: { client: { hot: { send() {} }, moduleGraph: { getModulesByFile: () => undefined } } } })
+  return data => { let answer; hello(data, { send: m => { answer = m.data } }); return answer }
+}
+const bootOf = plugin => plugin.transformIndexHtml()[0].children.match(/'(\w+)'/)[1]
+test('a page from another server, or from before the bundle was given up, loads again', () => {
+  const plugin = resumeHmr(root), hello = handshake(plugin), boot = bootOf(plugin)
+  assert.deepEqual(hello({ boot }), { boot, seq: 0 })
+  assert.deepEqual(hello({ boot: bootOf(resumeHmr(root)) }), { reload: true })
+  plugin.api.renew()
+  assert.deepEqual(hello({ boot }), { reload: true })
+  assert.deepEqual(hello({ boot: bootOf(plugin) }), { boot: bootOf(plugin), seq: 0 })
+})
+
+test('a shell that cannot be bundled is served as it is', async () => {
+  put('plain/shell/shell.ts', 'export const createShell = 1')
+  const app = realpathSync(join(root, 'plain')), plugin = shellBundle(app, () => assert.fail('nothing to give up'))
+  plugin.configureServer({ config: { root: app, mode: 'development' } })
+  const say = console.error, said = []
+  console.error = m => said.push(m)
+  try {
+    assert.equal(await plugin.load(join(app, 'shell', 'shell.ts')), null)
+    await plugin.transformIndexHtml()
+  } finally { console.error = say }
+  assert.match(said.join(), /^the shell is served file by file: /)
+  assert.equal(plugin.resolveId('./x.mjs', join(app, 'shell', 'shell.ts')), null)
+})
+
+// ---- what the page names up front ----
+const FILES = {
+  '/@vite/client': 'import "/@fs/env.mjs";', '/@fs/env.mjs': '',
+  '/src/main.ts': 'import { a } from "/shell/a.ts?t=5";import session from "/session.json?import";\nimport "/broken.ts";const later = () => import("/shell/panel.ts")',
+  '/shell/a.ts?t=5': 'import{b}from"/shell/b.mjs";export*from"/deps/react.js?v=1"', '/shell/b.mjs': 'import"/src/main.ts"', '/deps/react.js?v=1': '', '/session.json': '',
+  '/src/registry.ts': 'const files = {"./protos/home/A.tsx": () => import("/src/protos/home/A.tsx?t=9").then(m => m.default)}',
+  '/src/protos/home/A.tsx?t=9': 'import "/src/protos/home/parts.tsx";import{b}from"/shell/b.mjs"', '/src/protos/home/parts.tsx': '',
+}
+const page = async (originalUrl, api = {}, cold = []) => {
+  const plugin = preload({ now: () => 7, quiet: () => true, sent: (since, files = []) => `${since}:${[...files].sort()}`, ...api }), transformRequest = async url => { if (!(url in FILES)) throw new Error('500'); return { code: FILES[url] } }
+  plugin.configureServer({ environments: { client: { transformRequest, moduleGraph: { getModuleByUrl: async url => ({ file: url.split('?')[0], transformResult: url in FILES && !cold.includes(url) ? { code: FILES[url] } : null }) } } } })
+  const tags = await plugin.transformIndexHtml.handler('', { originalUrl })
+  return { hints: tags.filter(t => t.attrs?.rel === 'modulepreload').map(t => t.attrs.href).sort(), scripts: tags.filter(t => t.tag === 'script').map(t => t.children) }
+}
+const START = ['/@fs/env.mjs', '/@vite/client', '/deps/react.js?v=1', '/session.json?import', '/shell/a.ts?t=5', '/shell/b.mjs', '/src/main.ts']
+test('the page names what it loads at its start, at the addresses it will ask for', async () => {
+  assert.deepEqual(await page('/'), { hints: START, scripts: ['globalThis.__protoPage = 7:'] })
+})
+
+test('a page that starts is sent what changed since it was read', () => {
+  const plugin = resumeHmr(root), hello = handshake(plugin), boot = bootOf(plugin), registry = { isSelfAccepting: false }
+  const edit = file => plugin.hotUpdate.call({ environment: { name: 'client' } }, { type: 'update', file, modules: [registry] })
+  const reloaded = []
+  plugin.configureServer({ ws: { on: (_, fn) => { hello.now = data => { let answer; fn(data, { send: m => { answer = m.data } }); return answer } }, send() {} }, config: { logger: { warn() {} } }, environments: { client: { hot: { send() {} }, reloadModule: async m => { reloaded.push(m) }, moduleGraph: { getModulesByFile: f => f.endsWith('/registry.ts') ? [registry] : undefined } } } })
+  edit(join(root, 'src/protos/home/meta.ts'))
+  const sent = plugin.api.sent(plugin.api.now())
+  assert.deepEqual(hello.now({ boot, page: sent }), { boot, seq: 1 })
+  assert.equal(reloaded.length, 0)
+  edit(join(root, 'src/protos/away/meta.ts'))
+  assert.deepEqual(hello.now({ boot, page: sent }), { boot, seq: 2 })
+  assert.deepEqual(reloaded, [registry])
+})
+
+test('a file that came and went while a page loaded does not send it back', () => {
+  const plugin = resumeHmr(root), boot = bootOf(plugin), updated = [], module = (name, importers) => ({ name, importers: new Set(importers) })
+  const graph = { 'src/protos/home/A.tsx.tmp.1': module('gone', []), 'src/protos/home/A.tsx': module('design', ['registry']), 'src/main.ts': module('main', []) }
+  let hello
+  plugin.configureServer({ ws: { on: (_, fn) => { hello = data => { let answer; fn(data, { send: m => { answer = m.data } }); return answer } }, send() {} }, config: { logger: { warn() {} } }, environments: { client: { hot: { send() {} }, reloadModule: async m => { updated.push(m.name) }, moduleGraph: { getModulesByFile: f => { const m = graph[f.slice(root.replaceAll('\\', '/').length + 1)]; return m && [m] } } } } })
+  const page = plugin.api.sent(plugin.api.now())
+  for (const file of Object.keys(graph)) plugin.hotUpdate.call({ environment: { name: 'client' } }, { type: 'update', file: join(root, file), modules: [{}] })
+  assert.deepEqual(hello({ boot, page }), { boot, seq: 3 })
+  assert.deepEqual(updated, ['design', 'main'])
+})
+
+test('the design in the address comes along when it is compiled and nobody is editing it', async () => {
+  const design = ['/src/protos/home/A.tsx?t=9', '/src/protos/home/parts.tsx'], alone = { hints: START, scripts: ['globalThis.__protoPage = 7:'] }
+  for (const url of ['/home/A', '/home/A?dv=1', '/home/A/state']) assert.deepEqual(await page(url), { hints: [...START, ...design].sort(), scripts: ['globalThis.__protoPage = 7:/src/protos/home/A.tsx,/src/protos/home/parts.tsx'] })
+  assert.deepEqual(await page('/home/A', { quiet: () => false }), alone)
+  assert.deepEqual(await page('/home/A', {}, ['/src/protos/home/A.tsx?t=9']), alone)
+  for (const url of ['/home', '/home/B', '/other/A', '/home/a']) assert.deepEqual(await page(url), alone)
+})
+
+test('a page whose design changed on the way loads again, once', () => {
+  const plugin = resumeHmr(root), hello = handshake(plugin), boot = bootOf(plugin), files = new Set(['/app/src/protos/home/A.tsx'])
+  const edit = file => plugin.hotUpdate.call({ environment: { name: 'client' } }, { type: 'update', file, modules: [{}] })
+  const first = plugin.api.sent(plugin.api.now(), files)
+  assert.equal(plugin.api.quiet(files), true)
+  edit('/app/src/protos/other/A.tsx')
+  assert.deepEqual(hello({ boot, page: first }), { boot, seq: 1 })
+  edit('/app/src/protos/home/A.tsx')
+  assert.deepEqual(hello({ boot, page: first }), { reload: true })
+  // What it gets then is the design as it was read after the edit, and it isn't sent ahead again.
+  assert.equal(plugin.api.quiet(files), false)
+  assert.deepEqual(hello({ boot, page: plugin.api.sent(plugin.api.now(), files) }), { boot, seq: 2 })
+  // A page that knows its place gets the changes themselves, and one without a design just goes on.
+  assert.deepEqual(hello({ boot, seen: 2, page: first }), { boot, seq: 2 })
+  assert.deepEqual(hello({ boot }), { boot, seq: 2 })
 })

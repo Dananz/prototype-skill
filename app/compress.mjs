@@ -8,6 +8,8 @@ import { brotliCompress, constants, gzip } from 'node:zlib'
 const TEXT = /^(text\/|application\/(javascript|json)|image\/svg)/
 const MAP = '\n//# sourceMappingURL='
 const MIN = 1024, KEEP = 96 * 1024 * 1024
+// React and the shell's bundle: a little longer at it once, and a seventh less to send each time.
+const BIG = 200 * 1024
 
 /** A module's text with the map inlined at its end swapped for the map's address; anything else as it came. */
 export function linkMap(body, url) {
@@ -47,7 +49,7 @@ export function compression() {
         if (key) remember(key, out)
         send(out)
       }
-      if (enc === 'br') brotliCompress(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 4, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }, done)
+      if (enc === 'br') brotliCompress(data, { params: { [constants.BROTLI_PARAM_QUALITY]: data.length > BIG ? 9 : 4, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }, done)
       else gzip(data, { level: 6 }, done)
       return res
     }
