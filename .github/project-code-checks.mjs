@@ -11,7 +11,7 @@ import { sizes } from '@/lib/sizes'
 export function Select({ label, options }: { label: string; options: string[] }) {
   return <Base.Root defaultValue={options[0]}>
     <Base.Trigger aria-label={label} data-real className={\`h-11 rounded-control bg-storefront \${sizes.field}\`}><Base.Value /></Base.Trigger>
-    <Base.Portal><Base.Positioner><Base.Popup data-real-popup className="bg-paper p-[7px]">{options.map(o => <Base.Item key={o} value={o}><Base.ItemText>{o}</Base.ItemText></Base.Item>)}</Base.Popup></Base.Positioner></Base.Portal>
+    <Base.Portal><Base.Positioner><Base.Popup data-real-popup className="bg-paper p-8">{options.map(o => <Base.Item key={o} value={o}><Base.ItemText>{o}</Base.ItemText></Base.Item>)}</Base.Popup></Base.Positioner></Base.Portal>
   </Base.Root>
 }
 `
@@ -25,7 +25,12 @@ const LOOK = `(async () => {
   let p
   for (let i = 0; i < 40 && !(p = document.querySelector('[data-real-popup]')); i++) await wait(100)
   const copy = document.querySelector('[data-copied]')
-  return JSON.stringify({ trigger: [e.offsetWidth, g(e).backgroundColor, g(e).borderRadius, g(e).textTransform], popup: p && [g(p).paddingTop, g(p).backgroundColor, g(p).fontFamily], copy: copy && copy.offsetWidth, chrome: chrome && g(chrome).textTransform, body: [g(document.body).backgroundColor, g(document.body).fontFamily.includes('Google Sans')] })
+  const probe = document.createElement('div')
+  probe.className = 'p-8'
+  document.querySelector('#app').append(probe)
+  const spacing = [g(probe).paddingTop, g(e.closest('main.app')).paddingTop]
+  probe.remove()
+  return JSON.stringify({ spacing, trigger: [e.offsetWidth, g(e).backgroundColor, g(e).borderRadius, g(e).textTransform], popup: p && [g(p).paddingTop, g(p).backgroundColor, g(p).fontFamily], copy: copy && copy.offsetWidth, chrome: chrome && g(chrome).textTransform, body: [g(document.body).backgroundColor, g(document.body).fontFamily.includes('Google Sans')] })
 })()`
 
 export async function projectCodeChecks({ proto, app, project, local, fail, openPage }) {
@@ -37,7 +42,7 @@ export async function projectCodeChecks({ proto, app, project, local, fail, open
   put('storefront/src/lib/sizes.ts', 'export const sizes = { field: \'w-[213px]\' }\n')
   const select = put('storefront/src/ui/Select.tsx', SELECT)
   const nav = put('storefront/src/ui/SideNav.tsx', 'import Link from \'next/link\'\nexport function SideNav() { return <Link href="/">Home</Link> }\n')
-  put('storefront/src/index.css', '@import "tailwindcss";\n@theme { --color-storefront: #0f5e52; --color-paper: #f6f4ee; --radius-control: 10px; }\nbody { background: #221100; font-family: Georgia, serif; }\nbutton { text-transform: uppercase; }\n')
+  put('storefront/src/index.css', '@import "tailwindcss";\n@theme { --color-storefront: #0f5e52; --color-paper: #f6f4ee; --radius-control: 10px; --spacing-8: 7px; }\nbody { background: #221100; font-family: Georgia, serif; }\nbutton { text-transform: uppercase; }\n')
 
   const loads = f => fetch(`${local}__proto/loads?file=${encodeURIComponent(f)}`).then(r => r.json())
   const yes = await loads(select)
@@ -77,6 +82,7 @@ export default function A() { return <main className="app min-h-full p-8"><Selec
     const o = JSON.parse(got)
     assert(o.trigger?.join() === '213,rgb(15, 94, 82),10px,uppercase', `${where}: the real component has its look: ${got}`)
     assert(o.popup?.[0] === '7px' && o.popup[1] === 'rgb(246, 244, 238)' && o.popup[2].startsWith('Georgia'), `${where}: its popup, outside the design, has the look too: ${got}`)
+    assert(o.spacing.join() === '32px,7px', `${where}: p-8 keeps the page scale outside the design: ${got}`)
     assert(o.copy === 137, `${where}: a copy in the git-ignored folder has its classes: ${got}`)
     assert(o.body[1] && o.body[0] === 'rgba(0, 0, 0, 0)' && (!chrome || o.chrome === 'none'), `${where}: the page around it keeps its own look: ${got}`)
   }

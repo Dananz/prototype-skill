@@ -286,7 +286,10 @@ export function themeCss({ project, files, dir, cls, defaults }) {
   const imports = outside.map(f => /^(?:https?:)?\/\//.test(f) ? `@import url(${JSON.stringify(f)});` : `@import ${JSON.stringify(slash(relative(dir, f)))};`)
   const theme = [], inline = [], keep = [], base = [], names = new Set()
   const design = `:where(.${cls})`, popups = `:where(.${cls}, body:has(.${cls}) > :not(#app, [data-proto-ui], script, style))`
-  const shell = n => defaults.has(n) || /^--(?:proto|tw|desk|tree|pill|dock|stage|tip)(?:-|$)/.test(n)
+  // Tailwind derives p-8, h-8, etc. from --spacing without listing --spacing-8 in its theme.
+  // A numeric token would override that scale. Keep the product value on the design and its popups.
+  const spacing = n => /^--spacing-(\d+(?:\.\d+)?)$/.exec(n.replace(/_|\\\./g, '.'))?.[1]
+  const shell = n => defaults.has(n) || spacing(n) != null || /^--(?:proto|tw|desk|tree|pill|dock|stage|tip)(?:-|$)/.test(n)
   // A class keeps the layer it was in, so utilities still go over it; what goes in base is in that one.
   const unlayered = wrap => wrap.filter(w => !w.startsWith('@layer'))
   const wrapped = (text, wrap) => wrap.reduceRight((t, w) => `${w} {\n${t}\n}`, text)
@@ -365,6 +368,11 @@ export function themeCss({ project, files, dir, cls, defaults }) {
     if (ownLight.length) base.push(block(popups, ownLight))
     if (darkGlobal.length) keep.push(block('.dark', darkGlobal))
     if (darkOwn.length) base.push(block(`.dark ${popups}`, darkOwn))
+  }
+  // Register a non-inline default so utilities read the scoped variable even for @theme inline.
+  for (const name of names) {
+    const step = spacing(name)
+    if (step != null && !defaults.has(name)) theme.push(`  ${name}: calc(var(--spacing) * ${step});`)
   }
   const sources = [...list.map(s => slash(relative(root, s.file))), ...extraFiles]
   const css = [
