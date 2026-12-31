@@ -57,6 +57,23 @@ function unchanged(root, files, version, fingerprint) {
   } catch { return false }
 }
 
+// Every regular file without a link on its way, and its version. Like unchanged, only for comparing:
+// what is read is checked with safePath first.
+function versions(root, files) {
+  if (sep !== '/') return files.filter(f => safePath(root, f)).map(f => [f, stamp(join(root, f))])
+  const dirs = new Map(), out = []
+  for (const f of files) {
+    if (!clean(f)) continue
+    const path = root + '/' + f, dir = dirname(path)
+    try {
+      if (!dirs.has(dir)) dirs.set(dir, realpathSync(dir) === dir)
+      const s = dirs.get(dir) && lstatSync(path)
+      if (s && s.isFile()) out.push([f, versionOf(s)])
+    } catch { /* gone since git listed it */ }
+  }
+  return out
+}
+
 function walk(root, dir) {
   const out = []
   function visit(d) {
@@ -189,8 +206,8 @@ export function catalog(project, dir) {
     const fingerprint = () => [...tracked].map(f => !safePath(root, f, true) ? 'blocked' : stamp(join(root, f))).join('|')
     const hit = stamps.get(full ? 'detail' : 'inventory')
     if (hit && sep === '/' && unchanged(root, candidates, hit.version, fingerprint)) return hit.value
-    const src = candidates.filter(f => safePath(root, f))
-    const version = src.map(f => f + ':' + stamp(join(root, f))).join('\n') + fingerprint()
+    const src = versions(root, candidates)
+    const version = src.map(([f, v]) => f + ':' + v).join('\n') + fingerprint()
     const apps = cached(full ? 'full' : 'inventory', version, () => {
       tracked.clear()
       return appsOf(root).filter(app => !app || safePath(root, app + '/package.json')).map(app => ({
@@ -205,7 +222,9 @@ export function catalog(project, dir) {
         tsconfig: 'auto', alias: { '@project': [root] },
       })
       const edges = []
-      for (const f of src.filter(f => web.test(f))) {
+      // Imports only say where a listed component is used. With none listed no source is read.
+      const users = apps.some(a => a.entries.length) ? src.filter(([f]) => web.test(f) && safePath(root, f)) : []
+      for (const [f] of users) {
         const abs = join(root, f)
         const rows = cached(f, stamp(abs), () => imports(tools.parseSync, f, readFileSync(abs, 'utf8')))
         for (const row of rows) {

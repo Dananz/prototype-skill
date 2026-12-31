@@ -186,3 +186,41 @@ test('polls check sibling metadata once and notice a linked parent even with the
   assert.equal((await poll()).count, 1)
   assert.equal(failOnce, false)
 })
+
+test('reads no source until a component is listed, then finds where it is used', async t => {
+  const { root, app, put, ask } = fixture(t)
+  // Stands in for the session's Vite: reports each parse, and resolves an import to its .tsx file.
+  const lib = app + '/node_modules/', parsed = globalThis.kestrelParsed = []
+  t.after(() => { delete globalThis.kestrelParsed })
+  put(lib + 'vite/package.json', '{"main":"index.js"}')
+  put(lib + 'vite/index.js', '')
+  put(lib + 'rolldown/package.json', '{"exports":{".":"./index.js","./experimental":"./experimental.js"}}')
+  put(lib + 'rolldown/index.js', '')
+  put(lib + 'rolldown/experimental.js', `const { join } = require('node:path')
+exports.parseSync = (file, text) => {
+  globalThis.kestrelParsed.push(file)
+  const rows = [...text.matchAll(/import \\{ (\\w+) \\} from '([^']+)'/g)]
+  return { module: { staticImports: rows.map(m => ({ moduleRequest: { value: m[2] }, entries: [{ importName: { name: m[1] } }] })), staticExports: [], dynamicImports: [] } }
+}
+exports.ResolverFactory = class { sync(from, spec) { return { path: join(from, spec) + '.tsx' } } }`)
+  put('src/Page.tsx', "import { Button } from './Button'\n")
+  put('src/theme.css', ':root { --color-paper: #ffffff; }')
+  const list = async () => { parsed.length = 0; return (await ask({ op: 'list' }))[0] }
+  put('DESIGN.md', '# Kestrel\n')
+  const none = await list()
+  assert.deepEqual([none.entries, none.tokens.map(t => t.name), parsed], [[], ['--color-paper'], []])
+  put('src/theme.css', ':root { --color-ink: #000000; }')
+  assert.deepEqual([(await list()).tokens.map(t => t.name), parsed], [['--color-ink'], []])
+  put('DESIGN.md', '## Components\n- **Button**: `@src/Button.tsx`\n')
+  assert.deepEqual((await list()).entries.map(e => e.uses), [['src/Page.tsx']])
+  assert.deepEqual(parsed.sort(), ['src/Button.tsx', 'src/Page.tsx'])
+  // Edits, a file moved behind a link and a deletion are each seen by the next list.
+  put('src/Other.tsx', "import { Button } from './Button'\n")
+  assert.deepEqual((await list()).entries[0].uses, ['src/Other.tsx', 'src/Page.tsx'])
+  assert.deepEqual(parsed, ['src/Other.tsx'])
+  renameSync(join(root, 'src/Other.tsx'), join(root, '../Other.tsx'))
+  if (process.platform !== 'win32') symlinkSync(join(root, '../Other.tsx'), join(root, 'src/Other.tsx'))
+  assert.deepEqual((await list()).entries[0].uses, ['src/Page.tsx'])
+  rmSync(join(root, 'src/Page.tsx'))
+  assert.deepEqual((await list()).entries[0].uses, [])
+})
