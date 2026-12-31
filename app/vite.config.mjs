@@ -11,6 +11,7 @@ import { inlineShellIcons, phosphorIcons } from './icons.mjs'
 import { registryData } from './registry-data.mjs'
 import { shellBundle } from './shell-bundle.mjs'
 import { preload } from './preload.mjs'
+import { sameSheet } from './same-sheet.mjs'
 import { projectCode } from './project-code.mjs'
 
 const session = JSON.parse(readFileSync(new URL('./session.json', import.meta.url), 'utf8'))
@@ -44,7 +45,7 @@ async function shareMode() {
 // The dev server's own plugins.
 function pageServer() {
   const resume = resumeHmr(appDir)
-  return [phosphorIcons(appDir), inlineShellIcons(appDir), shellBundle(appDir, resume.api.renew), registryData(appDir), prototypeServer(session), resume, reactSource(), preload(resume.api)]
+  return [phosphorIcons(appDir), inlineShellIcons(appDir), shellBundle(appDir, resume.api.renew), registryData(appDir), sameSheet(), prototypeServer(session), resume, reactSource(), preload(resume.api)]
 }
 
 export default defineConfig(async ({ mode }) => ({
