@@ -1659,14 +1659,26 @@ async function ls() {
       .filter(([, m]) => m && (m.session === sid || ownerOf(m) === sid))
     return console.log(mine.map(([slug, m]) => `${slug}  ${m.title || slug}  ${Object.keys(m.variants || {}).length} variants${m.session !== sid ? '  (joined)' : ''}`).join('\n') || 'no prototypes from this conversation here')
   }
-  const rows = [], count = (dir, sid) => { const root = join(dir, 'src', 'protos'); return (existsSync(root) ? readdirSync(root) : []).filter(slug => { try { return readMeta(dir, slug)?.session === sid } catch { return false } }).length }
+  const rows = []
   for (const dir of index()) {
     const s = readSession(dir)
     if (!s || s.migratedTo) continue
     const days = ((Date.now() - lastEdit(dir)) / 864e5).toFixed(1), live = await running(s) ? 'running' : 'stopped'
     if (basename(dir) !== PROJECT_DIR) { rows.push(`${live}  ${s.name}  ${s.url || '-'}  last edit ${days}d ago${s.keep ? '  kept' : ''}\n  ${tilde(dir)}`); continue }
     rows.push(`project ${s.name}  ${s.url || '-'}  ${live}  last edit ${days}d ago`)
-    for (const [sid, e] of Object.entries(sessionsOf(dir))) { const n = count(dir, sid); rows.push(`  session ${sid}  ${e.name || '-'}  ${n} prototype${n === 1 ? '' : 's'}  seen ${String(e.seenAt || '').slice(0, 16).replace('T', ' ')}`) }
+    const sessions = sessionsOf(dir), root = join(dir, 'src', 'protos')
+    const counts = new Map(Object.keys(sessions).map(sid => [sid, 0]))
+    if (counts.size && existsSync(root)) {
+      for (const slug of readdirSync(root)) {
+        let sid
+        try { sid = readMeta(dir, slug)?.session } catch { continue }
+        if (counts.has(sid)) counts.set(sid, counts.get(sid) + 1)
+      }
+    }
+    for (const [sid, n] of counts) {
+      const e = sessions[sid]
+      rows.push(`  session ${sid}  ${e.name || '-'}  ${n} prototype${n === 1 ? '' : 's'}  seen ${String(e.seenAt || '').slice(0, 16).replace('T', ' ')}`)
+    }
     rows.push(`  ${tilde(dir)}`)
   }
   console.log(rows.join('\n') || 'no prototype apps')
