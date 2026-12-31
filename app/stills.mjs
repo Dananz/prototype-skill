@@ -114,6 +114,8 @@ export function stillKey(root, { route, w, h, theme }, onReuse) {
   return createHash('sha1').update(JSON.stringify([VERSION, route, w, h, theme, DPR, t])).digest('hex').slice(0, 20)
 }
 
+const NO_BROWSER = 'no Chrome, Chromium or Edge found'
+
 /**
  * root: the app's folder. origin(): where Chrome opens the page (the dev server's own address).
  * skill: the skill's folder, for its Chrome launcher (PROTO_SKILL); without one stills are unavailable
@@ -158,7 +160,8 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
   const has = hash => { try { statSync(files(hash).full); statSync(files(hash).thumb); return true } catch { return false } }
 
   async function launch() {
-    const { startChrome, stopChrome, waitReady } = await import(join(skill, 'scripts', 'chrome.mjs'))
+    if (!skill) throw new Error(NO_BROWSER) // one waiting when the browser turned out to be missing
+    const { chromePath, startChrome, stopChrome, waitReady } = await import(join(skill, 'scripts', 'chrome.mjs'))
     const build = async (ws, { shared, proc = null, touch = null }) => {
       let id = 0
       const wait = new Map()
@@ -258,6 +261,11 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
       }
     }
 
+    // startChrome ends the process when there is no browser, and here that is the dev server. From now on
+    // the page is told that stills are unavailable and takes them itself.
+    if (chromePath && !chromePath()) { skill = ''; throw new Error(NO_BROWSER) }
+    // The temp folder is the one of the agent run that started this server, and may have gone with that run.
+    mkdirSync(tmpdir(), { recursive: true })
     const profile = mkdtempSync(join(tmpdir(), 'proto-stills-'))
     // Its tabs all work at once: none is put in the background and slowed.
     const proc = startChrome([`--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'])
