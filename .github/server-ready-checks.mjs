@@ -28,3 +28,11 @@ test('a stalled status request consumes the remaining budget', { timeout: 2000 }
   assert.equal(live, false)
   assert.equal(probes, 1)
 })
+
+test('a server that accepts and stalls has 90 seconds to answer', async t => {
+  let now = 0, probes = 0
+  t.mock.method(performance, 'now', () => now)
+  const live = await waitForServer(() => true, async () => { now += 10_000; probes++; return false })
+  assert.equal(live, false)
+  assert.equal(probes, 9)
+})
