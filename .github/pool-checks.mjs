@@ -105,8 +105,8 @@ test('a healthy pool from an older version is used as it is, offline', t => {
 
 test('new packages in a session linked by an older version leave the pool alone', t => {
   const f = fixture(t, dir => {
-    assert.ok(!isLink(nm(dir, '.pnpm')) && !isLink(nm(dir, '.bin')))
-    rmSync(nm(dir, 'vite'), { force: true })
+    // Cut short here, the next proto up finds no vite and installs again.
+    for (const name of ['.bin', '.pnpm', '.modules.yaml', 'vite']) assert.equal(lstatSync(nm(dir, name), { throwIfNoEntry: false }), undefined)
     return packages(dir)
   })
   const pool = join(f.cache, 'base-0123456789ab'), a = f.app('a'), b = f.app('b')
@@ -115,6 +115,7 @@ test('new packages in a session linked by an older version leave the pool alone'
   legacyLink(pool, a)
   legacyLink(pool, b)
   put(nm(a, 'local/index.js'), 'custom')
+  put(nm(a, '.modules.yaml'), 'of the shared .pnpm')
   symlinkSync(join(f.cache, '..', 'elsewhere'), nm(a, '.vite'), 'junction')
   manifest(a, '8.4.6')
   assert.ok(installApp(a))
@@ -128,7 +129,7 @@ test('new packages in a session linked by an older version leave the pool alone'
 })
 
 test('an install that fails gives the session its links back', t => {
-  const f = fixture(t, () => false), pool = join(f.cache, 'base-0123456789ab'), a = f.app('a')
+  const f = fixture(t, dir => { put(nm(dir, '.pnpm/half'), ''); return false }), pool = join(f.cache, 'base-0123456789ab'), a = f.app('a')
   manifest(pool)
   packages(pool)
   legacyLink(pool, a)

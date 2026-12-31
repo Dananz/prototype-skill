@@ -206,20 +206,25 @@ function runPackageInstall(dir) {
 }
 
 // Installs in the session's own folder. Older versions linked .pnpm and .bin to the pool, and an
-// install would write through those links, so they go first. They come back if it fails: packages an
-// agent added in such a session are only reached through .pnpm.
+// install would write through those links, so they go first, and vite's with them: an install cut
+// short then shows as one to do again. All come back if it fails: packages an agent added in such a
+// session are only reached through .pnpm.
 function installOwn(dir, nm) {
   const shared = []
   try {
     for (const name of isLink(nm) ? [] : readdirSync(nm)) {
       const path = join(nm, name)
-      if (!name.startsWith('.') || !isLink(path) || !readlinkSync(path).startsWith(cacheRoot() + sep)) continue
+      if (!(name === 'vite' || name.startsWith('.')) || !isLink(path) || !readlinkSync(path).startsWith(cacheRoot() + sep)) continue
       shared.push([path, readlinkSync(path)])
       unlinkSync(path)
     }
+    // pnpm's notes on a .pnpm that just went: with them it can ask before it installs, or do nothing.
+    if (shared.length) rmSync(join(nm, '.modules.yaml'), { force: true })
   } catch { /* no node_modules yet, or a link that can't be removed */ }
   if (runPackageInstall(dir)) return true
-  for (const [path, to] of shared) try { symlinkSync(to, path, path.endsWith('.json') ? 'file' : 'junction') } catch { /* the install put its own there */ }
+  for (const [path, to] of shared) {
+    try { rmSync(path, { recursive: true, force: true }); symlinkSync(to, path, path.endsWith('.json') ? 'file' : 'junction') } catch { /* the next install makes its own */ }
+  }
   return false
 }
 
