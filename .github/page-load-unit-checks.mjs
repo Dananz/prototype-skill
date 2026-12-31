@@ -1,11 +1,13 @@
 // What the dev server hands the browser when a prototype opens, without a browser or Vite.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { brotliDecompressSync } from 'node:zlib'
 import { compression, linkMap } from '../app/compress.mjs'
+import { plainData, registryData } from '../app/registry-data.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'proto-page-load-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -34,4 +36,49 @@ test('the map stays out compressed or not, and only out of modules', async () =>
   assert.equal((await serve('/src/a.ts', 'text/javascript', body, '')).out, `${code}\n//# sourceMappingURL=/src/a.ts.map`)
   assert.equal((await serve('/a.html', 'text/html', body, '')).out, body)
   assert.equal((await serve('/__proto/x', 'text/javascript', body, '')).out, body)
+})
+
+// ---- meta.ts and version.json inside registry.ts ----
+const registry = readFileSync(new URL('../app/src/registry.ts', import.meta.url), 'utf8')
+test('plain data is read as the module would give it, anything else is left to the module', () => {
+  const plain = text => { const json = plainData(text); return json === null ? null : JSON.parse(json) }
+  assert.deepEqual(plain('// Prototype: Kestrel. Variant files are named by their letter; names live here.\nexport default {\n  "title": "Kestrel"\n}\n'), { title: 'Kestrel' })
+  assert.deepEqual(plain("import type { Meta } from '../../registry-core'\n\nexport default { \"title\": \"A; b\" };\n"), { title: 'A; b' })
+  for (const text of [
+    '', 'export default', 'export default { "title": "Hal', 'export default { title: "Kestrel" }', 'export default { "title": "Kestrel", }',
+    'export default { "title": "Kestrel" } satisfies Meta', 'const a = 1\nexport default { "title": "Kestrel" }', 'export default { "title": "Kestrel" }\nconsole.log(1)',
+    "import x from './x'\nexport default { \"title\": \"Kestrel\" }", '/* export default */ export default { "a": 1 }', 'export default { "__proto__": { "title": "x" } }',
+  ]) assert.equal(plainData(text), null, text)
+  assert.equal(plainData('{"n":1}', true), '{"n":1}')
+  assert.equal(plainData('{"n":', true), null)
+})
+
+test('registry.ts holds what the files say, in the order the glob lists them, and imports what it cannot read', () => {
+  const app = join(root, 'app'), meta = data => `export default ${JSON.stringify(data, null, 2)}\n`
+  put('app/src/protos/b/meta.ts', meta({ title: 'B', note: "$& `it's`" }))
+  put('app/src/protos/a-b/meta.ts', meta({ title: 'A-B' }))
+  put('app/src/protos/a/meta.ts', 'export default { title: `Half')
+  put('app/src/protos/a/parts.tsx', 'export const a = 1')
+  put('app/src/protos/.hidden/meta.ts', meta({ title: 'hidden' }))
+  put('app/src/protos/empty/A.tsx', '')
+  put('app/src/history/b/A/2/version.json', '{"n":2}')
+  put('app/src/history/b/A/1/version.json', '{"n":1')
+  const plugin = registryData(app), { code } = plugin.transform(registry, join(app, 'src', 'registry.ts'))
+  assert.match(code, /^import __data0 from "\.\/protos\/a\/meta\.ts";import __data1 from "\.\/history\/b\/A\/1\/version\.json";/)
+  const read = name => runInNewContext(`const __data0 = 'a', __data1 = 'one'; JSON.stringify(Object.entries(${code.match(new RegExp(`const ${name} = (\\{[\\s\\S]*?\\n\\})`))[1]}))`)
+  assert.deepEqual(JSON.parse(read('metas')), [['./protos/a-b/meta.ts', { title: 'A-B' }], ['./protos/a/meta.ts', 'a'], ['./protos/b/meta.ts', { title: 'B', note: "$& `it's`" }]])
+  assert.deepEqual(JSON.parse(read('versionMetas')), [['./history/b/A/1/version.json', 'one'], ['./history/b/A/2/version.json', { n: 2 }]])
+  // The designs, and every file that loads only when it is shown, stay Vite's.
+  assert.equal(code.match(/import\.meta\.glob/g).length, 3)
+  assert.equal(plugin.transform(registry, join(app, 'src', 'other.ts')), null)
+  assert.equal(plugin.transform('export const protos = []', join(app, 'src', 'registry.ts')), null)
+})
+
+test('a meta.ts or version.json that changes is a change of registry.ts', () => {
+  const app = join(root, 'app'), node = { id: 'registry' }, own = { id: 'meta' }
+  const ctx = { environment: { moduleGraph: { getModulesByFile: f => f.endsWith('/src/registry.ts') ? new Set([node]) : undefined } } }
+  const hot = (file, modules = []) => registryData(app).hotUpdate.call(ctx, { file: join(app, file), modules })
+  assert.deepEqual(hot('src/protos/a/meta.ts', [own]), [own, node])
+  assert.deepEqual(hot('src/history/b/A/2/version.json'), [node])
+  for (const file of ['src/protos/a/A.tsx', 'src/protos/a/deep/meta.ts', 'src/theme.css', 'meta.ts']) assert.equal(hot(file), undefined, file)
 })
