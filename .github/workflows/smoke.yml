@@ -52,6 +52,8 @@ jobs:
           node --test .github/skill-checks.mjs
       - name: Inbox broadcasts
         run: node --test .github/inbox-broadcast-checks.mjs
+      - name: Stars and gallery stills
+        run: node --test .github/star-stills-checks.mjs
       - name: Sketch mode
         run: node --test .github/sketch-checks.mjs
       - name: Agent compatibility

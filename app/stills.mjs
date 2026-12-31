@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 /** Bump when a capture would come out different for the same files: every still is taken again. */
 const VERSION = 1
@@ -70,13 +70,46 @@ async function downscaleInTab(run, b64, tw, th) {
 }
 
 // The newest change under a path (a folder is walked; a missing one is 0).
-function newest(path) {
+function newest(path, seen) {
   let st
   try { st = statSync(path) } catch { return 0 }
+  seen?.push([path, st.mtimeMs, st.ctimeMs, st.size, st.ino])
   if (!st.isDirectory()) return st.mtimeMs
   let t = st.mtimeMs
-  for (const name of readdirSync(path)) if (!name.startsWith('.')) t = Math.max(t, newest(join(path, name)))
+  for (const name of readdirSync(path)) if (!name.startsWith('.')) t = Math.max(t, newest(join(path, name), seen))
   return t
+}
+
+// A star (`favorites` in meta.ts) is drawn by the shell, never in a still, yet writing it makes the
+// folder newer. For a star written by this server (starred() below), keep the time from before it, for
+// as long as the folder is exactly as the star left it. Any other change to it gives its own time again.
+const stars = new Map()
+function timeOf(folder) {
+  const files = [], t = newest(folder, files), star = stars.get(folder)
+  return { files, t: star && star.files === JSON.stringify(files) ? star.t : t }
+}
+
+// Only code that names the marks can draw them: a variant that reads its meta.ts, the registry or the
+// server's files, itself or through a file it imports. Packages and the project's own code know nothing
+// of prototypes. A variant like that, or one that can't be followed, has its still taken again as before.
+const MARKS = /favorite|data-fav|\/meta\b|meta\.glob|src\/protos|__proto\/|\.prototypes|\bfrom\s*['"]\.{1,2}['"]|\bimport\(\s*[^'"\s]/i
+const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|html?)$/
+// The app's own helpers in src/ (scripts/app-sync.mjs), which know no marks. A <Slot> draws another prototype's variant, so it isn't one.
+const HELPER = /^(?:copy|fit|fonts|go|hints|images|motion|parallax|tweaks)\.ts$/
+function readsMarks(src, files) {
+  const todo = files.filter(f => CODE.test(f)), seen = new Set(todo)
+  for (const file of todo) {
+    const text = readFileSync(file, 'utf8')
+    if (MARKS.test(text)) return true
+    for (const [, , path] of text.matchAll(/(['"`])((?:\.{1,2}|\/src)\/[^'"`\n]*)\1/g)) {
+      const to = path.startsWith('/') ? join(src, '..', path.split('?')[0]) : join(dirname(file), path.split('?')[0])
+      const found = ['', '.tsx', '.ts', '.jsx', '.js', '.mjs', '.vue', '.svelte', '/index.tsx', '/index.ts', '/index.jsx', '/index.js'].map(e => to + e).find(f => { try { return statSync(f).isFile() } catch { return false } })
+      if (!found || !found.startsWith(src + sep)) return true
+      if (seen.has(found) || !CODE.test(found) || HELPER.test(relative(src, found))) continue
+      seen.add(found); todo.push(found)
+    }
+  }
+  return false
 }
 
 // Gallery cards arrive together. Each prototype and the files common to all of them have
@@ -87,7 +120,7 @@ const changed = (src, slug) => {
   const was = walked.get(`${src}|${slug}`)
   const at = Date.now()
   if (was && at >= was.at && at - was.at < TTL) return was.t
-  const t = newest(join(src, 'protos', slug))
+  const { t } = timeOf(join(src, 'protos', slug))
   walked.set(`${src}|${slug}`, { t, at })
   return t
 }
@@ -430,6 +463,23 @@ export function stillServer({ root, origin, skill = process.env.PROTO_SKILL, emi
   const drain = () => { while (!closed && running < TABS && queue.length) void work() }
 
   return {
+    /** Writes a star into a prototype's meta.ts (`write`), leaving its stills as they are when only the star changed. */
+    starred(slug, write) {
+      const folder = join(src, 'protos', slug), meta = join(folder, 'meta.ts')
+      const rest = files => JSON.stringify(files.filter(([f]) => f !== folder && f !== meta))
+      let was = null
+      try {
+        was = timeOf(folder)
+        if (readsMarks(src, was.files.map(([f]) => f).filter(f => f !== meta))) was = null
+      } catch { was = null }
+      write()
+      if (!was) return
+      try {
+        const files = []
+        newest(folder, files)
+        if (rest(files) === rest(was.files)) stars.set(folder, { t: was.t, files: JSON.stringify(files) })
+      } catch { /* unsure: the stills are taken again */ }
+    },
     /** A still now ({url, thumb, tw}), or once it's taken ({pending, hash}, then the page hears `proto:still`). */
     ask(data) {
       const { route, theme = 'light' } = data
