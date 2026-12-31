@@ -412,6 +412,21 @@ async function serves(port, pid, ms = 2500) {
     return at === undefined || at === pid
   } catch { return false }
 }
+// Vite runs one server per project, and leaves a note of which (its pid and address) in its cache. So
+// when a new one stops at once, the one it made way for is found there: busy for a moment, or started
+// by another `proto up` just before. Waits for it to answer; null when there is none.
+async function serverInCharge(dir, not) {
+  const notes = join(dir, 'node_modules', '.vite', 'lock'), until = Date.now() + 30_000
+  let at = null
+  do {
+    const held = (existsSync(notes) ? readdirSync(notes) : []).map(f => readJson(join(notes, f), null)).find(r => r?.command === 'dev' && r.pid !== not && alive(r.pid))
+    if (!held) return null
+    at = { pid: held.pid, port: Number(String(held.urls?.local?.[0]).match(/:(\d+)/)?.[1]) || null }
+    if (at.port && await serves(at.port, at.pid, 1000)) return { ...at, live: true }
+    await sleep(40)
+  } while (Date.now() < until)
+  return at
+}
 const running = async s => !!s?.port && alive(s.pid) && serves(s.port, s.pid)
 const portFree = port => new Promise(ok => {
   const srv = createServer().once('error', () => ok(false)).once('listening', () => srv.close(() => ok(true)))
@@ -605,6 +620,13 @@ async function up() {
       await sleep(40)
     }
     if (isLive) break
+    const other = alive(child.pid) ? null : await serverInCharge(dir, child.pid)
+    if (other?.port) {
+      s = patchSession(dir, { pid: other.pid, port: other.port })
+      if (!other.live) die('the dev server is running and does not answer. Run: proto stop, then proto up')
+      isLive = true
+      break
+    }
     if (alive(child.pid) || await portFree(port)) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
   }
   if (!isLive) die(`the dev server did not start; see ${tilde(join(dir, '.proto', 'dev.log'))}`)
