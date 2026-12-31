@@ -72,6 +72,9 @@ export function batchOwner(root, batch) {
 // Whom a batch wakes: its owner while it listens, else the listening conversation seen last.
 export function wakes(root, owner, live = liveSids(root)) {
   if (live.includes(owner ?? null)) return owner ?? null
+  // A live background waiter takes its own batches. Don't wake a different conversation as well.
+  const pid = owner && read(join(inboxOf(root), 'waiters', `${owner}.json`))?.pid
+  if (pid) try { process.kill(pid, 0); return owner } catch { /* the waiter ended */ }
   const seen = read(join(root, '.proto', 'sessions.json'), {})
   return [...live].sort((a, b) => String(seen[b]?.seenAt ?? '').localeCompare(String(seen[a]?.seenAt ?? '')))[0]
 }
@@ -193,12 +196,16 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
     const live = liveSids(root), routed = new Map(live.map(sid => [sid, []]))
     for (const id of ids) {
       const batch = read(join(inbox, 'new', id, 'batch.json'))
-      const to = wakes(root, batch?.owner ?? null, live)
-      if (to !== undefined) routed.get(to).push({ id, at: batch?.at })
+      if (!batch) continue // already taken, withdrawn, or still being copied
+      const to = wakes(root, batch.owner ?? null, live)
+      routed.get(to)?.push({ id, at: batch.at })
     }
-    for (const [sid, mine] of routed) {
+    for (const [sid, listed] of routed) {
       if (closed || now() < (nextTry.get(sid) ?? 0)) continue
       const p = paths(root, sid), config = read(p.config), receipts = read(p.receipts, {})
+      // Another delivery may have held us up while this owner stopped listening or took the batch.
+      if (!active(config) || config.hostEnabled === false) continue
+      const mine = listed.filter(({ id }) => existsSync(join(inbox, 'new', id, 'batch.json')))
       const pending = mine.filter(({ id }) => receipts[id] !== config.id)
       const outstanding = pending.length < mine.length
       // Receipt metadata and batch IDs are committed together. The file time covers old receipts.
@@ -232,10 +239,23 @@ export function commentListener(root, { retryMs = 5000, intervalMs = 1000, now =
     }
   }
   const flush = () => running || (running = deliver().catch(() => { for (const sid of listenerSids(root)) nextTry.set(sid, now() + retryMs) }).finally(() => { running = null }))
+  // Give simultaneous sends a turn before starting the webhook timeout. On a large project their
+  // status responses can otherwise block the event loop for the whole timeout. Never extend this
+  // window on another send. If a delivery is already in flight, scan again once it records receipts.
+  let queued
+  const wake = () => {
+    if (queued || closed) return
+    queued = setTimeout(async () => {
+      if (running) await running
+      queued = null
+      if (!closed) flush()
+    }, 8)
+  }
+  // The poll retries what failed, and finds batches another process stored.
   const timer = intervalMs > 0 ? setInterval(flush, intervalMs) : null
   timer?.unref()
   return {
-    flush, status: () => listenerStatus(root),
-    close() { closed = true; clearInterval(timer); controller?.abort() },
+    flush, wake, status: () => listenerStatus(root),
+    close() { closed = true; clearInterval(timer); clearTimeout(queued); controller?.abort() },
   }
 }

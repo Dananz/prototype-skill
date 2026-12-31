@@ -53,7 +53,7 @@ jobs:
       - name: Agent compatibility
         run: node --test .github/agent-checks.mjs .github/audio-unit-checks.mjs
       - name: Listener lifecycle
-        run: node --test .github/listener-lifecycle-checks.mjs
+        run: node --test .github/listener-lifecycle-checks.mjs .github/instant-wake-checks.mjs
       - name: Share unit checks
         run: node --test .github/share-unit-checks.mjs .github/share-language-unit-checks.mjs
       - name: Share sign-in and many-user checks

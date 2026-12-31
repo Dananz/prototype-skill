@@ -318,7 +318,17 @@ function moveDir(from, to) {
   for (let i = 0; ; i++) {
     try { return renameSync(from, to) } catch (e) {
       if (!BUSY.has(e.code)) throw e
-      if (i >= 40) { cpSync(from, to, { recursive: true }); rmSync(from, { recursive: true, force: true }); return }
+      if (i >= 40) {
+        // A waiter can see the destination while it is being copied. Publish batch.json last,
+        // after every attachment, so it can't take the folder out from under the copy.
+        const batch = join(from, 'batch.json')
+        if (existsSync(batch)) {
+          cpSync(from, to, { recursive: true, filter: path => path !== batch })
+          cpSync(batch, join(to, 'batch.json'))
+        } else cpSync(from, to, { recursive: true })
+        rmSync(from, { recursive: true, force: true })
+        return
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
     }
   }
@@ -1028,6 +1038,7 @@ export function prototypeServer(session) {
                 res.statusCode = status
                 res.setHeader('content-type', 'application/json')
                 res.end(JSON.stringify(body))
+                if (route === '/share/send' && body?.batch) listener.wake()
               }, e => fail(500, String(e?.message || e).slice(0, 300)))
               return
             }
@@ -1128,6 +1139,7 @@ export function prototypeServer(session) {
             const body = JSON.stringify(got ? { ...status(), sent: got.batch.id, moved: got.moved, results } : heard ? { ...status(), sent: heard.id } : took ? { ...status(), withdrawn: took } : status())
             res.setHeader('content-type', 'application/json')
             res.end(body)
+            if (got || heard) listener.wake()
             if (route === '/stop') setTimeout(() => stop('stopped from the page'), 100)
           } catch (e) { fail(500, String(e?.message || e).slice(0, 300)) }
         })
