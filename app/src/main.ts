@@ -50,7 +50,9 @@ if (import.meta.hot && shell) {
     for (const u of payload.updates) {
       shell.compiled(u.path)
       if (u.type !== 'js-update' || !refOfPath(u.path) || !shell.shows(u.path)) continue
-      const mod = await import(/* @vite-ignore */ `${u.acceptedPath}?t=${u.timestamp}`)
+      // The address Vite's client just loaded it from, whole: Vite adds `?import` to a bare path, and the
+      // browser would download and run the file a second time.
+      const mod = await import(/* @vite-ignore */ `${location.origin}${u.acceptedPath}?t=${u.timestamp}`)
       shell.replaceVariant(u.path, mod.default)
     }
   })
