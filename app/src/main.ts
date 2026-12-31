@@ -45,12 +45,20 @@ if (import.meta.hot && shell) {
   // A variant whose component got a new name (the placeholder's `Variant` becoming
   // `SplitMedia`) is a different component to React Fast Refresh, so nothing on screen
   // would redraw. Hand the shell the fresh module; it remounts only in that case.
-  import.meta.hot.on('vite:beforeUpdate', () => shell.updating())
+  import.meta.hot.on('vite:beforeUpdate', payload => {
+    shell.updating()
+    // Which stylesheet this page has goes in the address Vite's client is about to load it from: when a
+    // save left the sheet as it was, the answer is an empty module (same-sheet.mjs).
+    const { __protoSheet: have } = globalThis as { __protoSheet?: string }
+    if (have) for (const u of payload.updates) if (u.path === '/shell/shell.css') Object.assign(u, { timestamp: `${u.timestamp}&have=${have}` })
+  })
   import.meta.hot.on('vite:afterUpdate', async payload => {
     for (const u of payload.updates) {
       shell.compiled(u.path)
       if (u.type !== 'js-update' || !refOfPath(u.path) || !shell.shows(u.path)) continue
-      const mod = await import(/* @vite-ignore */ `${u.acceptedPath}?t=${u.timestamp}`)
+      // The address Vite's client just loaded it from, whole: Vite adds `?import` to a bare path, and the
+      // browser would download and run the file a second time.
+      const mod = await import(/* @vite-ignore */ `${location.origin}${u.acceptedPath}?t=${u.timestamp}`)
       shell.replaceVariant(u.path, mod.default)
     }
   })
