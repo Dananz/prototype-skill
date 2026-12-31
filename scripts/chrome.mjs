@@ -150,12 +150,20 @@ const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
 // Signal 0 only asks whether the process still runs; on Windows libuv checks its exit code.
 const alive = pid => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 
+class ChromeDisconnected extends Error {
+  constructor() { super('Chrome connection closed') }
+}
+
 // The page marks <html data-ready="1"> once the shell has drawn. Mid-navigation documentElement can be
-// null and a page error is only "not yet", so the check never throws. `evaluate` runs an expression in
+// null and a page error is only "not yet". A lost connection is final. `evaluate` runs an expression in
 // the page and resolves to its value. False if the page wasn't ready within tries × every ms.
 export async function waitReady(evaluate, { tries = 700, every = 15 } = {}) {
   for (let i = 0; i < tries; i++) {
-    if (await Promise.resolve().then(() => evaluate('document.documentElement?.dataset.ready === "1"')).catch(() => false)) return true
+    try {
+      if (await evaluate('document.documentElement?.dataset.ready === "1"')) return true
+    } catch (e) {
+      if (e instanceof ChromeDisconnected) throw e
+    }
     await new Promise(r => setTimeout(r, every))
   }
   return false
@@ -204,7 +212,7 @@ function tryOpenWs(wsUrl, timeoutMs = 400) {
     const ws = new WebSocket(wsUrl)
     const t = setTimeout(() => { try { ws.close() } catch {}; fail(new Error('ws timeout')) }, timeoutMs)
     ws.onopen = () => { clearTimeout(t); ok(ws) }
-    ws.onerror = () => { clearTimeout(t); fail(new Error('ws error')) }
+    ws.onclose = ws.onerror = () => { clearTimeout(t); fail(new ChromeDisconnected()) }
   })
 }
 
@@ -227,19 +235,26 @@ export async function connectChrome(sessionDir, { prefix = 'proto-chrome-', extr
         for (const fn of listeners) fn(msg)
       }
     }
+    let closed = false
     const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
+      if (closed || ws.readyState !== WebSocket.OPEN) return fail(new ChromeDisconnected())
       const id = ++nextId
       pending.set(id, { ok, fail })
-      ws.send(JSON.stringify({ id, method, params, sessionId }))
+      try { ws.send(JSON.stringify({ id, method, params, sessionId })) }
+      catch (e) { pending.delete(id); fail(e) }
     })
     const onEvent = fn => { listeners.add(fn); return () => listeners.delete(fn) }
-    let closed = false
     const close = () => {
       if (closed) return
       closed = true
+      // No reply can arrive now. Wake every tab, including callers waiting to clean up.
+      for (const { fail } of pending.values()) fail(new ChromeDisconnected())
+      pending.clear()
+      listeners.clear()
       try { ws.close() } catch {}
       onClose()
     }
+    ws.onclose = ws.onerror = close
     return { ws, send, onEvent, close }
   }
 

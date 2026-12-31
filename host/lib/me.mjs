@@ -53,8 +53,7 @@ const signOutCookie = url => { const mc = meCookie(url); return cookie(mc.name, 
 
 /** Every route under /me on the host's own name. */
 export async function meFace(req, env, url, path, { pathsOnly = false } = {}) {
-  // A host that serves every share under its own name (path mode off this Mac) would put other
-  // people's pages on /me's origin, where they could act as its signed-in owner: /me stays shut there.
+  // Path-only hosts publish previews and leave the web owner page on the isolated host.
   if (pathsOnly) return path.startsWith('/me/api/') ? fail(404, 'No such route.') : shell({ title: 'Not on this host', body: quiet('Your links live on prtype.dev', 'This host has no owner page.') }, 404)
   // The cookie is set on BASE; the other loopback name goes there.
   if (url.host.toLowerCase() !== env.BASE.toLowerCase() && (req.method === 'GET' || req.method === 'HEAD')) return redirect(`${url.protocol}//${env.BASE}${url.pathname}${url.search}`)

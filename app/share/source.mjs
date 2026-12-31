@@ -4,9 +4,10 @@
 // page. Pictures aren't repeated: the page holds each as a data URL, and the block names them by the
 // hash of that data URL. checkSource is what a fork trusts: the page may come from anyone.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, extname, join, relative } from 'node:path'
 import { ShareError, sharedLevels, trimMeta } from './scope.mjs'
+import { localPath, within } from './paths.mjs'
 
 export const SOURCE_ID = 'proto-source'
 const SOURCE_VERSION = 1
@@ -21,7 +22,7 @@ const PICTURE = /\.(?:png|jpe?g|webp|avif|gif)$/i
 const CSS_URL = /url\(\s*["']?(\.{1,2}\/[^"')]+)/g
 const IMPORT_RE = /(?:\bfrom|\bimport)\s*\(?\s*(['"])([^'"\n]+)\1/g
 const RESOLVE = ['', '.tsx', '.ts', '.jsx', '.js', '.mjs', '.vue', '.svelte', '.css', '/index.tsx', '/index.ts', '/index.jsx', '/index.js']
-const isFile = f => { try { return statSync(f).isFile() } catch { return false } }
+const isFile = (root, f) => within(root, f) && localPath(root, f, { missing: true })?.isFile()
 const packageOf = spec => (spec.startsWith('@') ? spec.split('/').slice(0, 2) : spec.split('/').slice(0, 1)).join('/')
 
 /**
@@ -32,15 +33,15 @@ const packageOf = spec => (spec.startsWith('@') ? spec.split('/').slice(0, 2) : 
 export function sourceFiles(entries, srcDir) {
   const seen = new Set(), bare = new Set(), project = new Set()
   const visit = file => {
-    if (seen.has(file) || relative(srcDir, file).startsWith('..')) return
+    if (seen.has(file) || !isFile(srcDir, file)) return
     seen.add(file)
     if (!TEXT.test(file) || file.endsWith('.json')) return
     const code = readFileSync(file, 'utf8')
     // A stylesheet reaches its pictures by url(), which no import names.
-    if (file.endsWith('.css')) for (const m of code.matchAll(CSS_URL)) { const hit = join(dirname(file), m[1].split(/[?#]/)[0]); if (isFile(hit)) visit(hit) }
+    if (file.endsWith('.css')) for (const m of code.matchAll(CSS_URL)) { const hit = join(dirname(file), m[1].split(/[?#]/)[0]); if (isFile(srcDir, hit)) visit(hit) }
     for (const m of code.matchAll(IMPORT_RE)) {
       const spec = m[2].split('?')[0]
-      if (spec.startsWith('.')) { const hit = RESOLVE.map(x => join(dirname(file), spec) + x).find(isFile); if (hit) visit(hit) }
+      if (spec.startsWith('.')) { const hit = RESOLVE.map(x => join(dirname(file), spec) + x).find(f => isFile(srcDir, f)); if (hit) visit(hit) }
       else if (spec.startsWith('@project/')) project.add(spec)
       else if (!spec.startsWith('/') && !spec.startsWith('virtual:') && !spec.includes(':')) bare.add(packageOf(spec))
     }
@@ -60,29 +61,39 @@ const dataUrl = (bytes, mime) => `data:${mime};base64,${bytes.toString('base64')
  */
 export function buildSource({ root, session, scope, info, metaOf, designs = [], entries, assets = [], made = new Map() }) {
   const srcDir = join(root, 'src'), protosDir = join(srcDir, 'protos')
+  localPath(root, srcDir)
+  localPath(root, protosDir)
+  const read = (file, encoding) => {
+    if (!localPath(root, file).isFile()) throw new ShareError('A share source is not a regular file.')
+    return readFileSync(file, encoding)
+  }
   const { text, pictures, packages, projectImports } = sourceFiles(entries, srcDir)
   const shared = new Set(scope.protos.map(p => p.id))
   const protos = scope.protos.map(p => {
-    const meta = metaOf(readFileSync(join(protosDir, p.id, 'meta.ts'), 'utf8'))
+    const meta = metaOf(read(join(protosDir, p.id, 'meta.ts'), 'utf8'))
     return { id: p.id, meta: { ...trimMeta(meta, p.variants, shared), ...(typeof meta.theme === 'string' ? { theme: meta.theme } : {}), ...(meta.forkedFrom ? { forkedFrom: meta.forkedFrom } : {}) } }
   })
-  const files = Object.fromEntries(text.map(f => [slash(relative(srcDir, f)), readFileSync(f, 'utf8')]))
+  const files = Object.fromEntries(text.map(f => [slash(relative(srcDir, f)), read(f, 'utf8')]))
   // Written by hand, in the code, and by name in image(): each picture a fork has to put back.
   const named = new Set(assets)
   const assetsDir = join(srcDir, 'assets')
-  for (const code of Object.values(files)) for (const m of code.matchAll(/\bassets\/([\w./-]+\.(?:png|jpe?g|webp|avif|gif))/gi)) { const f = join(assetsDir, m[1]); if (existsSync(f)) named.add(f) }
+  const hasAssets = localPath(root, assetsDir, { missing: true })?.isDirectory()
+  for (const code of Object.values(files)) for (const m of code.matchAll(/\bassets\/([\w./-]+\.(?:png|jpe?g|webp|avif|gif))/gi)) { const f = join(assetsDir, m[1]); if (hasAssets && isFile(assetsDir, f)) named.add(f) }
   const hashes = file => {
+    if (!within(srcDir, file)) throw new ShareError('A share picture leaves the source folder.')
     const mime = MIME[extname(file).toLowerCase()]
     if (!mime) return []
-    const raw = sha(dataUrl(readFileSync(file), mime))
+    const raw = sha(dataUrl(read(file), mime))
     return made.has(file) ? [raw, sha(made.get(file))] : [raw]
   }
   const pictureRows = [...named, ...pictures].map(f => ({ path: slash(relative(srcDir, f)), hashes: hashes(f) })).filter(r => r.hashes.length)
   let pkg = {}
-  try { pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) } catch { /* none */ }
+  const manifest = join(root, 'package.json')
+  if (isFile(root, manifest)) pkg = JSON.parse(read(manifest, 'utf8'))
   const versions = Object.fromEntries(packages.flatMap(n => { const v = pkg.dependencies?.[n] ?? pkg.devDependencies?.[n]; return v ? [[n, v]] : [] }))
   let theme = ''
-  try { theme = readFileSync(join(srcDir, 'theme.css'), 'utf8') } catch { /* none */ }
+  const themeFile = join(srcDir, 'theme.css')
+  if (isFile(root, themeFile)) theme = read(themeFile, 'utf8')
   return {
     v: SOURCE_VERSION, stack: session.stack, title: info.title || '', owner: info.owner || '', version: info.version || 1, lang: session.lang ?? 'en',
     theme, protos, files, designs, assets: pictureRows, packages: versions, projectImports,
@@ -97,7 +108,7 @@ export function sourceTag(source) {
 
 /** The block in a page, parsed and not yet checked; null when the page carries none. */
 export function readSource(html) {
-  const at = html.indexOf(`id="${SOURCE_ID}">`)
+  const at = html.lastIndexOf(`id="${SOURCE_ID}">`)
   if (at < 0) return null
   const from = at + SOURCE_ID.length + 6
   const end = html.indexOf('</script>', from)
@@ -132,8 +143,9 @@ export function checkSource(raw) {
   if (raw.v !== SOURCE_VERSION) no(`it is source version ${raw.v}, and this skill reads ${SOURCE_VERSION}: update the skill`)
   if (typeof raw.stack !== 'string') no('it names no stack')
   if (!Array.isArray(raw.protos) || !raw.protos.length) no('it holds no prototypes')
+  if (raw.protos.length > MAX_FILES) no('it holds too many prototypes')
   const protos = raw.protos.map(p => {
-    if (!p || !SLUG.test(p.id ?? '')) no(`"${p?.id}" is not a prototype's name`)
+    if (typeof p?.id !== 'string' || !SLUG.test(p.id)) no('it has an invalid prototype name')
     const { levels, ...meta } = p.meta && typeof p.meta === 'object' ? p.meta : {}
     const variants = Object.fromEntries(Object.entries(meta.variants || {}).filter(([k, v]) => LETTER.test(k) && typeof v === 'string'))
     if (!Object.keys(variants).length) no(`${p.id} has no variants`)
@@ -141,26 +153,28 @@ export function checkSource(raw) {
   })
   const entries = Object.entries(raw.files && typeof raw.files === 'object' ? raw.files : {})
   if (entries.length > MAX_FILES) no(`it holds ${entries.length} files`)
-  let size = 0
+  let size = typeof raw.theme === 'string' ? Buffer.byteLength(raw.theme) : 0
   for (const [path, text] of entries) {
     if (!safePath(path) || !TEXT.test(path)) no(`"${path}" is not a place a fork may write`)
     if (/\/(?:meta|design)\.ts$/.test(path)) no(`"${path}" is written by the fork itself`)
     if (typeof text !== 'string') no(`"${path}" is not text`)
-    size += text.length
+    size += Buffer.byteLength(text)
   }
   if (size > MAX_TEXT) no('its code is over 32 MiB')
+  const variantFiles = new Set(entries.map(([path]) => path.slice(0, path.indexOf('.', path.lastIndexOf('/') + 1))))
   for (const p of protos) for (const letter of Object.keys(p.meta.variants)) {
-    if (!entries.some(([path]) => path.startsWith(`protos/${p.id}/${letter}.`))) no(`${p.id} has no file for its variant ${letter}`)
+    if (!variantFiles.has(`protos/${p.id}/${letter}`)) no(`${p.id} has no file for its variant ${letter}`)
   }
   const assets = (Array.isArray(raw.assets) ? raw.assets : []).filter(a => a && typeof a.path === 'string' && Array.isArray(a.hashes))
+  if (assets.length > MAX_FILES) no(`it holds ${assets.length} pictures`)
   for (const a of assets) if (!assetPath(a.path)) no(`"${a.path}" is not a picture a fork may write`)
   const packages = raw.packages && typeof raw.packages === 'object' ? raw.packages : {}
   for (const [n, v] of Object.entries(packages)) {
     if (!PACKAGE.test(n) || typeof v !== 'string' || !VERSION.test(v)) no(`the package ${n}@${v} isn't a plain name and version`)
   }
-  const designs = (Array.isArray(raw.designs) ? raw.designs : []).filter(d => d && SLUG.test(d.id ?? '') && Array.isArray(d.flows))
+  const designs = (Array.isArray(raw.designs) ? raw.designs : []).filter(d => typeof d?.id === 'string' && SLUG.test(d.id) && Array.isArray(d.flows))
   return {
-    v: raw.v, stack: raw.stack, title: String(raw.title ?? ''), owner: String(raw.owner ?? ''), version: Number(raw.version) || 1, lang: raw.lang === 'he' ? 'he' : 'en',
+    v: raw.v, stack: raw.stack, title: typeof raw.title === 'string' ? raw.title : '', owner: typeof raw.owner === 'string' ? raw.owner : '', version: Number.isFinite(raw.version) ? raw.version : 1, lang: raw.lang === 'he' ? 'he' : 'en',
     theme: typeof raw.theme === 'string' ? raw.theme : '', protos, files: Object.fromEntries(entries), designs, assets, packages,
     projectImports: (Array.isArray(raw.projectImports) ? raw.projectImports : []).filter(x => typeof x === 'string'),
   }
@@ -170,13 +184,22 @@ const DATA_URL = /data:(image\/(?:png|jpeg|webp|avif|gif));base64,[A-Za-z0-9+/=]
 
 /** The pictures of a block out of its page: path -> { bytes, ext }, and the paths not found there. */
 export function picturesIn(html, assets) {
+  if (!assets.length) return { found: new Map(), missing: [] }
+  const wanted = new Set(assets.flatMap(a => a.hashes))
   const byHash = new Map()
-  for (const m of html.matchAll(DATA_URL)) byHash.set(sha(m[0]), m)
-  const found = new Map(), missing = []
+  for (const m of html.matchAll(DATA_URL)) {
+    const hash = sha(m[0])
+    if (wanted.has(hash)) byHash.set(hash, m)
+  }
+  const found = new Map(), missing = [], decoded = new Map()
   for (const a of assets) {
-    const m = a.hashes.map(h => byHash.get(h)).find(Boolean)
-    if (!m) { missing.push(a.path); continue }
-    found.set(a.path, { bytes: Buffer.from(m[0].slice(m[0].indexOf(',') + 1), 'base64'), ext: EXT_OF[m[1]] })
+    const hash = a.hashes.find(h => byHash.has(h))
+    if (!hash) { missing.push(a.path); continue }
+    if (!decoded.has(hash)) {
+      const [url, mime] = byHash.get(hash)
+      decoded.set(hash, { bytes: Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'), ext: EXT_OF[mime] })
+    }
+    found.set(a.path, decoded.get(hash))
   }
   return { found, missing }
 }

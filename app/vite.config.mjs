@@ -64,7 +64,7 @@ export default defineConfig(async ({ mode }) => ({
     fs: {
       allow: [...new Set([session.project, real(session.project), projectRoot, real(projectRoot), join(homedir(), '.prototypes', '_cache')])],
       // Keep Vite's default exclusions, wakeup credentials, local rules and the briefs that quote them off static routes.
-      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.proto/inbox/listener.json*', '**/.proto/inbox/listeners/**', '**/.proto/rules/**', '**/.proto/decisions/**'],
+      deny: ['.env', '.env.*', '.npmrc', 'id_{rsa,dsa,ecdsa,ed25519}', '*.{crt,pem,key,p12,pfx,jks}', '**/.git/**', '**/.proto/inbox/**', '**/.proto/rules/**', '**/.proto/decisions/**', '**/.proto/*.json'],
     },
     // The server's own log and pid live in .proto/; changes there are not edits.
     watch: { ignored: ['**/.proto/**'] },

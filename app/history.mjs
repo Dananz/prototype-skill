@@ -59,7 +59,7 @@ export function versionsOf(app, slug, letter) {
 }
 
 /**
- * Keeps the variant as it is now, before `text` changes it. Returns { n, created } (created false:
+ * Keeps the variant before one ask or a list of asks made together. Returns { n, created } (created false:
  * nothing changed since version n, which now lists this ask too), or null when the variant has no file.
  * note: a version saved by hand (`proto history --save`), in place of an ask.
  */
@@ -70,12 +70,13 @@ export function snapshot(app, slug, letter, text, { at = new Date().toISOString(
   const hash = createHash('sha256')
   for (const f of names) hash.update(f).update('\0').update(readFileSync(join(src, f))).update('\0')
   const digest = hash.digest('hex').slice(0, 16)
-  const label = String(text || '').trim()
+  const labels = new Set((Array.isArray(text) ? text : [text]).map(t => String(t || '').trim()).filter(Boolean))
   const all = versionsOf(app, slug, letter), last = all.at(-1)
   const dir = historyDir(app, slug, letter)
   if (last && last.hash === digest) {
-    if (label && !last.before.some(b => b.text === label)) {
-      last.before.push({ text: label, at })
+    if (labels.size) for (const b of last.before) labels.delete(b.text)
+    if (labels.size) {
+      for (const text of labels) last.before.push({ text, at })
       writeFileSync(join(dir, String(last.n), 'version.json'), JSON.stringify(last, null, 2) + '\n')
     }
     return { n: last.n, created: false }
@@ -90,7 +91,8 @@ export function snapshot(app, slug, letter, text, { at = new Date().toISOString(
     const body = readFileSync(join(src, f), 'utf8')
     writeFileSync(join(tmp, f), rewriteImports(body, src, out, kept))
   }
-  const version = { n, at, hash: digest, file: names[0], before: label ? [{ text: label, at }] : [], ...(note ? { note: String(note).trim() } : {}) }
+  const before = Array.from(labels, text => ({ text, at }))
+  const version = { n, at, hash: digest, file: names[0], before, ...(note ? { note: String(note).trim() } : {}) }
   writeFileSync(join(tmp, 'version.json'), JSON.stringify(version, null, 2) + '\n')
   rmSync(out, { recursive: true, force: true })
   mkdirSync(dirname(out), { recursive: true })

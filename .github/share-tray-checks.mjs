@@ -114,9 +114,9 @@ export async function shareTrayChecks({ proto, app, fail }) {
   assert(await until(() => signinCli.exitCode !== null, 30_000) && signinCli.exitCode === 0 && signinOut.includes('signed in as dana-test'), `proto share signin: ${signinCli.exitCode} ${signinOut.slice(-300)}`)
   res = await post('share/owner', { refresh: true })
   assert(res.body.signedIn === true && res.body.login === 'dana-test' && res.body.name === 'Dana', `owner after sign-in: ${JSON.stringify(res.body)}`)
-  // The page's sign-in link: a claim link on the host, for a new tab.
+  // Signed in already: no second claim link, and a code the page takes as signed in.
   res = await post('share/signin')
-  assert(res.status === 200 && /\/auth\/github\?claim=/.test(res.body.url || ''), `signin: ${res.status} ${JSON.stringify(res.body)}`)
+  assert(res.status === 409 && res.body.code === 'already_linked', `signin: ${res.status} ${JSON.stringify(res.body)}`)
 
   // Publish from the page: two variants, reviewed (the smoke's B has warnings, so it needs yes), with a
   // message for viewers.
@@ -132,9 +132,9 @@ export async function shareTrayChecks({ proto, app, fail }) {
   assert(row && row.live === true && row.changed === false && row.link === link, `list: ${JSON.stringify(listed.body).slice(0, 400)}`)
   assert(row.message === MESSAGE && row.views >= 1 && Array.isArray(row.viewers) && !row.viewers.length && Array.isArray(row.changedVariants) && !row.changedVariants.length, `list, the popover's fields: ${JSON.stringify(row).slice(0, 400)}`)
 
-  // A viewer signs in with (the fake) GitHub, from the path form on 127.0.0.1, as Task 1's flow runs.
-  const S = `http://127.0.0.1:${hostPort}/s/${id}`
-  let r = await fetch(`${S}/_in/start?back=${encodeURIComponent(`/s/${id}/`)}`, { redirect: 'manual' })
+  // A viewer signs in with (the fake) GitHub on the share's own address.
+  const S = `http://${id}.localhost:${hostPort}`
+  let r = await fetch(`${S}/_in/start?back=${encodeURIComponent('/')}`, { redirect: 'manual' })
   const nonce = (r.headers.getSetCookie().find(c => c.startsWith('vn=')) || '').split(';')[0]
   r = await fetch(r.headers.get('location'), { redirect: 'manual' })
   const state = (r.headers.getSetCookie()[0] || '').split(';')[0]

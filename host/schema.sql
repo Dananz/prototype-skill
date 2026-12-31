@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS owner_tokens (sha256 TEXT PRIMARY KEY, owner_id TEXT 
                        created_at INTEGER NOT NULL, last_used_at INTEGER, revoked_at INTEGER,
                        expires_at INTEGER);           -- a year after its last use, slid at most daily; NULL: never (older tokens)
 CREATE TABLE IF NOT EXISTS ids      (id TEXT PRIMARY KEY,           -- one id space for shares and links, never reused
-                       kind TEXT NOT NULL CHECK (kind IN ('share','link')));
+                       kind TEXT NOT NULL CHECK (kind IN ('share','link')),
+                       reserved_by TEXT REFERENCES owners(id), reserved_until INTEGER);
 CREATE TABLE IF NOT EXISTS shares   (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES owners(id),
                        session TEXT NOT NULL, project_label TEXT NOT NULL, title TEXT NOT NULL,
                        scope TEXT NOT NULL,            -- JSON: [{proto, variants:[…]}], start route

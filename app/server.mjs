@@ -318,7 +318,17 @@ function moveDir(from, to) {
   for (let i = 0; ; i++) {
     try { return renameSync(from, to) } catch (e) {
       if (!BUSY.has(e.code)) throw e
-      if (i >= 40) { cpSync(from, to, { recursive: true }); rmSync(from, { recursive: true, force: true }); return }
+      if (i >= 40) {
+        // A waiter can see the destination while it is being copied. Publish batch.json last,
+        // after every attachment, so it can't take the folder out from under the copy.
+        const batch = join(from, 'batch.json')
+        if (existsSync(batch)) {
+          cpSync(from, to, { recursive: true, filter: path => path !== batch })
+          cpSync(batch, join(to, 'batch.json'))
+        } else cpSync(from, to, { recursive: true })
+        rmSync(from, { recursive: true, force: true })
+        return
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
     }
   }
@@ -976,7 +986,6 @@ export function prototypeServer(session) {
             return `${server.config.server.https ? 'https' : 'http'}://${host}:${a && typeof a === 'object' ? a.port : server.config.server.port}`
           },
           emit: data => server.ws.send({ type: 'custom', event: 'proto:still', data }),
-          modules: path => server.environments.client.moduleGraph.getModulesByFile(slash(path)),
         })
         server.httpServer?.once('close', () => stills.close())
         return stills
@@ -1030,6 +1039,7 @@ export function prototypeServer(session) {
                 res.statusCode = status
                 res.setHeader('content-type', 'application/json')
                 res.end(JSON.stringify(body))
+                if (route === '/share/send' && body?.batch) listener.wake()
               }, e => fail(500, String(e?.message || e).slice(0, 300)))
               return
             }
@@ -1130,6 +1140,7 @@ export function prototypeServer(session) {
             const body = JSON.stringify(got ? { ...status(), sent: got.batch.id, moved: got.moved, results } : heard ? { ...status(), sent: heard.id } : took ? { ...status(), withdrawn: took } : status())
             res.setHeader('content-type', 'application/json')
             res.end(body)
+            if (got || heard) listener.wake()
             if (route === '/stop') setTimeout(() => stop('stopped from the page'), 100)
           } catch (e) { fail(500, String(e?.message || e).slice(0, 300)) }
         })
@@ -1140,15 +1151,26 @@ export function prototypeServer(session) {
       mkdirSync(intakeDir, { recursive: true })
       const listener = commentListener(dir)
       server.httpServer?.once('close', () => listener.close())
-      let pending
-      const changed = () => { clearTimeout(pending); pending = setTimeout(() => server.ws.send({ type: 'custom', event: 'proto:inbox', data: inboxStatus() }), 100) }
-      // A dead listener or a new project preference may arrive without an inbox file event.
       const stateKey = s => JSON.stringify([s.listening, s.agent, s.polish, s.batches.map(b => b.state)])
-      let seen = stateKey(inboxStatus())
+      let pending, seen
+      const inboxForPages = () => {
+        if (server.ws.clients?.size !== 0) return inboxStatus()
+        // Skip the batch scan. The first poll after a gap must also send replies outside stateKey.
+        seen = undefined
+      }
+      const changed = () => {
+        clearTimeout(pending)
+        pending = setTimeout(() => {
+          const data = inboxForPages()
+          if (!data) return
+          seen = stateKey(data)
+          server.ws.send({ type: 'custom', event: 'proto:inbox', data })
+        }, 100)
+      }
+      // A dead listener or a new project preference may arrive without an inbox file event.
       setInterval(() => {
-        const key = stateKey(inboxStatus())
-        if (key !== seen) changed()
-        seen = key
+        const data = inboxForPages()
+        if (data && stateKey(data) !== seen) changed()
       }, 5e3).unref()
       // A watched folder that is removed (the session deleted) raises an error event on Windows; it must not stop the server.
       try { watch(intakeDir, changed).on('error', () => {}) } catch { /* the page's status ping still catches up */ }

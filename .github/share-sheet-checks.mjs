@@ -201,8 +201,8 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   const id = entry.id
 
   // A viewer signs in with (the fake) GitHub and comments on v1, before the link is updated.
-  const S = `http://127.0.0.1:${hostPort}/s/${id}`
-  let r = await fetch(`${S}/_in/start?back=${encodeURIComponent(`/s/${id}/`)}`, { redirect: 'manual' })
+  const S = `http://${id}.localhost:${hostPort}`
+  let r = await fetch(`${S}/_in/start?back=${encodeURIComponent('/')}`, { redirect: 'manual' })
   const nonce = (r.headers.getSetCookie().find(c => c.startsWith('vn=')) || '').split(';')[0]
   r = await fetch(r.headers.get('location'), { redirect: 'manual' })
   const state = (r.headers.getSetCookie()[0] || '').split(';')[0]

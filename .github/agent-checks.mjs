@@ -108,6 +108,62 @@ test('inbox prints the direct link the final answer needs', () => fixture(({ cal
   assert.doesNotMatch(send('viewers', [viewer]), /Link for your final answer/)
 }))
 
+test('inbox shares source context across batches but keeps every pin, shared use and reply', () => fixture(({ call, session }) => {
+  const dir = session('thread')
+  const put = (file, text) => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true })
+    writeFileSync(join(dir, file), text)
+  }
+  const send = (id, comments) => put(`.proto/inbox/new/${id}/batch.json`, JSON.stringify({ id, comments }))
+  const inbox = () => {
+    const r = call(['inbox', '--session', 'thread'], { PROTO_SHARE_TOKEN_STORE: 'file' })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+  const target = { src: 'demo/A.tsx:2', uses: [{ component: 'Row', at: 'demo/A.tsx:3', key: 'second' }] }
+  const pin = { n: 1, route: 'demo/A', text: 'Only the second row', target }
+  put('src/protos/demo/meta.ts', 'export default {"variants":{"A":"Rows"}}')
+  put('src/protos/demo/A.tsx', "import { Row } from './parts'\n<Row />\n<Row selected />\n")
+  put('src/protos/demo/parts.tsx', 'export function Row() {}')
+  put('.proto/rules/demo/all.md', '## Always\n\n- Keep focus visible.\n')
+  put('.proto/shares/example/v1/demo/A.tsx', 'Frozen header\nFrozen row')
+  send('first', [pin, { ...pin, n: 2, text: 'Withdrawn', withdrawn: true }])
+  send('second', [pin, { ...pin, n: 2, text: 'Viewer words', from: { share: 'example', version: 1, viewer: 'guest' }, done: true }])
+  const out = inbox()
+  for (const text of ["import { Row }", 'export function Row', 'Frozen header', 'Frozen row']) assert.equal(out.split(text).length - 1, 1, text)
+  for (const text of ['Only the second row', 'src/protos/demo/A.tsx:2', '> 2| <Row />', '> 3| <Row selected />',
+    'with key second', 'Change that one use', 'Keep focus visible.', 'Link for your final answer:']) assert.equal(out.split(text).length - 1, 2, text)
+  for (const id of ['first', 'second']) assert.ok(out.includes(`proto reply ${id} 1`))
+  assert.doesNotMatch(out, /Withdrawn/)
+  assert.match(out, /quoted feedback from a viewer[\s\S]+?│ Viewer words[\s\S]+?> 2\| Frozen row/)
+
+  // A later take starts fresh, with the usual inline snippet for a lone comment.
+  send('third', [pin])
+  const single = inbox()
+  assert.match(single, /^ +1\| import \{ Row \}[\s\S]+?--- src\/protos\/demo\/A.tsx /m)
+}))
+
+test('inbox only omits previously shown neighbors in overlapping large-file snippets', () => fixture(({ call, session }) => {
+  const dir = session('thread')
+  mkdirSync(join(dir, 'src/protos/demo'), { recursive: true })
+  const lines = Array.from({ length: 161 }, (_, i) => `// row ${i + 1}`).join('\r\n')
+  for (const file of ['A.tsx', 'B.vue']) writeFileSync(join(dir, 'src/protos/demo', file), lines)
+  // C exceeds the tracking limit, so both comments must still get complete snippets.
+  writeFileSync(join(dir, 'src/protos/demo/C.jsx'), lines + '\n'.repeat(16_000))
+  const comments = ['A.tsx:6', 'A.tsx:9', 'B.vue:6', 'C.jsx:6', 'C.jsx:6'].map((src, i) => ({
+    n: i + 1, route: `demo/${src[0]}`, text: 'Review', target: { src: `demo/${src}` },
+  }))
+  const batch = join(dir, '.proto/inbox/new/large')
+  mkdirSync(batch, { recursive: true })
+  writeFileSync(join(batch, 'batch.json'), JSON.stringify({ id: 'large', comments }))
+  const r = call(['inbox', '--session', 'thread'])
+  assert.equal(r.status, 0, r.stderr)
+  const rows = [...r.stdout.matchAll(/\| \/\/ row (\d+)/g)].map(m => Number(m[1]))
+  const first = Array.from({ length: 11 }, (_, i) => i + 1)
+  assert.deepEqual(rows, [...first, 9, 12, 13, 14, ...first, ...first, ...first])
+  assert.match(r.stdout, /> +9\| \/\/ row 9/)
+}))
+
 test('reply attribution follows the active agent and explicit overrides', () => fixture(({ call, session }) => {
   const dir = session('thread')
   const batch = join(dir, '.proto/inbox/taken/test-batch/batch.json')

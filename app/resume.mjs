@@ -11,12 +11,18 @@ import { join } from 'node:path'
 
 const CLIENT = /[/\\]vite[/\\]dist[/\\]client[/\\]client\.mjs$/
 const RELOAD = /(await waitForSuccessfulPing\(url\.href\);\s*)location\.reload\(\);/
-const RECONNECT = `$1(globalThis.__protoResume ?? (() => location.reload()))(receivedHello => {
+// After a restart Vite refuses the old token. Even when both sockets fail, its direct
+// fallback resolves connect(). Only an open socket emits vite:ws:connect before that
+// promise settles. Treat a missing socket like a rejected connect, without waiting for hello.
+const RECONNECT = `$1(globalThis.__protoResume ?? (() => location.reload()))(async receivedHello => {
   const queued = createHMRHandler(handleMessage);
-  return transport.connect(payload => {
+  let opened = false;
+  await transport.connect(payload => {
+    if (payload.type === "custom" && payload.event === "vite:ws:connect") opened = true;
     if (payload.type === "custom" && payload.event === "proto:hello") receivedHello();
     return queued(payload);
   });
+  if (!opened) throw new Error("HMR socket did not open");
 });`
 const KEEP = 2000
 // Two files saved together can have their numbers sent before either update, so the page may
