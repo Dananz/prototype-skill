@@ -12,7 +12,7 @@ concurrency:
 jobs:
   quick:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,7 +28,7 @@ jobs:
       - name: Comment draft updates
         run: node .github/comment-store-unit-checks.mjs
       - name: One app per project
-        run: node --test .github/project-checks.mjs
+        run: node --test .github/project-checks.mjs .github/pool-checks.mjs
       # The first Chrome launch on a fresh runner can outlast both the daemon and
       # stills startup deadlines. Check it once before the parallel browser tests.
       - name: Verify cold Chrome startup
@@ -52,6 +52,8 @@ jobs:
           node --test .github/skill-checks.mjs
       - name: Inbox broadcasts
         run: node --test .github/inbox-broadcast-checks.mjs
+      - name: Stars and gallery stills
+        run: node --test .github/star-stills-checks.mjs
       - name: Sketch mode
         run: node --test .github/sketch-checks.mjs
       - name: Agent compatibility
@@ -62,6 +64,10 @@ jobs:
         run: node --test .github/share-unit-checks.mjs .github/share-language-unit-checks.mjs .github/share-boundary-unit-checks.mjs
       - name: Dev server reconnect
         run: node --test .github/resume-unit-checks.mjs .github/server-restart-checks.mjs
+      - name: Page load
+        run: node --test .github/page-load-unit-checks.mjs
+      - name: Stylesheet on save
+        run: node --test .github/same-sheet-unit-checks.mjs
       - name: Share sign-in and many-user checks
         run: node --test .github/share-signin-unit-checks.mjs .github/share-multiuser-unit-checks.mjs
       - name: Owner page (prtype.dev/me) checks

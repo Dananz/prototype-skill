@@ -25,7 +25,17 @@ Use inline **only when all** of these hold:
 
 **Default to the localhost app** for full screens, multi-step flows, redesigns of an existing screen (`Current`), high-craft branded visual design, or whenever the scope is ambiguous. If the user explicitly asks for an inline sketch ("inline", "quick sketch in chat"), honor it when the host supports it. If they explicitly ask for the localhost app, always use the localhost app.
 
-## 3. Sketch craft and host-safe theme rules
+## 3. Ask with a render, not a dialog
+
+When you need the user's answer and the possible answers would look or work differently on screen (what an unclear UI request means, layout, flow, where a control goes), show them. Do this without being asked, also when another skill says to use a question dialog.
+
+- Skip `AskUserQuestion`, text lists and text mockups for that question. Build 2 to 4 answers as one inline render, numbered `#1`, `#2`, `#3`. The user should be able to tap through what differs.
+- Use the app's own colors, words and realistic content, so the user recognizes the screen. Showing part of an existing screen is fine here: section 2's limits are for prototypes, not questions.
+- Leave out the localhost footer. End the turn with one short line: the number you recommend, and that they can reply with a number.
+- Decide small details yourself. Questions with nothing to see (names, accounts, releases, cost) stay in the host's normal question tool.
+- With no inline renderer, use the localhost app when the choice is worth a prototype, otherwise ask normally. If `proto up` already has this topic open, show the options there.
+
+## 4. Sketch craft and host-safe theme rules
 
 Keep inline sketches clean, neutral, wireframe-first, and self-contained (one HTML document, inline `<style>` and `<script>`, inline SVG icons, sans-serif fonts only, no external scripts/CDNs, no emoji or dingbats):
 
@@ -40,7 +50,7 @@ Keep inline sketches clean, neutral, wireframe-first, and self-contained (one HT
   - Tinted surfaces (ghost danger buttons, status pills) pair `--destructive-surface` with `--destructive-foreground` (or explicit high-contrast tints).
 - **Localhost handoff footer:** Include a compact footer bar below the cards showing the selected option (`#2 ...`) and an "Open in localhost" button (localized to the user's language). On click, call `window.sendPrompt(text)` if the host exposes it; otherwise copy the short promotion prompt (for example `Move #2 to localhost`) to the clipboard and reveal it inline so the user can paste and send in one tap.
 
-## 4. Fast verification (one pass)
+## 5. Fast verification (one pass)
 
 Skip `proto up`, `proto shoot`, subagents, and multi-round Critic loops.
 
@@ -51,7 +61,7 @@ When the host provides a preview tool (such as `html_preview`), inspect the rend
 
 After rendering, keep the chat reply brief: recommend one `#number` in plain language with a short reason, without restating every card already visible above.
 
-## 5. Escalation (promote to localhost)
+## 6. Escalation (promote to localhost)
 
 - **Offer proactively** when inline feedback reaches 2 or more rounds or starts growing past a quick sketch ("This is getting richer than a quick sketch; want me to move `#2` into the localhost app for full craft, Tweaks, mobile views, and comments?").
 - **Auto-promote immediately** (start `proto up` and `proto add`) when the user asks to place a chosen sketch into a full screen, match `Current` or the project's design kit, test on mobile/Tailscale, add `useTweaks` or pinned comments, or share a link. Port the chosen inline option cleanly into `A.tsx` (or `.vue`) with the project's stack, Tailwind, and Phosphor icons, then build follow-up directions as `B`, `C`, and so on.

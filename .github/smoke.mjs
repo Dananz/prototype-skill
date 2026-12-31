@@ -86,7 +86,9 @@ import { headerChecks } from './header-checks.mjs'
 import { phoneFrameChecks, phoneTurnChecks } from './phone-frame-checks.mjs'
 import { phoneOneDesignChecks } from './phone-one-design-checks.mjs'
 import { brokenGlobalChecks } from './broken-global-checks.mjs'
+import { pageLoadChecks } from './page-load-checks.mjs'
 import { resumeChecks } from './resume-checks.mjs'
+import { saveSheetChecks } from './save-sheet-checks.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
 // Each run has a folder of its own (under RUNNER_TEMP when set), so two runs on one machine never
@@ -304,6 +306,18 @@ if (process.argv.includes('--card-text-only')) {
 }
 if (process.argv.includes('--resume-only')) {
   await resumeChecks({ proto, app, local, openPage, fail })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
+if (process.argv.includes('--save-sheet-only')) {
+  await saveSheetChecks({ proto, app, local, openPage, fail })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
+if (process.argv.includes('--page-load-only')) {
+  await pageLoadChecks({ proto, app, openPage, fail })
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   process.exit(0)
@@ -662,6 +676,7 @@ await virtualWindowChecks({ local, openPage, fail })
 await virtualReactChecks({ proto, app, local, openPage, fail })
 await virtualVariantsChecks({ proto, app, local, openPage, fail })
 await resumeChecks({ proto, app, local, openPage, fail })
+await saveSheetChecks({ proto, app, local, openPage, fail })
 await shareRepairChecks({ proto, app, local, openPage, fail, keepShots })
 await shareChecks({ proto, app, local, openPage, fail })
 await shareLinkChecks({ proto, app, local, openPage, fail })
@@ -2189,6 +2204,9 @@ await builtChecks({ proto, app, project, local, openPage, postJson })
 // A clean catalog keeps the import counts independent of every preceding smoke fixture.
 const catalogRun = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--catalog-only'], { stdio: 'inherit', timeout: 300_000 })
 if (catalogRun.status !== 0) fail('component catalog and Inspect')
+// On a server of its own: it edits the shell, which is served file by file from then on.
+const pageLoadRun = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--page-load-only'], { stdio: 'inherit', timeout: 300_000 })
+if (pageLoadRun.status !== 0) fail('how a prototype opens')
 
 proto(['stop'])
 for (let i = 0; i < 40 && await answers(`${local}__proto/status`); i++) await new Promise(r => setTimeout(r, 250))

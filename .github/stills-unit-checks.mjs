@@ -229,6 +229,52 @@ test('a design whose page never settles is taken as it is, and the stills after 
   } finally { s.close(); site.close(); rmSync(root, { recursive: true, force: true }) }
 })
 
+// The server keeps the temp folder of the agent run that started it, and an agent can delete that folder
+// when its run ends. Every still then failed, and the page took them itself, half a minute each.
+test('stills still come once the temp folder the server started with is gone', { skip: !chrome && 'no Chrome', timeout: 60_000 }, async () => {
+  const root = app(), base = mkdtempSync(join(tmpdir(), 'stills-tmp-'))
+  const site = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<!doctype html><body><main>Ready</main><script>document.documentElement.dataset.ready = '1'</script></body>`)
+  })
+  await new Promise(r => site.listen(0, '127.0.0.1', r))
+  const was = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map(k => [k, process.env[k]]))
+  for (const k of Object.keys(was)) process.env[k] = join(base, 'run', 'gone')
+  let heard
+  const s = stillServer({ root, origin: () => `http://127.0.0.1:${site.address().port}`, skill, emit: d => { heard = d } })
+  try {
+    s.ask({ route: 'home/A', w: 400, h: 400 })
+    for (const end = Date.now() + 40_000; Date.now() < end && !heard; await new Promise(r => setTimeout(r, 50))) {}
+    assert.ok(heard?.url, `the still should come (${JSON.stringify(heard)})`)
+  } finally {
+    s.close(); site.close()
+    for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    for (const dir of [root, base]) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// In a process of its own: without a browser scripts/chrome.mjs ends the process, which is right for a
+// command and took the whole dev server down here. No PATH and another platform hide this machine's browser.
+test('a machine with no browser keeps its server, and the page is told to take the stills', async () => {
+  const root = app()
+  try {
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      Object.defineProperty(process, 'platform', { value: 'linux' })
+      const { stillServer } = await import(${JSON.stringify(new URL('../app/stills.mjs', import.meta.url).href)})
+      const heard = []
+      const s = stillServer({ root: ${JSON.stringify(root)}, origin: () => 'http://127.0.0.1:1', skill: ${JSON.stringify(skill)}, emit: d => heard.push(d) })
+      for (const w of [400, 500, 600, 700, 800]) s.ask({ route: 'home/A', w, h: 400 })
+      for (const end = Date.now() + 10_000; Date.now() < end && heard.length < 5; await new Promise(r => setTimeout(r, 20))) {}
+      console.log(JSON.stringify([heard.map(d => d.error), s.ask({ route: 'home/A', w: 900, h: 400 })]))
+      s.close()
+    `], { encoding: 'utf8', env: { ...process.env, CHROME: '', PATH: root, Path: root }, timeout: 30_000 })
+    assert.equal(run.status, 0, run.stderr)
+    const [errors, next] = JSON.parse(run.stdout)
+    assert.deepEqual(errors, Array(5).fill('no Chrome, Chromium or Edge found'))
+    assert.deepEqual(next, { unavailable: true })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('single-capture downscale produces exact WebP dimensions with and without sharp, including odd phone sizes', { skip: !chrome && 'no Chrome', timeout: 60_000 }, async () => {
   const root = app()
   const site = createServer((req, res) => {

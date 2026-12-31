@@ -127,7 +127,7 @@ function Pick({ area, scale, zoomed }: { area: RefObject<HTMLDivElement | null>;
     if (!el) return
     const doc = () => live?.doc() ?? null
     const local = (x: number, y: number) => { const r = el.getBoundingClientRect(); return [(x - r.left) / now.current.scale, (y - r.top) / now.current.scale] as const }
-    let drag: { x: number; y: number; moved: boolean; sc: HTMLElement | null; id: number } | null = null, fingers = 0, dragged = 0
+    let drag: { x: number; y: number; moved: boolean; sc: HTMLElement | null; id: number } | null = null, fingers = 0, dragged = -Infinity
     const picking = () => { const m = store.get().mode; return m.kind === 'pick' || m.kind === 'tag' || (m.kind === 'time' && !!m.tagging) }
     const down = (e: PointerEvent) => {
       if (e.pointerType === 'touch' && ++fingers > 1) { drag = null; return }

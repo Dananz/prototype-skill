@@ -82,9 +82,12 @@ const HAS_SCSS_VARS = /(?:^\s*\$[\w-]+\s*:|(?:@theme\b|:root\b|\.dark\b)[^{]*\{[
 export function tokenFiles(project, app) {
   const mine = f => !app || f.startsWith(`${app}/`), others = app ? [] : packagesOf(project)
   const depth = (a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)
-  const keepStyle = (f, ext) => mine(f) && inProject(project, join(project, f)) && !others.some(o => f.startsWith(`${o}/`)) && !new RegExp(`\\.(?:module|min)\\.${ext}$`).test(f) && !IGNORE_STYLE.test(f)
-  const css = filesOf(project, ['*.css']).filter(f => keepStyle(f, 'css')).sort(depth).slice(0, 200).map(f => [f, read(join(project, f))])
-  const scss = filesOf(project, ['*.scss']).filter(f => keepStyle(f, 'scss')).sort(depth).slice(0, 100).map(f => [f, read(join(project, f))])
+  // Git walks only the app's own folder when every pattern starts with it.
+  const within = globs => filesOf(project, globs.map(g => app ? `${app.replace(/[*?[\]\\]/g, '\\$&')}/${g}` : g))
+  const keepStyle = (f, ext) => f.endsWith(`.${ext}`) && mine(f) && !others.some(o => f.startsWith(`${o}/`)) && !new RegExp(`\\.(?:module|min)\\.${ext}$`).test(f) && !IGNORE_STYLE.test(f) && inProject(project, join(project, f))
+  const styles = within(['*.css', '*.scss'])
+  const css = styles.filter(f => keepStyle(f, 'css')).sort(depth).slice(0, 200).map(f => [f, read(join(project, f))])
+  const scss = styles.filter(f => keepStyle(f, 'scss')).sort(depth).slice(0, 100).map(f => [f, read(join(project, f))])
   const plainCss = css.filter(([, t]) => HAS_VARS.test(t)).map(([f]) => f)
   const plainScss = scss.filter(([, t]) => HAS_SCSS_VARS.test(t)).map(([f]) => f)
   const twConfig = ['ts', 'js', 'mjs', 'cjs'].flatMap(e => [...(app ? [`${app}/tailwind.config.${e}`] : []), `tailwind.config.${e}`]).find(f => inProject(project, join(project, f)) && isFile(join(project, f)))
@@ -97,7 +100,7 @@ export function tokenFiles(project, app) {
     return [...extraCss, entry[0], ...plainScss, ...(needsTw ? [twConfig] : [])]
   }
   if (plainCss.length || plainScss.length || twConfig) return [...plainCss, ...plainScss, ...(twConfig ? [twConfig] : [])]
-  return filesOf(project, ['*.ts', '*.js', '*.mjs', '*.json']).filter(f => mine(f) && JS_TOKENS.test(f) && inProject(project, join(project, f))).sort(depth).slice(0, 8)
+  return within(['*.ts', '*.js', '*.mjs', '*.json']).filter(f => mine(f) && JS_TOKENS.test(f) && inProject(project, join(project, f))).sort(depth).slice(0, 8)
 }
 
 // Where a stylesheet's @import leads: a file of the project (followed), a package's, or nothing.
