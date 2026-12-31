@@ -883,6 +883,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   }
   // Each prototype's file edits, counted: its stills in the gallery are taken again when its count moves.
   const editsOf = new Map<string, number>()
+  // A card that raced a shared edit may already have cached the old URL.
+  import.meta.hot?.on('proto:stale-stills', (slugs: string[]) => {
+    if (!galleryMounted) return
+    for (const slug of slugs) editsOf.set(slug, (editsOf.get(slug) ?? 0) + 1)
+    paintGallery()
+  })
   // Audio uses the playable drawer even when the classic sidebar is selected.
   const onGallery = () => !framed && st.place.view !== 'variant' &&
     (treeOn || (st.place.view === 'proto' && !!byId(st.place.proto)?.variants.some(v => v.audio)))

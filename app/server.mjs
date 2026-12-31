@@ -978,7 +978,8 @@ export function prototypeServer(session) {
       // address, and served as files. A still that's ready reaches the page as `proto:still`.
       const stillsReady = import('./stills.mjs').then(({ stillServer }) => {
         const stills = stillServer({
-          root: dir,
+          root: dir, watcher: server.watcher,
+          refresh: slugs => server.ws.send({ type: 'custom', event: 'proto:stale-stills', data: slugs }),
           origin: () => {
             const a = server.httpServer?.address()
             const host = !a || typeof a !== 'object' || a.address === '::' || a.address === '0.0.0.0' ? '127.0.0.1' : a.address.includes(':') ? `[${a.address}]` : a.address
