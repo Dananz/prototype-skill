@@ -51,7 +51,7 @@ proto share setup --domain prtype.dev
 The first command puts the host on its workers.dev name:
 
 1. Installs the share tools the first time (`wrangler@4.149.0` and `sharp@0.35.5`, into
-   `~/.prototypes/share-tools`, never into a session).
+   `~/.prototypes/share-tools` using the supplied lockfile with lifecycle scripts disabled).
 2. Checks the Cloudflare login. The share tool has a login of its own
    (`~/.prototypes/share-tools/wrangler-home/`); if it is missing or expired, a browser opens for
    the user to approve `wrangler login`, signed in to the prtype.dev account.
@@ -69,14 +69,14 @@ The first command puts the host on its workers.dev name:
    Keychain.
 10. Checks the host answers on this code and takes the token, and makes it the default host.
 
-Viewers can read workers.dev links; comments open with the domain:
+Workers.dev is the setup address. A share there can show its preview card. Attach the domain to open interactive shares and comments.
 
 `--domain prtype.dev` needs the zone active on the account (it says what to do when it is missing
 or waiting for its nameservers). The router Worker (`site/`, `prtype-site`) owns prtype.dev and hands
 `/s/*`, `/api*`, `/auth/*`, `/_health`, `/me/api/*` and short links to the host over a service binding,
 and everything else to the Next.js app (`web/`, `prtype-web`): the landing page, its files, `/me`. Shares
 live on `<id>.prtype.dev`: the host's one route is `*.prtype.dev/*`, beside a proxied `*` DNS record
-(both free; Universal SSL covers one level of wildcard), and `prtype.dev/s/<id>/…` answers 301 there. Setup redeploys the host with `BASE=prtype.dev`, sign-in on and the
+(both free; Universal SSL covers one level of wildcard), and old page and card links under `prtype.dev/s/<id>/` redirect there. Setup redeploys the host with `BASE=prtype.dev`, sign-in on and the
 workers.dev name kept as a legacy name (its links move to prtype.dev), adds
 `"services": [{ "binding": "HOST", "service": "proto-share" }, { "binding": "WEB", "service": "prtype-web" }]`
 to `site/wrangler.jsonc` (commit that change) and, unless prtype.dev already reaches the host, deploys
@@ -110,7 +110,7 @@ with `--restart`; else `proto share stop && proto share setup --local` applies t
 ## Commands
 
 ```
-proto share signin [--no-open] [--code] [--again]  sign in with GitHub: prints and opens a link (10 minutes,
+proto share signin [--no-open] [--code]  sign in with GitHub: prints and opens a link (10 minutes,
                                           works once), waits up to five minutes, keeps this Mac's token
 proto share signout                       revoke this Mac's token on the host and forget it
 proto share <slug>[/<n>…] | --all [--title "…"] [--message "…"] [--no-fork] [--yes] [--host local|online]
@@ -268,8 +268,7 @@ Mac's (`sent` means sent to Claude), so /me never changes it.
   pending) sees a plain "No links yet".
 - **Safety:** the page answers with a strict CSP (a nonce per answer, no eval, no framing), and every
   change under `/me/api` must carry the host's own `Origin` (a share on `<id>.prtype.dev` is same-site,
-  so the cookie alone would not do). A host in path mode off this Mac keeps /me shut: its shares would
-  share /me's origin.
+  so the cookie alone would not do). Path-only hosts keep /me closed.
 - **Three Workers:** the page is part of prtype.dev's Next.js app (`web/`, App Router, its own Worker
   `prtype-web` through OpenNext, which also draws the landing page). Its Server Components ask the share host who is signed in (`GET /me/api/me`: the login,
   name, picture, `owner`, `none`, `pending` or `banned`, and the host's name; 401 says whether sign-in
@@ -394,7 +393,9 @@ that points at the card.
   90,000 database writes (past that, a viewer's comment is refused until the reset), 900 MB stored. `proto share ls` ends
   with today's count: `today: 3/900 uploads, 0/900 deletes, 412/90,000 writes, 18 MB/900 MB stored`.
 - Local links: `http://<id>.localhost:<port>/`, one origin per share. Where `*.localhost` doesn't
-  resolve, setup notices and links take the path form `http://127.0.0.1:<port>/s/<id>/`.
+  resolve, the local host can show a static preview at `http://127.0.0.1:<port>/s/<id>/`. Opening an interactive share requires a browser that resolves `*.localhost`.
+- The host reserves a new link ID for the owner who requested it for one hour. If its first upload expires, publish again to get a new ID. Existing published links keep their owners.
+- GitHub claims link an owner token to GitHub the first time. Future sign-ins use the existing GitHub account.
 - New links expire 30 days after publication. Updating a link renews it for another 30 days,
   including an expired link, and keeps its comments. Existing links without an expiry stay as
   they are until updated. Expiry blocks viewing, sign-in and viewer APIs. Thirty days after it
@@ -426,9 +427,9 @@ that points at the card.
 | "Installing the share tools … failed" | Needs the network once. Check it and run the command again; delete `~/.prototypes/share-tools` if a half install is stuck. |
 | The host does not start | Read `~/.prototypes/host/host.log`. `proto share stop`, then share again. |
 | "Pass --name: gh is not logged in" | `proto share setup --local --name "<your name>"`, or `gh auth login` first. The name is what viewers see as "shared by". |
-| A link opens in Chrome but not in Safari | Safari may not resolve `*.localhost` (not yet checked by hand). Open the path form instead, `http://127.0.0.1:<port>/s/<id>/`, which the host always serves. |
+| A link opens in Chrome but not in Safari | Use a browser that resolves `*.localhost`, or publish through the online host. |
 | "No owner token for the host" | The token was lost (Keychain item deleted). Online: `proto share signin`. The host on this Mac: `proto share setup --local`. |
-| A `<id>.localhost` link shows another app | The host listens on 127.0.0.1 and links say `localhost`, so a server of yours on `::1` at the same port can answer them. Open the path form `http://127.0.0.1:<port>/s/<id>/`, or stop that server and share again. |
+| A `<id>.localhost` link shows another app | The host listens on 127.0.0.1 and links say `localhost`, so a server of yours on `::1` at the same port can answer them. Stop that server and open the link again. |
 | A link says "This link is turned off" | It was disabled from the Share popover or with `proto share disable`; `proto share enable <id>` or Enable in the popover brings it back. A disabled link still counts toward the 25 live links: remove it to free the slot. |
 | A link says "This link was removed" | It was taken down with `proto share rm`; share again for a new link. |
 | The tray says the host can't be reached | A local host is stopped: `proto share ls` starts it. An online one: check the network. Replies and statuses waiting in the outbox go once it answers. |

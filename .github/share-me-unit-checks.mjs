@@ -321,7 +321,7 @@ test('a host serving every share under its own name keeps /me shut; robots skip 
   assert.equal((await call(env, '/me/api/shares', { headers: as(await meCookie(DANA.id)) })).status, 404)
   assert.match(await (await call(env, '/robots.txt')).text(), /Disallow: \/me/)
   // On this Mac, http: the plain `o` cookie, and the other loopback name goes to BASE.
-  const local = await memoryEnv({ BASE: 'localhost:8787', VIEWER_KEY: KEY })
+  const local = await memoryEnv({ BASE: 'localhost:8787', PATH_MODE: '0', VIEWER_KEY: KEY })
   const moved = await worker.fetch(new Request('http://127.0.0.1:8787/me'), local)
   assert.equal(moved.status, 302)
   assert.equal(moved.headers.get('location'), 'http://localhost:8787/me')
@@ -353,11 +353,8 @@ test('on prtype.dev the sign-in\'s last pages are the site\'s: a 303 to /done/<k
   assert.equal(r.status, 303)
   assert.equal(r.headers.get('location'), '/done/claimed?login=dana-test')
   assert.match(r.headers.getSetCookie().join('\n'), /Max-Age=0/)
-  // The same link again: it worked once.
+  // The same link again: it worked once, and is refused before GitHub.
   r = await call(env, url, { redirect: 'manual' })
-  const again = r.headers.getSetCookie()[0].split(';')[0]
-  r = await fetch(r.headers.get('location'), { redirect: 'manual' })
-  r = await call(env, r.headers.get('location'), { redirect: 'manual', headers: { cookie: again } })
   assert.equal(r.headers.get('location'), '/done/claimfail')
   // A crash on the apex: the site's error page.
   const broken = await hostEnv({ SITE_PAGES: '1' })

@@ -339,6 +339,7 @@ export function useSignIn() {
     const r = await route('signin')
     if (r.status !== 200 || typeof r.body.url !== 'string') {
       tab?.close()
+      if (r.body.code === 'already_linked') { await loadOwner(true); setPhase('idle'); return }
       setPhase('error')
       setError(r.body.code === 'signin_off' ? t('This share host can’t run GitHub sign-in yet. Ask Claude to set it up.') : r.body.error || t('The session server answered {status}.', { status: r.status }))
       return

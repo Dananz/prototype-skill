@@ -1,13 +1,13 @@
 // Share links online, as close to production as this Mac gets (Task 7 of the online plan): the host
 // under `wrangler dev --local-protocol https` on a port of its own (8800 to 8810, never the owner's
-// 8787), with the config `proto share setup` writes (path mode, sign-in on, a legacy name, the cron)
+// 8787), with the config `proto share setup` writes (isolated share origins, sign-in on, a legacy name, the cron)
 // and a database made by the migrations alone, as a deployed one is (its BASE is not a loopback name,
 // so the host never upgrades itself). The owner and token come from the same ownerAndToken as setup.
 //
 // proto share publishes to it and prints the short link; Chrome opens it, signs in with a fake GitHub
 // and comments; proto share comments/take, proto inbox and reply --done carry those back; the page's
 // sheet and tray show the online link and the comment. Then: a second owner's token refused, the
-// daily budget, today's usage, the old name's 301, what path mode does and doesn't isolate, the
+// daily budget, today's usage, the old name's 301, per-share origin isolation, the
 // session's shell copy refreshed before a build, and removal. Screenshots of the viewer and of the
 // owner's page, desktop and phone, go to `shots`.
 //
@@ -97,9 +97,12 @@ export async function shareOnlineChecks({ proto, app, openPage, fail, shots }) {
 
   // ---------- the host, as setup would make it, under wrangler dev ----------
   gh = await startFakeGitHub()
-  writeOnlineConfig(cfg, { accountId: 'smoke-account', kvId: 'smoke-kv', dbId: 'smoke-db', base, signin: true, legacy, hostVersion: hostHash() })
+  writeOnlineConfig(cfg, { accountId: 'smoke-account', kvId: 'smoke-kv', dbId: 'smoke-db', base, signin: true, subdomains: true, legacy, hostVersion: hostHash() })
   const config = JSON.parse(readFileSync(cfg, 'utf8').replace(/^\/\/.*\n/, ''))
-  assert(config.d1_databases[0].migrations_dir && config.vars.SIGNIN === '1' && config.triggers.crons[0] === CRON, `config: ${JSON.stringify(config)}`)
+  assert(config.d1_databases[0].migrations_dir && config.vars.SIGNIN === '1' && config.vars.PATH_MODE === '0' && config.triggers.crons[0] === CRON, `config: ${JSON.stringify(config)}`)
+  // wrangler dev answers every request as the route's own host, which hides the share's name in the address.
+  delete config.routes
+  writeFileSync(cfg, JSON.stringify(config, null, 2))
   writeFileSync(join(hostDir, '.dev.vars'), `GITHUB_CLIENT_ID=${gh.clientId}\nGITHUB_CLIENT_SECRET=${gh.clientSecret}\nVIEWER_KEY=k-${randomUUID()}\nGITHUB_OAUTH=${gh.url}\nGITHUB_API=${gh.url}\n`)
   const migrated = wr(['d1', 'migrations', 'apply', 'DB', '--local', '--persist-to', state, '-c', cfg])
   const files = readdirSync(join(skill, 'host', 'migrations')).filter(f => /^\d{4}_.*\.sql$/.test(f))
@@ -109,7 +112,7 @@ export async function shareOnlineChecks({ proto, app, openPage, fail, shots }) {
   const made = await ownerAndToken({ sql, name: () => 'Smoke', tokenName: 'online', device: 'smoke', get: () => existsSync(tokenFile) ? readFileSync(tokenFile, 'utf8').trim() : null, set: (_, t) => writeFileSync(tokenFile, t + '\n', { mode: 0o600 }) })
   assert(made.minted && (await sql("SELECT v FROM meta WHERE k = 'owner_id'"))[0]?.v === made.owner.id, 'owner: meta.owner_id is not the owner setup made')
   const TOKEN = readFileSync(tokenFile, 'utf8').trim()
-  writeFileSync(join(home, '.config', 'prototype', 'hosts.json'), JSON.stringify([{ name: 'online', url: origin, stage: 'domain', base, pathMode: true, default: true, owner: 'Smoke' }], null, 2))
+  writeFileSync(join(home, '.config', 'prototype', 'hosts.json'), JSON.stringify([{ name: 'online', url: origin, stage: 'domain', base, pathMode: false, default: true, owner: 'Smoke' }], null, 2))
   dev = spawn(process.execPath, [tools.wrangler, 'dev', '-c', cfg, '--local-protocol', 'https', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', '0', '--persist-to', state, '--test-scheduled', '--show-interactive-dev-session=false'], { cwd: hostDir, env: wenv(), detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   dev.stdout.on('data', d => { log += d }); dev.stderr.on('data', d => { log += d })
   const health = await until(async () => { try { const r = await fetch(`${origin}/_health`); return r.ok && r.headers.get('x-proto-host') } catch { return false } }, 60_000)
@@ -130,31 +133,32 @@ export async function shareOnlineChecks({ proto, app, openPage, fail, shots }) {
     const link = (one.out.match(/^link (\S+)/m) || [])[1], opens = (one.out.match(/^opens (\S+)/m) || [])[1]
     assert(one.status === 0 && link && new RegExp(`^${origin}/[0-9a-z]{10}$`).test(link), `publish: exited ${one.status}, link ${link}`)
     const id = link.split('/').pop()
-    assert(opens === `${origin}/s/${id}/` && !/only on this Mac/.test(one.out), `publish: opens ${opens}; ${one.out}`)
+    const shareOrigin = shareId => `https://${shareId}.${base}`
+    const S = shareOrigin(id)
+    assert(opens === `${S}/` && !/only on this Mac/.test(one.out), `publish: opens ${opens}; ${one.out}`)
     assert(!one.out.includes('runs older code'), 'publish: the host was taken for older code')
     assert(readFileSync(header, 'utf8') === template, 'shell refresh: the session\'s viewer header was not brought up to date')
-    const html = await (await fetch(`${origin}/s/${id}/`)).text()
+    const html = await (await fetch(`${S}/`)).text()
     assert(html.includes('data-viewer-header') && !html.includes('data-viewer-stale-header') && html.includes('MARK-B') && html.includes('MARK-C'), 'shell refresh: the published page is not built from the template\'s viewer')
 
     // ---------- 2, 3: the short link in Chrome, sign-in, two comments ----------
     // The cookie as the host sets it, read from Node (Chrome hides an HttpOnly one from the page).
-    const S = `${origin}/s/${id}`
-    let r = await fetch(`${S}/_in/start?back=${encodeURIComponent(`/s/${id}/`)}`, { redirect: 'manual' })
-    const nonce = (r.headers.getSetCookie().find(c => c.startsWith('vn=')) || '').split(';')[0]
+    let r = await fetch(`${S}/_in/start?back=${encodeURIComponent('/')}`, { redirect: 'manual' })
+    const nonce = (r.headers.getSetCookie().find(c => c.startsWith('__Host-vn=')) || '').split(';')[0]
     r = await fetch(new URL(r.headers.get('location'), origin), { redirect: 'manual' })
     const stateCookie = (r.headers.getSetCookie()[0] || '').split(';')[0]
     r = await fetch(r.headers.get('location'), { redirect: 'manual' })
     r = await fetch(new URL(r.headers.get('location'), origin), { redirect: 'manual', headers: { cookie: stateCookie } })
     r = await fetch(new URL(r.headers.get('location'), origin), { redirect: 'manual', headers: { cookie: nonce } })
-    const vCookie = r.headers.getSetCookie().find(c => c.startsWith('v=')) || ''
+    const vCookie = r.headers.getSetCookie().find(c => c.startsWith('__Host-v=')) || ''
     const attrs = vCookie.split(';').slice(1).map(s => s.trim().toLowerCase())
-    assert(attrs.includes(`path=/s/${id}/`) && attrs.includes('secure') && attrs.includes('httponly'), `sign-in: the viewer cookie is ${vCookie.replace(/=[^;]+/, '=…')}`)
+    assert(attrs.includes('path=/') && attrs.includes('secure') && attrs.includes('httponly'), `sign-in: the viewer cookie is ${vCookie.replace(/=[^;]+/, '=…')}`)
     const jar = vCookie.split(';')[0]
     const XP = { 'x-proto': '1', cookie: jar }
     const viewerList = async () => (await (await fetch(`${S}/api/comments`, { headers: XP })).json()).comments
 
     const page = await open(link)
-    await waitFor(page, `location.pathname === '/s/${id}/' && document.body.innerText.includes('MARK-B') && document.body.innerText.includes('MARK-C')`, `short link: Chrome is at ${await page.run('location.href')}`)
+    await waitFor(page, `location.origin === "${S}" && document.body.innerText.includes('MARK-B') && document.body.innerText.includes('MARK-C')`, `short link: Chrome is at ${await page.run('location.href')}`)
     await shot(page, 'viewer-desk-desktop')
     const signin = await until(() => at(page, '[data-viewer-bar] [data-comment-signin]'), 10_000)
     assert(signin, 'viewer: no Sign in with GitHub in the bar')
@@ -244,7 +248,7 @@ export async function shareOnlineChecks({ proto, app, openPage, fail, shots }) {
     let owner = await openPage(`${local}share-link/A?theme=light`, { errors: true }); pages.push(owner)
     await sheetOpen(owner)
     await click(owner, '[data-link-tab=mine]')
-    await waitFor(owner, `!!document.querySelector('[data-link-row="${id}"] a[href="${origin}/s/${id}/"]')`, `sheet: Your links does not list ${origin}/s/${id}/`)
+    await waitFor(owner, `!!document.querySelector('[data-link-row="${id}"] a[href="${S}/"]')`, `sheet: Your links does not list ${S}/`)
     assert(await owner.run(`!document.body.innerText.includes('only on this Mac')`), 'sheet: an online link says it opens only on this Mac')
     await shot(owner, 'owner-sheet-links-desktop')
     // A link made from the sheet goes online too (and syncs the session first, through PROTO_SKILL).
@@ -254,7 +258,7 @@ export async function shareOnlineChecks({ proto, app, openPage, fail, shots }) {
     await waitFor(owner, '!!document.querySelector("[data-link-url]") || !!document.querySelector("[data-link-review]") || !!document.querySelector("[data-link-error]")', 'sheet create: nothing came back', 300_000)
     await waitFor(owner, '!!document.querySelector("[data-link-url]")', `sheet create: no link (${await owner.run('document.querySelector("[data-link-error]")?.textContent||""')})`, 300_000)
     const sheetLink = await owner.run('document.querySelector("[data-link-url]").value')
-    assert(new RegExp(`^${origin}/s/[0-9a-z]{10}/$`).test(sheetLink) && (await fetch(sheetLink)).status === 200, `sheet create: the link is ${sheetLink}`)
+    assert(/^https:\/\/[0-9a-z]{10}\./.test(sheetLink) && new URL(sheetLink).host.endsWith(`.${base}`) && (await fetch(sheetLink)).status === 200, `sheet create: the link is ${sheetLink}`)
     await shot(owner, 'owner-sheet-created-desktop')
     await owner.key('Escape')
     await waitFor(owner, '!document.querySelector("[data-share-link]")', 'Esc did not close the sheet')
@@ -286,7 +290,7 @@ export async function shareOnlineChecks({ proto, app, openPage, fail, shots }) {
     const other = 'other-owner-' + randomUUID()
     await sql(`INSERT INTO owners (id, name, created_at) VALUES ('o_other', 'Mallory', 2); INSERT INTO owner_tokens (sha256, owner_id, device, created_at) VALUES ('${createHash('sha256').update(other).digest('hex')}', 'o_other', 'x', 2)`)
     const theirs = await fetch(`${origin}/api/shares/${id}`, { method: 'PUT', headers: { authorization: `Bearer ${other}`, 'x-share-meta': 'e30' }, body: 'x' })
-    assert(theirs.status === 403 && (await theirs.json()).code === 'not_owner', `not_owner: a second owner's PUT answered ${theirs.status}`)
+    assert(theirs.status === 404 && (await theirs.json()).error === 'No such share.', `a second owner's PUT answered ${theirs.status} instead of the generic not-found response`)
 
     // ---------- 7, 8: the daily budget, and today's usage ----------
     const day = new Date().toISOString().slice(0, 10)
@@ -320,25 +324,22 @@ export async function shareOnlineChecks({ proto, app, openPage, fail, shots }) {
     const two = cli(['share', 'share-link/1', '--yes'])
     const idB = ((two.out.match(/^link (\S+)/m) || [])[1] || '').split('/').pop()
     assert(two.status === 0 && idB, 'isolation: a second share was not published')
-    const toB = await fetch(`${origin}/s/${idB}/api/me`, { headers: XP })
+    const toB = await fetch(`${shareOrigin(idB)}/api/me`, { headers: XP })
     assert(toB.ok && (await toB.json()) === null, 'isolation: share A\'s cookie signs the viewer in on share B')
     const noX = await fetch(`${S}/api/comments`, { method: 'POST', headers: { cookie: jar, 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{}' })
     assert(noX.status >= 400 && ![...noX.headers.keys()].some(k => k.startsWith('access-control-')), `isolation: a call without X-Proto answered ${noX.status}`)
-    // Path mode as decided: one origin, so a script on share B reads what share A stored, in the same
-    // browser. Recorded as the accepted limit, so a move to subdomains notices this check change.
-    const pageB = await open(`${origin}/s/${id}/`)
+    const pageB = await open(`${S}/`)
     await waitFor(pageB, `document.body.innerText.includes('MARK-B')`, 'isolation: share A did not open')
     await pageB.run(`localStorage.setItem('from-share-a', '1')`)
-    await pageB.run(`location.href = '/s/${idB}/'`)
-    await sleep(500)
-    await waitFor(pageB, `location.pathname === '/s/${idB}/' && document.body.innerText.includes('MARK-A')`, 'isolation: share B did not open')
-    assert(await pageB.run(`localStorage.getItem('from-share-a') === '1'`), 'isolation: share B can no longer read share A\'s localStorage (path mode changed: update spec decision 22)')
+    await pageB.run(`location.href = "${shareOrigin(idB)}/"`)
+    await waitFor(pageB, `location.origin === "${shareOrigin(idB)}" && document.body.innerText.includes('MARK-A')`, 'isolation: share B did not open')
+    assert(await pageB.run(`localStorage.getItem('from-share-a') === null`), 'isolation: share B can read share A\'s localStorage')
     drop(pageB)
 
     // ---------- 12: removal ----------
     const rm = cli(['share', 'rm', id])
     assert(rm.status === 0, 'rm failed')
-    assert((await fetch(`${origin}/s/${id}/`)).status === 410 && (await fetch(link, { redirect: 'manual' })).status === 410, 'rm: the link does not say it was removed')
+    assert((await fetch(`${S}/`)).status === 410 && (await fetch(link, { redirect: 'manual' })).status === 410, 'rm: the link does not say it was removed')
     const row = (await sql(`SELECT deleted_at FROM shares WHERE id = '${id}'`))[0]
     assert(row?.deleted_at, 'rm: no tombstone on the share')
     cli(['share', 'rm', idB])

@@ -30,7 +30,7 @@ let gh
 before(async () => { gh = await startFakeGitHub() })
 after(async () => { await gh.close() })
 
-// prtype.dev as setup leaves it: path mode, sign-in on, one owner (not yet signed in with GitHub).
+// prtype.dev as setup leaves it: isolated share origins, sign-in on, one owner (not yet signed in with GitHub).
 async function makeEnv(extra = {}) {
   const sql = new DatabaseSync(':memory:')
   sql.exec(readFileSync(new URL('../host/schema.sql', import.meta.url), 'utf8'))
@@ -53,13 +53,14 @@ async function makeEnv(extra = {}) {
   })
   const DB = { sql, prepare: q => stmt(q) }
   return {
-    KV, DB, BASE: 'prtype.dev', PATH_MODE: '1', SIGNIN: '1',
+    KV, DB, BASE: 'prtype.dev', PATH_MODE: '0', SIGNIN: '1',
     GITHUB_CLIENT_ID: gh.clientId, GITHUB_CLIENT_SECRET: gh.clientSecret, VIEWER_KEY: KEY, GITHUB_OAUTH: gh.url, GITHUB_API: gh.url,
     ...extra,
   }
 }
 const hostFetch = env => (url, init) => worker.fetch(new Request(url, init), env)
 const call = (env, path, init) => hostFetch(env)(`${ORIGIN}${path}`, init)
+const viewer = (env, id, path, init) => hostFetch(env)(`https://${id}.prtype.dev${path}`, init)
 const metaOf = (o = {}) => Buffer.from(JSON.stringify({ title: 'Pricing', session: 's1', projectLabel: 'shop', scope: { protos: [{ id: 'pricing', variants: ['A', 'B'] }], start: 'pricing/A' }, lang: 'en', ...o })).toString('base64url')
 const put = (env, id, m = metaOf(), html = '<!doctype html><p>hi') => call(env, `/api/shares/${id}`, { method: 'PUT', headers: { ...auth, 'x-share-meta': m }, body: gzipSync(html) })
 async function publish(env, m) {
@@ -70,11 +71,11 @@ async function publish(env, m) {
   assert.equal(res.status, 200, await res.clone().text())
   return id
 }
-const state = async (env, id) => (await call(env, `/s/${id}/api/state`, { headers: XP })).json()
+const state = async (env, id) => (await viewer(env, id, '/api/state', { headers: XP })).json()
 const ownerRow = env => ({ ...env.DB.sql.prepare('SELECT gh_id, gh_login, gh_name, gh_avatar FROM owners WHERE id = ?').get('o1') })
 const signedIn = env => env.DB.sql.prepare('UPDATE owners SET gh_id = 4242, gh_login = ?, gh_name = ?, gh_avatar = ? WHERE id = ?').run('dana-test', 'Dana', 'https://avatars.githubusercontent.com/u/4242', 'o1')
 const addViewer = (env, gh_id, login) => env.DB.sql.prepare('INSERT OR REPLACE INTO viewers (gh_id, login, name, avatar, seen_at) VALUES (?, ?, ?, ?, ?)').run(gh_id, login, login.toUpperCase(), `https://avatars.example/${gh_id}`, 1)
-const cookieOf = async (id, gh_id) => `v=${await sign(KEY, 'v', { gh: gh_id, share: id, exp: Date.now() + 60_000 })}`
+const cookieOf = async (id, gh_id) => `__Host-v=${await sign(KEY, 'v', { gh: gh_id, share: id, exp: Date.now() + 60_000 })}`
 
 test('migration 0004 is the owner identity, the message and presence', () => {
   const text = readFileSync(new URL('../host/migrations/0004_owner_presence.sql', import.meta.url), 'utf8')
@@ -92,7 +93,7 @@ test('the gate: no new link before the owner signs in with GitHub; the claim lin
   const refused = await call(env, '/api/shares', { method: 'POST', headers: auth })
   assert.equal(refused.status, 403)
   assert.equal((await refused.json()).code, 'sign_in')
-  env.DB.sql.prepare("INSERT INTO ids (id, kind) VALUES ('k3x9p2abcd', 'share')").run()
+  env.DB.sql.prepare("INSERT INTO ids (id, kind, reserved_by, reserved_until) VALUES ('k3x9p2abcd', 'share', 'o1', ?)").run(Date.now() + 60_000)
   const skipped = await put(env, 'k3x9p2abcd')
   assert.equal(skipped.status, 403, 'a reserved id does not skip the gate')
   assert.equal((await skipped.json()).code, 'sign_in')
@@ -156,6 +157,26 @@ test('a claim link works once, for 10 minutes, as a claim only, and for no one w
   }
 })
 
+test('an in-flight claim cannot replace a GitHub identity bound after authorization began', async () => {
+  const env = await makeEnv()
+  const init = { redirect: 'manual' }
+  const issuing = await call(env, '/api/owner/claim', { method: 'POST', headers: auth })
+  const { url } = await issuing.json()
+  const start = await hostFetch(env)(url, init)
+  assert.equal(start.status, 302)
+  const github = await fetch(start.headers.get('location'), init)
+  signedIn(env)
+  env.DB.sql.prepare('UPDATE owners SET gh_id = ?, gh_login = ? WHERE id = ?').run(12345, 'original', 'o1')
+  const cookie = start.headers.getSetCookie()[0].split(';')[0]
+  const finished = await hostFetch(env)(github.headers.get('location'), { ...init, headers: { cookie } })
+  assert.equal(finished.status, 400)
+  assert.equal(ownerRow(env).gh_id, 12345)
+  assert.equal(ownerRow(env).gh_login, 'original')
+  const retry = await call(env, '/api/owner/claim', { method: 'POST', headers: auth })
+  assert.equal(retry.status, 409)
+  assert.equal((await retry.json()).code, 'already_linked')
+})
+
 test('a host that cannot run sign-in neither asks for it nor hands out claims', async () => {
   const env = await makeEnv({ SIGNIN: '0' })
   const off = await call(env, '/api/owner/claim', { method: 'POST', headers: auth })
@@ -198,14 +219,14 @@ test('presence: signed-in viewers only, at most one write per 50 s, metered, qui
   signedIn(env)
   const id = await publish(env)
   addViewer(env, 7, 'ana')
-  const here = (cookie, body = { route: 'pricing/A' }) => call(env, `/s/${id}/api/here`, { method: 'POST', headers: { ...XP, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) })
+  const here = (cookie, body = { route: 'pricing/A' }) => viewer(env, id, '/api/here', { method: 'POST', headers: { ...XP, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) })
   const row = () => env.DB.sql.prepare('SELECT route, at FROM presence WHERE share_id = ? AND gh_id = 7').get(id)
   const writes = () => env.DB.sql.prepare("SELECT n FROM budget WHERE day = ? AND what = 'd1_write'").get(today())?.n ?? 0
   const out = await here(null)
   assert.equal(out.status, 401)
   assert.equal((await out.json()).code, 'signin')
   assert.equal((await here(await cookieOf('zzzzzzzzzz', 7))).status, 401, 'a cookie for another share is nobody here')
-  assert.equal((await call(env, `/s/${id}/api/here`, { headers: XP })).status, 405)
+  assert.equal((await viewer(env, id, '/api/here', { headers: XP })).status, 405)
   const jar = await cookieOf(id, 7)
   assert.equal((await here(jar, { route: 'x'.repeat(201) })).status, 400)
   const w0 = writes()
@@ -236,7 +257,7 @@ test('the owner list: message, views, and the latest 8 faces of the last 30 days
   const id = await publish(env, metaOf({ message: 'Hi' }))
   const other = await publish(env)
   // Two views today (the page served), one HEAD that isn't one.
-  for (const method of ['GET', 'GET', 'HEAD']) assert.equal((await call(env, `/s/${id}/`, { method })).status, 200)
+  for (const method of ['GET', 'GET', 'HEAD']) assert.equal((await viewer(env, id, '/', { method })).status, 200)
   env.DB.sql.prepare("INSERT INTO views (share_id, link_id, day, n) VALUES (?, '', '2026-01-01', 5)").run(id)
   const now = Date.now()
   for (let i = 1; i <= 10; i++) {
@@ -390,7 +411,7 @@ test('a viewer replies on the link: the reply joins the first comment\'s thread,
   const id = await publish(env)
   addViewer(env, 77, 'noa')
   const cookie = await cookieOf(id, 77)
-  const post = body => call(env, `/s/${id}/api/comments`, { method: 'POST', headers: { ...XP, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const post = body => viewer(env, id, '/api/comments', { method: 'POST', headers: { ...XP, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const first = crypto.randomUUID(), second = crypto.randomUUID(), third = crypto.randomUUID()
   const target = { x: 10, y: 20, view: { size: 'desktop', w: 1440, h: 900 } }
   assert.equal((await post({ id: first, variant: 'pricing/B', body: 'too dark', target })).status, 201)
