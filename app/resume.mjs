@@ -28,6 +28,9 @@ const KEEP = 2000
 // Two files saved together can have their numbers sent before either update, so the page may
 // count one it never got. Changes this close to the last one the page took are sent again.
 const MARGIN_MS = 3000
+// A design edited this lately isn't sent ahead of its page (preload.mjs), so a page that loads again for
+// an edit isn't sent back once more by the next one.
+const QUIET_MS = 15_000
 // Written whole by a rename, which the watcher can report as a new file; neither adds a prototype.
 const REWRITTEN = /[/\\](session\.json|meta\.ts)$/
 // Read into registry.ts (registry-data.mjs), so a change to one is a change to that.
@@ -39,7 +42,8 @@ export function resumeHmr(dir) {
   let boot = randomBytes(8).toString('hex')
   const log = []
   let seq = 0
-  // The pages sent, by number: the last change before their modules were read.
+  // The pages sent, by number: the last change before their modules were read, and their design's files
+  // when those came along.
   const pages = new Map()
   let page = 0
   let server
@@ -76,8 +80,9 @@ export function resumeHmr(dir) {
       // Every page known so far is to load again: the ones away find out when they come back.
       renew: () => { boot = randomBytes(8).toString('hex') },
       now: () => seq,
-      sent(since) {
-        pages.set(++page, { since })
+      quiet: files => !log.some(e => files.has(e.file) && Date.now() - e.at < QUIET_MS),
+      sent(since, files) {
+        pages.set(++page, { since, files: new Set(files) })
         pages.delete(page - 200)
         return page
       },
@@ -95,6 +100,8 @@ export function resumeHmr(dir) {
           if (!log.length || seen < log[0].seq - 1) return reply({ reload: true })
           const last = fresh ? null : log.find(e => e.seq === seen)
           const missed = log.filter(e => e.seq > seen || (last && e.at > last.at - MARGIN_MS))
+          // The copy of its design it has is an old one.
+          if (fresh && missed.some(e => fresh.files.has(e.file))) return reply({ reload: true })
           let ok = false
           try { ok = replay(missed, client) } catch (e) {
             s.config.logger.warn(`[prototype] catching a page up failed, it reloads: ${e?.message ?? e}`)

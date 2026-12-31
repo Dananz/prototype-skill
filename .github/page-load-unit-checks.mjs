@@ -148,3 +148,28 @@ test('a page that starts is sent what changed since it was read', () => {
   assert.deepEqual(hello.now({ boot, page: sent }), { boot, seq: 2 })
   assert.deepEqual(reloaded, [registry])
 })
+
+test('the design in the address comes along when it is compiled and nobody is editing it', async () => {
+  const design = ['/src/protos/home/A.tsx?t=9', '/src/protos/home/parts.tsx'], alone = { hints: START, scripts: ['globalThis.__protoPage = 7:'] }
+  for (const url of ['/home/A', '/home/A?dv=1', '/home/A/state']) assert.deepEqual(await page(url), { hints: [...START, ...design].sort(), scripts: ['globalThis.__protoPage = 7:/src/protos/home/A.tsx,/src/protos/home/parts.tsx'] })
+  assert.deepEqual(await page('/home/A', { quiet: () => false }), alone)
+  assert.deepEqual(await page('/home/A', {}, ['/src/protos/home/A.tsx?t=9']), alone)
+  for (const url of ['/home', '/home/B', '/other/A', '/home/a']) assert.deepEqual(await page(url), alone)
+})
+
+test('a page whose design changed on the way loads again, once', () => {
+  const plugin = resumeHmr(root), hello = handshake(plugin), boot = bootOf(plugin), files = new Set(['/app/src/protos/home/A.tsx'])
+  const edit = file => plugin.hotUpdate.call({ environment: { name: 'client' } }, { type: 'update', file, modules: [{}] })
+  const first = plugin.api.sent(plugin.api.now(), files)
+  assert.equal(plugin.api.quiet(files), true)
+  edit('/app/src/protos/other/A.tsx')
+  assert.deepEqual(hello({ boot, page: first }), { boot, seq: 1 })
+  edit('/app/src/protos/home/A.tsx')
+  assert.deepEqual(hello({ boot, page: first }), { reload: true })
+  // What it gets then is the design as it was read after the edit, and it isn't sent ahead again.
+  assert.equal(plugin.api.quiet(files), false)
+  assert.deepEqual(hello({ boot, page: plugin.api.sent(plugin.api.now(), files) }), { boot, seq: 2 })
+  // A page that knows its place gets the changes themselves, and one without a design just goes on.
+  assert.deepEqual(hello({ boot, seen: 2, page: first }), { boot, seq: 2 })
+  assert.deepEqual(hello({ boot }), { boot, seq: 2 })
+})
