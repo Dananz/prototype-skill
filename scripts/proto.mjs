@@ -2645,14 +2645,19 @@ function recordBatchAsks(dir, batches) {
   const summary = []
   const at = new Date().toISOString()
   for (const [route, texts] of byRoute) {
-    let t
-    try { t = target(dir, route) } catch { continue }
-    const key = `${t.proto}/${t.variant}`
-    own(dir, t.proto)
-    keepVersion(dir, t, texts, at)
-    patchSession(dir, now => ({ asks: { ...now.asks, [key]: [...(now.asks?.[key] || []), ...texts.map(text => ({ at, text }))] } }))
-    const n = versionsOf(dir, t.proto, t.variant).length
-    summary.push(`${key} (${texts.length} ask${texts.length === 1 ? '' : 's'}${n ? `, ${n} version${n === 1 ? '' : 's'} kept` : ''})`)
+    const [proto, variant] = route.split('/')
+    // The batch is taken already: target() would end the script here, and no comment would ever print.
+    let meta = null
+    try { meta = readMeta(dir, proto) } catch { /* a meta.ts being edited */ }
+    if (!meta?.variants?.[variant]) {
+      console.log(`ask not recorded: ${routeShown(route)} is not in the app now (removed or renamed since the comment, or its meta.ts can't be read)`)
+      continue
+    }
+    own(dir, proto)
+    keepVersion(dir, { proto, variant }, texts, at)
+    patchSession(dir, now => ({ asks: { ...now.asks, [route]: [...(now.asks?.[route] || []), ...texts.map(text => ({ at, text }))] } }))
+    const n = versionsOf(dir, proto, variant).length
+    summary.push(`${route} (${texts.length} ask${texts.length === 1 ? '' : 's'}${n ? `, ${n} version${n === 1 ? '' : 's'} kept` : ''})`)
   }
   if (summary.length) console.log(`asks recorded: ${summary.join(', ')} (no need to run proto ask again)`)
 }

@@ -168,6 +168,7 @@ export async function buildShare({ sessionDir, scope, info, localOnly = false })
   const started = Date.now()
   let tmp
   try {
+    mkdirSync(tmpdir(), { recursive: true }) // it may have gone with the agent run that started the server (stills.mjs)
     tmp = mkdtempSync(join(tmpdir(), 'proto-share-'))
     const scopeFile = join(tmp, 'scope.json'), out = join(tmp, 'out')
     writeFileSync(scopeFile, JSON.stringify({ scope, info: fullInfo }))

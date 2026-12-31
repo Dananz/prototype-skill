@@ -149,6 +149,12 @@ For a quick comparison in a chat that supports interactive HTML, ask for
 an inline prototype. The sounds travel with the HTML and its selection stays
 local. See the [audio guide](references/audio.md) for commands and formats.
 
+## Questions you can tap
+
+When Prototype is in use and the agent needs to know which screen or layout you
+mean, it shows the answers as clickable numbered options in the chat instead of
+describing them. Reply with a number. This needs a chat that renders HTML.
+
 ## Comments and follow-ups
 
 Keep talking in the same conversation and everything lands in the same app:

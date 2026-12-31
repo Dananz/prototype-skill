@@ -229,8 +229,9 @@ function pick(route, off) {
 // A favorite is the user's own mark on a variant, for finding it again among many: kept in
 // meta.ts as `favorites` (letter IDs in the page's order), where `proto fav` reads and writes it
 // too. Unlike a pick it asks nothing of the agent, so it is no comment. Returns the list as it is now.
+// starred: the stills' own way to write it (stills.mjs), once they are loaded.
 const order = (a, b) => a.length - b.length || a.localeCompare(b)
-function fav({ proto, variant, on }) {
+function fav({ proto, variant, on }, starred = (_, write) => write()) {
   if (typeof proto !== 'string' || typeof variant !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(proto) || !/^[A-Z]{1,2}$/.test(variant)) throw Object.assign(new Error('send { proto, variant, on }'), { status: 400 })
   let text, meta
   try { text = readFileSync(metaFile(proto), 'utf8'); meta = metaOf(text) } catch { throw Object.assign(new Error(`src/protos/${proto}/meta.ts is missing or isn't plain JSON`), { status: 404 }) }
@@ -240,7 +241,7 @@ function fav({ proto, variant, on }) {
   if (now.join() === was.join()) return now
   if (now.length) meta.favorites = now
   else delete meta.favorites
-  writeWhole(metaFile(proto), withMeta(text, meta))
+  starred(proto, () => writeWhole(metaFile(proto), withMeta(text, meta)))
   return now
 }
 
@@ -976,6 +977,7 @@ export function prototypeServer(session) {
       sharesReady.catch(e => console.error(`share links are off: ${e?.message || e}`))
       // The map's stills (stills.mjs): taken here in headless Chrome from the page at this server's own
       // address, and served as files. A still that's ready reaches the page as `proto:still`.
+      let starred
       const stillsReady = import('./stills.mjs').then(({ stillServer }) => {
         const stills = stillServer({
           root: dir, watcher: server.watcher,
@@ -987,6 +989,7 @@ export function prototypeServer(session) {
           },
           emit: data => server.ws.send({ type: 'custom', event: 'proto:still', data }),
         })
+        starred = stills.starred
         server.httpServer?.once('close', () => stills.close())
         return stills
       })
@@ -1130,7 +1133,7 @@ export function prototypeServer(session) {
             }
             if (route === '/fav') {
               let favorites
-              try { favorites = fav(data) } catch (e) { return fail(e.status || 500, e.message) }
+              try { favorites = fav(data, starred) } catch (e) { return fail(e.status || 500, e.message) }
               res.setHeader('content-type', 'application/json')
               return res.end(JSON.stringify({ favorites }))
             }

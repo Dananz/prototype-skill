@@ -47,7 +47,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { classicShell, connectChrome, waitReady } from './chrome.mjs'
+import { classicShell, connectChrome, PageStuck, waitReady } from './chrome.mjs'
 import { numberOf } from '../app/numbers.mjs'
 
 const args = process.argv.slice(2)
@@ -815,7 +815,15 @@ try {
   }
   let next = 0
   await Promise.all(Array.from({ length: Math.min(TABS, routeJobs.length) }, async () => {
-    while (next < routeJobs.length) { const i = next++; await shootRoute(routeJobs[i]) }
+    while (next < routeJobs.length) {
+      const i = next++
+      try { await shootRoute(routeJobs[i]) } catch (e) {
+        // One design that hangs leaves the others' shots and sheet as they are.
+        if (!(e instanceof PageStuck)) throw e
+        console.error(`shoot: ${routeJobs[i].route}: ${e.message}, so it is left out`)
+        process.exitCode = 1
+      }
+    }
   }))
   for (const shots of taken.values()) shots.sort((x, y) => x.order - y.order)
   printed.forEach(f => f && console.log(f))
