@@ -75,6 +75,12 @@
   .pt-message:not(:hover):not(:focus-within) .pt-reply { opacity: 0; }
 }
 @media (pointer: coarse) {
+  /* Swipe to quote on touch. Keep the same action available to screen
+     readers and reveal it when navigating with a keyboard. */
+  .pt-reply:not(:focus-visible) {
+    position: absolute; clip-path: inset(50%); overflow: hidden;
+    width: 1px; height: 1px; min-height: 0; padding: 0;
+  }
   .pt-input { font-size: 16px; }
   .pt-action, .pt-count { min-height: 36px; }
 }

@@ -203,7 +203,7 @@ the rules for the pick, so review it before sharing the brief itself.
 - **Review tools:** side-by-side views, focus mode, desktop/tablet/phone layouts, state lists, autoplay and comparison. The agent checks screenshots on desktop and phone, then recommends a direction.
 - **Screenshot exports:** Share in a variant’s context menu opens a board for one or all variants. Edit captions, choose design-only, named or framed PNGs, and render phone/tablet/desktop layouts. Download selected shots one by one.
 - **Tweaks:** change a design’s declared colors, content states and switches immediately. A desktop inspector keeps controls beside the design, and a long list steps with previous, next or the arrow keys; a button in the mobile dock opens a drawer. Reset one control or all of them.
-- **Comments, copy and motion:** pin comments and tag elements, try wording options, or scrub animations and comment on a moment or range. On a phone, swipe a message left or right to quote it in a reply, or tap its reply arrow. A Try it panel can explain inputs and scenarios.
+- **Comments, copy and motion:** pin comments and tag elements, try wording options, or scrub animations and comment on a moment or range. To quote a message, swipe it left or right on a phone or click its reply arrow on desktop. A Try it panel can explain inputs and scenarios.
 
 Decide → More like this and a prototype's More variants menu request more directions.
 Needs explanation and Generate copy options request review content through the comments
