@@ -658,9 +658,10 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
   const base = `https://${id}.prtype.dev`
   const cookieOf = res => res.headers.getSetCookie()[0].split(';')[0]
   const get = (url, cookie) => call(env, url, { headers: { ...XP, cookie } })
-  let sub = '1', challenge, exchanges = 0
+  let sub = '1', challenge, exchanges = 0, down = false
   const requests = []
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    if (down) return new Response(null, { status: 503 })
     requests.push([url, opts])
     if (url === 'https://oauth2.googleapis.com/token') {
       exchanges++
@@ -684,6 +685,11 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
     challenge = q.get('code_challenge')
     const callback = q.get('redirect_uri') + '?code=test&state=' + q.get('state')
     const before = exchanges
+    down = true
+    const lost = await get(callback, state)
+    down = false
+    assert.equal(lost.headers.get('location'), base + '/?signin=failed#pricing/A')
+    assert.ok(lost.headers.getSetCookie().every(c => /Max-Age=0/.test(c)))
     assert.equal((await get(callback + 'bad', state)).status, 400)
     assert.equal((await get(callback.replace('/google/', '/github/'), state.replace('__Host-google=', '__Host-gh='))).status, 400)
     assert.equal((await get(callback.replace('code=test', 'error=access_denied'), state)).headers.get('location'), base + '/#pricing/A')
@@ -692,11 +698,13 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
     assert.equal(cb.status, 302)
     const ticket = cb.headers.get('location')
     assert.ok(ticket.startsWith(base + '/_in/auth?t='))
-    assert.equal((await get(ticket, '')).status, 400)
-    assert.equal((await get(ticket.replace(id + '.', other + '.'), nonce)).status, 400)
+    // A refused ticket signs nobody in: back to the page, whose drawer says so.
+    const refused = (r, origin) => { assert.equal(r.headers.get('location'), origin + '/?signin=failed'); assert.equal(r.headers.has('set-cookie'), false) }
+    refused(await get(ticket, ''), base)
+    refused(await get(ticket.replace(id + '.', other + '.'), nonce), `https://${other}.prtype.dev`)
     const landed = await get(ticket, nonce)
     assert.equal(landed.headers.get('location'), base + '/#pricing/A')
-    assert.equal((await get(ticket, nonce)).status, 400)
+    refused(await get(ticket, nonce), base)
     return cookieOf(landed)
   }
   const cookie = await login()

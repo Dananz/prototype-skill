@@ -4,10 +4,11 @@
 // It draws in a shadow root with its own styles, so neither the prototype's CSS nor the viewer's age
 // matters; the materials are the viewer's (app/shell/viewer/ui.tsx) and the phone drawer's (app/shell/sheet.ts).
 
-// Brand marks from @iconify-json/logos (CC0); the rest are Phosphor's own files.
+// Google's mark is from @iconify-json/logos (CC0); the rest are Phosphor's own files.
 const ICONS = {
   google: '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 256 262"><path fill="#4285f4" d="M255.878 133.451c0-10.734-.871-18.567-2.756-26.69H130.55v48.448h71.947c-1.45 12.04-9.283 30.172-26.69 42.356l-.244 1.622l38.755 30.023l2.685.268c24.659-22.774 38.875-56.282 38.875-96.027"/><path fill="#34a853" d="M130.55 261.1c35.248 0 64.839-11.605 86.453-31.622l-41.196-31.913c-11.024 7.688-25.82 13.055-45.257 13.055c-34.523 0-63.824-22.773-74.269-54.25l-1.531.13l-40.298 31.187l-.527 1.465C35.393 231.798 79.49 261.1 130.55 261.1"/><path fill="#fbbc05" d="M56.281 156.37c-2.756-8.123-4.351-16.827-4.351-25.82c0-8.994 1.595-17.697 4.206-25.82l-.073-1.73L15.26 71.312l-1.335.635C5.077 89.644 0 109.517 0 130.55s5.077 40.905 13.925 58.602z"/><path fill="#eb4335" d="M130.55 50.479c24.514 0 41.05 10.589 50.479 19.438l36.844-35.974C195.245 12.91 165.798 0 130.55 0C79.49 0 35.393 29.301 13.925 71.947l42.211 32.783c10.59-31.477 39.891-54.251 74.414-54.251"/></svg>',
-  github: '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 256 250"><path fill="currentColor" d="M128.001 0C57.317 0 0 57.307 0 128.001c0 56.554 36.676 104.535 87.535 121.46c6.397 1.185 8.746-2.777 8.746-6.158c0-3.052-.12-13.135-.174-23.83c-35.61 7.742-43.124-15.103-43.124-15.103c-5.823-14.795-14.213-18.73-14.213-18.73c-11.613-7.944.876-7.78.876-7.78c12.853.902 19.621 13.19 19.621 13.19c11.417 19.568 29.945 13.911 37.249 10.64c1.149-8.272 4.466-13.92 8.127-17.116c-28.431-3.236-58.318-14.212-58.318-63.258c0-13.975 5-25.394 13.188-34.358c-1.329-3.224-5.71-16.242 1.24-33.874c0 0 10.749-3.44 35.21 13.121c10.21-2.836 21.16-4.258 32.038-4.307c10.878.049 21.837 1.47 32.066 4.307c24.431-16.56 35.165-13.12 35.165-13.12c6.967 17.63 2.584 30.65 1.255 33.873c8.207 8.964 13.173 20.383 13.173 34.358c0 49.163-29.944 59.988-58.447 63.157c4.591 3.972 8.682 11.762 8.682 23.704c0 17.126-.148 30.91-.148 35.126c0 3.407 2.304 7.398 8.792 6.14C219.37 232.5 256 184.537 256 128.002C256 57.307 198.691 0 128.001 0m-80.06 182.34c-.282.636-1.283.827-2.194.39c-.929-.417-1.45-1.284-1.15-1.922c.276-.655 1.279-.838 2.205-.399c.93.418 1.46 1.293 1.139 1.931m6.296 5.618c-.61.566-1.804.303-2.614-.591c-.837-.892-.994-2.086-.375-2.66c.63-.566 1.787-.301 2.626.591c.838.903 1 2.088.363 2.66m4.32 7.188c-.785.545-2.067.034-2.86-1.104c-.784-1.138-.784-2.503.017-3.05c.795-.547 2.058-.055 2.861 1.075c.782 1.157.782 2.522-.019 3.08m7.304 8.325c-.701.774-2.196.566-3.29-.49c-1.119-1.032-1.43-2.496-.726-3.27c.71-.776 2.213-.558 3.315.49c1.11 1.03 1.45 2.505.701 3.27m9.442 2.81c-.31 1.003-1.75 1.459-3.199 1.033c-1.448-.439-2.395-1.613-2.103-2.626c.301-1.01 1.747-1.484 3.207-1.028c1.446.436 2.396 1.602 2.095 2.622m10.744 1.193c.036 1.055-1.193 1.93-2.715 1.95c-1.53.034-2.769-.82-2.786-1.86c0-1.065 1.202-1.932 2.733-1.958c1.522-.03 2.768.818 2.768 1.868m10.555-.405c.182 1.03-.875 2.088-2.387 2.37c-1.485.271-2.861-.365-3.05-1.386c-.184-1.056.893-2.114 2.376-2.387c1.514-.263 2.868.356 3.061 1.403"/></svg>',
+  github: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,104v8a56.06,56.06,0,0,1-48.44,55.47A39.8,39.8,0,0,1,176,192v40a8,8,0,0,1-8,8H104a8,8,0,0,1-8-8V216H72a40,40,0,0,1-40-40A24,24,0,0,0,8,152a8,8,0,0,1,0-16,40,40,0,0,1,40,40,24,24,0,0,0,24,24H96v-8a39.8,39.8,0,0,1,8.44-24.53A56.06,56.06,0,0,1,56,112v-8a58.14,58.14,0,0,1,7.69-28.32A59.78,59.78,0,0,1,69.07,28,8,8,0,0,1,76,24a59.75,59.75,0,0,1,48,24h24a59.75,59.75,0,0,1,48-24,8,8,0,0,1,6.93,4,59.74,59.74,0,0,1,5.37,47.68A58,58,0,0,1,216,104Z"/></svg>',
+  warn: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm-8,56a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm8,104a12,12,0,1,1,12-12A12,12,0,0,1,128,184Z"/></svg>',
   user: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24ZM74.08,197.5a64,64,0,0,1,107.84,0,87.83,87.83,0,0,1-107.84,0ZM96,120a32,32,0,1,1,32,32A32,32,0,0,1,96,120Zm97.76,66.41a79.66,79.66,0,0,0-36.06-28.75,48,48,0,1,0-59.4,0,79.66,79.66,0,0,0-36.06,28.75,88,88,0,1,1,131.52,0Z"/></svg>',
   close: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>',
   wait: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M236,128a108,108,0,0,1-216,0c0-42.52,24.73-81.34,63-98.9A12,12,0,1,1,93,50.91C63.24,64.57,44,94.83,44,128a84,84,0,0,0,168,0c0-33.17-19.24-63.43-49-77.09A12,12,0,1,1,173,29.1C211.27,46.66,236,85.48,236,128Z"/></svg>',
@@ -25,6 +26,8 @@ svg{display:block;width:100%;height:100%}
 .head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 h2{margin:0;font-size:15px;font-weight:600;line-height:1.4}
 p{margin:0;color:var(--dim);line-height:1.45}
+.bad{display:flex;align-items:center;gap:6px;color:#e11d48;margin-top:10px}.dark .bad{color:#fda4af}
+.bad i{width:16px;height:16px;flex:none}
 .x{display:grid;place-items:center;flex:none;border:0;background:none;color:var(--dim);cursor:pointer;padding:0}
 .x svg{width:16px;height:16px}
 .go{display:flex;align-items:center;justify-content:center;gap:10px;background:var(--fill);font-weight:500;transition:background-color .15s}
@@ -65,8 +68,8 @@ dialog.out{opacity:0;scale:.95}
 `
 
 const WORDS = {
-  en: { dir: 'ltr', title: 'Sign in to comment', short: 'Sign in', about: 'Your name will appear beside your comments.', google: 'Continue with Google', github: 'Continue with GitHub', close: 'Close', privacy: 'Privacy', terms: 'Terms' },
-  he: { dir: 'rtl', title: 'התחברות כדי להגיב', short: 'התחברות', about: 'השם שלך יופיע לצד התגובות שלך.', google: 'התחברות עם Google', github: 'התחברות עם GitHub', close: 'סגור', privacy: 'פרטיות', terms: 'תנאי שימוש' },
+  en: { dir: 'ltr', title: 'Sign in to comment', short: 'Sign in', about: 'Your name will appear beside your comments.', google: 'Sign in with Google', github: 'Sign in with GitHub', failed: 'Sign-in didn’t finish. Try again.', close: 'Close', privacy: 'Privacy', terms: 'Terms' },
+  he: { dir: 'rtl', title: 'התחברות כדי להגיב', short: 'התחברות', about: 'השם שלך יופיע לצד התגובות שלך.', google: 'התחברות עם Google', github: 'התחברות עם GitHub', failed: 'ההתחברות לא הושלמה. אפשר לנסות שוב.', close: 'סגור', privacy: 'פרטיות', terms: 'תנאי שימוש' },
 }
 
 // The page's script, as text: the deploy's bundler rewrites functions, and its helpers aren't on the page.
@@ -154,7 +157,7 @@ function drag(d) {
   d.addEventListener('click', e => { if (moved) { moved = false; e.preventDefault(); e.stopImmediatePropagation() } }, true)
 }
 
-function open(a) {
+function open(a, failed) {
   if (box) return
   const w = W(), host = make('div'), root = host.attachShadow({ mode: 'open' }), d = make('dialog', 'out')
   from = a
@@ -163,7 +166,6 @@ function open(a) {
   host.dataset.signinSheet = ''
   d.dir = w.dir
   d.tabIndex = -1
-  d.autofocus = true
   d.classList.toggle('dark', document.documentElement.classList.contains('dark'))
   d.setAttribute('aria-labelledby', 'title')
   const head = make('div', 'head'), h = make('h2'), x = make('button', 'x', ICONS.close), p = make('p'), law = make('div', 'law')
@@ -197,7 +199,10 @@ function open(a) {
     l.textContent = w[id]
     law.append(l)
   }
-  d.append(make('div', 'grip'), head, p, ...ways, law)
+  const bad = failed ? [make('p', 'bad', '<i aria-hidden="true">' + ICONS.warn + '</i>')] : []
+  bad[0]?.setAttribute('role', 'alert')
+  bad[0]?.append(w.failed)
+  d.append(make('div', 'grip'), head, p, ...bad, ...ways, law)
   root.append(make('style', '', STYLE), d)
   drag(d)
   d.addEventListener('cancel', e => { e.preventDefault(); close() })
@@ -205,6 +210,7 @@ function open(a) {
   document.body.append(host)
   box = d
   d.showModal()
+  d.focus({ preventScroll: true })
   place(d)
   d.getBoundingClientRect()
   d.classList.remove('out')
@@ -226,12 +232,14 @@ addEventListener('resize', () => { if (box) place(box) })
 // Back from the provider's page, the browser may show this one as it was left.
 addEventListener('pageshow', e => { if (e.persisted && box) { box.getRootNode().host.remove(); box = null } })
 
-// The button pressed before this script was here went to the host, which sent the viewer back to open it.
+// The host sends the viewer back to open it: for a button pressed before this script was here, or
+// when a sign-in didn't finish.
 const url = new URL(location.href)
 if (url.searchParams.has('signin')) {
+  const failed = url.searchParams.get('signin') === 'failed'
   url.searchParams.delete('signin')
   history.replaceState(history.state, '', url.pathname + url.search + url.hash)
-  addEventListener('DOMContentLoaded', () => open(null))
+  addEventListener('DOMContentLoaded', () => open(null, failed))
 }
 `
 

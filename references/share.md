@@ -302,7 +302,7 @@ Viewers choose **Sign in to comment** and continue with Google or GitHub when bo
 The choice opens over the page: a drawer on a phone, a card by the button on a wide screen. The host
 adds it to every page it serves (`host/lib/signin-sheet.mjs`), so links already out have it too, and
 their old **Sign in with GitHub** button reads like today's. Changing it needs a host deploy, never
-a new upload of a share. A Google
+a new upload of a share. A sign-in that fails comes back to the page with the drawer open, saying so. A Google
 account can comment, even if its owner has no GitHub account. Publishing and managing shares
 still require GitHub. Comments wait on the host until the owner acts on them.
 

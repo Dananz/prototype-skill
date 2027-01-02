@@ -1,5 +1,7 @@
 // Public pages linked from Google Auth Platform and the sign-in screen. No
 // viewer cookies, provider credentials, analytics, or share IDs on these pages.
+import { FONT } from './pages.mjs'
+
 const pages = {
   comments: {
     title: 'Comments on shared prototypes',
@@ -34,18 +36,18 @@ export function commentInfo(path) {
   const link = (k, label) => `<a ${k === key ? 'aria-current="page"' : ''} href="/auth/${k}">${label}</a>`
   return new Response(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title} · Prototype</title>
+<title>${title} · Prototype</title>${FONT}
 <style>
-:root{color-scheme:light dark;--bg:#fafafa;--text:#18181b;--dim:#52525b;--line:#dddde0}
+:root{color-scheme:light dark;--bg:#fafafa;--text:#18181b;--dim:#52525b;--line:#e4e4e7}
 @media(prefers-color-scheme:dark){:root{--bg:#09090b;--text:#fafafa;--dim:#b4b4bc;--line:#303034}}
-body{background:var(--bg);color:var(--text);font:16px/1.6 system-ui,sans-serif;margin:0 auto;max-width:640px;padding:clamp(24px,6vw,64px) 24px}
+body{background:var(--bg);color:var(--text);font:450 16px/1.6 'Google Sans',ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;margin:0 auto;max-width:640px;padding:clamp(24px,6vw,64px) 24px}
 header,nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
 header,footer{font-size:14px}header{border-bottom:1px solid var(--line);padding-bottom:18px}
 a{color:inherit;text-underline-offset:3px}header a{text-decoration:none}a:hover{text-decoration:underline}
-header>a{font-size:18px;font-weight:700;letter-spacing:-.04em}nav a,p{color:var(--dim)}
+header>a{font-size:18px;font-weight:600}nav a,p{color:var(--dim)}
 [aria-current]{color:var(--text);font-weight:600}
-h1{font-size:clamp(28px,5vw,36px);line-height:1.16;letter-spacing:-.035em;margin:36px 0 28px;text-wrap:balance}
-h2{font-size:18px;letter-spacing:-.015em;margin:24px 0 4px}p{margin:0}
+h1{font-size:clamp(28px,5vw,36px);font-weight:600;line-height:1.16;margin:36px 0 28px;text-wrap:balance}
+h2{font-size:18px;font-weight:600;margin:24px 0 4px}p{margin:0}
 footer{margin-top:32px;border-top:1px solid var(--line);padding-top:18px}
 </style></head><body>
 <header><a href="/">Prototype</a><nav>${link('comments', 'Comments')}${link('privacy', 'Privacy')}${link('terms', 'Terms')}</nav></header>
@@ -53,6 +55,6 @@ footer{margin-top:32px;border-top:1px solid var(--line);padding-top:18px}
 <footer>Contact <a href="mailto:support@dananz.com">support@dananz.com</a></footer>
 </body></html>`, { headers: {
     'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer',
-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   } })
 }
