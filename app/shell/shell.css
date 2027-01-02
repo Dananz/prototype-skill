@@ -1,10 +1,15 @@
-/* Only this app's own folders are scanned: the parent .prototypes folder is git-ignored,
-   which would otherwise hide everything here from Tailwind. */
-@import "tailwindcss" source(none);
+/* A project theme can include compiled utilities. Generate ours last so a repeated
+   .flex or .hidden cannot override responsive rules like sm:hidden and sm:flex. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "../src/theme.css";
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "@fontsource-variable/google-sans";
+
+/* Scan only the app's own folders, even under the git-ignored .prototypes folder. */
 @source "../shell";
 @source "../src";
-@import "../src/theme.css";
-@import "@fontsource-variable/google-sans";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
