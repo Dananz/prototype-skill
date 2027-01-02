@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import './pick-parents-checks.mjs'
+import { feedbackTargets } from '../app/working.mjs'
 
 const skill = dirname(dirname(fileURLToPath(import.meta.url)))
 const identityVars = ['PROTO_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_SESSION_ID', 'PROTO_AGENT', 'PROTO_AGENT_PID', 'CLAUDE_PID', 'T3CODE_THREAD_ID']
@@ -89,6 +90,15 @@ test('comments taken by a dead generic agent are recovered once', () => fixture(
   assert.doesNotMatch(call(['inbox', '--session', 'thread'], env).stdout, /taken earlier by a session that ended/)
 }))
 
+test('only owner edits point at work, with one target per exploration', () => {
+  assert.deepEqual([...feedbackTargets([
+    { route: 'home/B' }, { route: 'home/B/empty' }, { route: 'home/C', withdrawn: true },
+    { route: 'home/A', from: { viewer: 'Sam' } }, { route: 'home/D', action: 'unpick' },
+    { route: 'other/CB', action: 'option' }, { route: 'mix/B' }, { route: 'mix/A' }, { route: 'mix/B' },
+    { route: 'catalog/X', catalog: {} }, { route: 'general' }, { route: 'new/A', action: 'more-variants' },
+  ])], [['home', 'B'], ['other', 'CB'], ['mix', '']])
+})
+
 test('inbox prints the direct link the final answer needs', () => fixture(({ call, session }) => {
   const dir = session('thread')
   writeFileSync(join(dir, 'session.json'), JSON.stringify({ id: 'p-0000test', localUrl: 'http://example.test/app/' }))
@@ -101,6 +111,7 @@ test('inbox prints the direct link the final answer needs', () => fixture(({ cal
     return r.stdout
   }
   const viewer = { route: 'cart/A', from: { share: 's1', version: 1, viewer: 'sam' } }
+  assert.match(send('focused', [{ route: 'home/CB/details' }, { route: 'home/CB' }, viewer]), /^Link for your final answer: http:\/\/example\.test\/app\/home\/CB\?c=thread$/m)
   assert.match(send('one', [{ route: 'home/A' }, { route: 'home/B' }, viewer]), /^Link for your final answer: http:\/\/example\.test\/app\/home\?c=thread$/m)
   assert.match(send('two', [{ route: 'home/A' }, { route: 'cart/A' }]), /^Link for your final answer: http:\/\/example\.test\/app\/\?c=thread$/m)
   // No owner comment on a prototype, so there is no prototype to link.

@@ -141,6 +141,8 @@ export default {
   'Full screen': 'מסך מלא',
   '1 comment': 'הערה אחת',
   'Not picked yet': 'עוד לא נבחר',
+  'Working version': 'מה שעובדים עליו',
+  'Continue with {v}': 'להמשיך ב־{v}',
   '{agent} suggests {v}': '{agent} ממליץ על {v}',
   'Why {v}:': 'למה {v}:',
   '{agent}’s pick': 'הבחירה של {agent}',
