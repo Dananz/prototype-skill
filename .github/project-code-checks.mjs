@@ -42,7 +42,7 @@ export async function projectCodeChecks({ proto, app, project, local, fail, open
   put('storefront/src/lib/sizes.ts', 'export const sizes = { field: \'w-[213px]\' }\n')
   const select = put('storefront/src/ui/Select.tsx', SELECT)
   const nav = put('storefront/src/ui/SideNav.tsx', 'import Link from \'next/link\'\nexport function SideNav() { return <Link href="/">Home</Link> }\n')
-  put('storefront/src/index.css', '@import "tailwindcss";\n@theme { --color-storefront: #0f5e52; --color-paper: #f6f4ee; --radius-control: 10px; --spacing-8: 7px; }\nbody { background: #221100; font-family: Georgia, serif; }\nbutton { text-transform: uppercase; }\n')
+  put('storefront/src/index.css', '@import "tailwindcss";\n@theme { --color-storefront: #0f5e52; --color-paper: #f6f4ee; --radius-control: 10px; --spacing-8: 7px; }\nbody { background: #221100; font-family: Georgia, serif; }\nbutton { text-transform: uppercase; }\n@layer utilities { .flex { display: flex } .hidden { display: none } }\n')
 
   const loads = f => fetch(`${local}__proto/loads?file=${encodeURIComponent(f)}`).then(r => r.json())
   const yes = await loads(select)
@@ -87,7 +87,13 @@ export default function A() { return <main className="app min-h-full p-8"><Selec
     assert(o.body[1] && o.body[0] === 'rgba(0, 0, 0, 0)' && (!chrome || o.chrome === 'none'), `${where}: the page around it keeps its own look: ${got}`)
   }
   const page = await openPage(`${local}realparts/A`)
-  try { check('dev', await page.run(LOOK), true) } finally { page.close() }
+  try {
+    // A compiled product stylesheet can repeat Tailwind's base utilities. The responsive
+    // classes still need to show the desktop controls and hide the phone toolbar.
+    assert(await page.run(`document.querySelector('[data-bar] [data-act="open:more"]')?.offsetWidth > 0 &&
+      !document.querySelector('[data-pill-menu]')?.offsetWidth`), 'the imported theme replaced desktop controls with the phone toolbar')
+    check('dev', await page.run(LOOK), true)
+  } finally { page.close() }
 
   const picked = proto(['shoot', 'realparts/A', '--size', '900x600', '--click', '[data-real]', '--click', '[role=option]:nth-of-type(2)'])
   assert(!picked.includes('nothing matches'), `an option in a popup on <body> can be clicked: ${picked}`)
