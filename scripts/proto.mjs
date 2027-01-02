@@ -10,7 +10,8 @@
 //             [--from-picks]   built from every variant the user picked in this session
 //             [--next]   the first parent's next versions: a pick among them is built into it
 //             [--kit[=<name>]] [--current <screen>]   on the project's design kit: its theme, parts and
-//             packages, and with --current that screen's saved Current as A (with its references)
+//             packages, and with --current that screen's saved Current as A (with its references).
+//             --from-worktree uses a matching saved Current in a linked Git worktree (read only)
 //             [--level 1..5 | --spread 1,2,3] [--existing | --new-product]   creativity in an existing product
 //             [--app <folder>]   the app of a monorepo it is for: its tokens in theme.css
 //             [--design <id> [--flow "<name>"]]   a new screen of that design (its options; #1 stands in until a pick)
@@ -158,6 +159,7 @@ const reportShared = (dir, comments, status) => comments?.some(c => c?.from?.sha
   : Promise.resolve()
 import { sharedLines } from '../app/share/viewer-text.mjs'
 import { BASE, SHELL, STACKS, installApp, syncApp } from './app-sync.mjs'
+import { worktreeCurrents } from './worktree-currents.mjs'
 import { ensureWarmChrome, stopWarmChrome } from './chrome.mjs'
 import { scheduleSkillUpdate, skillUpdateCached } from './self-update.mjs'
 import { legacySessions, locked as lockApp, longPath, ownerOf, PROJECT_DIR, projectApp, registerSession, sessionsOf } from './project.mjs'
@@ -195,7 +197,7 @@ const flags = {}
 const args = []
 // Flags that are only on or off never take the next word, so `add --from-picks mix` or
 // `pick --off hero` still reads the slug as the slug.
-const SWITCHES = new Set(['remove', 'project-default', 'existing', 'new-product', 'from-picks', 'reference-only', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet', 'copied'])
+const SWITCHES = new Set(['remove', 'project-default', 'existing', 'new-product', 'from-picks', 'reference-only', 'from-worktree', 'next', 'off', 'done', 'wait', 'unlisten', 'status', 'reconcile', 'json', 'reopen', 'focus', 'copy', 'options', 'kit', 'each', 'hebrew', 'hover', 'yes', 'all', 'local', 'new', 'sync-only', 'plan-checked', 'github', 'restart', 'no-open', 'code', 'again', 'no-serve', 'join', 'install', 'no-fork', 'fork', 'print', 'list', 'discard', 'quiet', 'copied'])
 for (let i = 1; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) { args.push(a); continue }
@@ -669,6 +671,7 @@ async function up() {
   console.log(`stack ${s.stack}`)
   for (const line of system.carryKits(project)) console.log(line)
   for (const name of kitNames()) console.log(kitLine(name, project))
+  printWorktreeCurrents(project, s.stack)
   for (const line of system.designLines(project)) console.log(line)
   for (const line of imageTools()) console.log(line)
   printListener(dir)
@@ -714,6 +717,7 @@ async function importLegacy(dir, project) {
 // After `proto add` writes a prototype: the running server lists it now, whether or not its file
 // watcher reported the new folder (app/server.mjs, /rescan).
 async function add() {
+  if (flags['from-worktree'] && typeof flags.current !== 'string') die('--from-worktree needs --current <screen>')
   if (cmd !== 'audio') await appTheme()
   const slug = addFiles()
   const s = readSession(sessionDir())
@@ -871,6 +875,7 @@ function addFiles() {
   const fresh = []
   // On the design kit: a new prototype takes its frame from it, unless told otherwise.
   const design = flags.kit || flags.current ? kitFor(s) : null
+  if (design?.root && existsSync(pdir)) die('--from-worktree needs a new prototype so its parts and references stay together')
   if (design && !existsSync(metaFile)) {
     if (!flags.kind) set.kind = design.k.kind
     if (!flags.screen && design.k.screen) set.screen = design.k.screen
@@ -895,7 +900,8 @@ function addFiles() {
     useKit(dir, pdir, slug, design, flags.current && { file: join(pdir, `A.${kit.ext}`), stub: stubOf(stub, 'A', added.A ?? current().variants.A) })
     // A saved Current is already built.
     if (flags.current && fresh.includes('A')) fresh.splice(fresh.indexOf('A'), 1)
-    if (readFileSync(join(dir, 'src', 'theme.css'), 'utf8').includes(`[data-proto-theme="kit:${design.name}"]`)) set.theme = `kit:${design.name}`
+    const scope = design.scope || `kit:${design.name}`
+    if (readFileSync(join(dir, 'src', 'theme.css'), 'utf8').includes(`[data-proto-theme="${scope}"]`)) set.theme = scope
   }
   if (!set.theme && flags.theme) set.theme = flags.theme
   // A conversation whose old app had a look of its own (scripts/import.mjs) keeps it on new prototypes.
@@ -3210,13 +3216,35 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** One line per kit, for `proto up`. */
 function kitLine(name, project) {
   const k = readKit(name), d = drift(k.sources, project), later = commitsSince(project, k.commit)
-  const screens = Object.keys(k.screens || {})
+  const screens = Object.keys(k.screens || {}).map(sn => `--current ${sn}${drift(k.screens[sn].sources, project).n ? ' (out of date)' : ''}`)
   return `kit ${name}: ${d.n ? `out of date (${driftSay(d)})` : 'up to date'}, saved ${k.savedAt.slice(0, 10)}${later ? `, ${plural(later, 'commit')} since` : ''}${screens.length ? `, Currents: ${screens.join(', ')}` : ''} · proto kit${name === 'main' ? '' : ` --kit=${name}`}`
+}
+
+function printWorktreeCurrents(project, stack, kit) {
+  const matches = worktreeCurrents(project, stack, drift, kit)
+  const unique = new Map()
+  for (const match of matches) {
+    const key = `${match.name}/${match.sn}/${match.k.stack}`
+    unique.set(key, unique.has(key) ? null : match)
+  }
+  for (const [key, match] of unique) {
+    if (!match) {
+      const [name, sn] = key.split('/')
+      console.log(`Current "${sn}" in kit ${name} matches multiple worktrees. Match locally to avoid choosing the wrong copy.`)
+      continue
+    }
+    const { name, sn, root, k } = match
+    console.log(`Current "${sn}" (${k.stack}, tracked sources unchanged in this checkout) from ${tilde(root)}: --kit=${name} --current ${sn} --from-worktree`)
+  }
+  return matches.length
 }
 
 function kitStatus() {
   const project = projectRoot(), names = kitNames()
   for (const line of system.carryKits(project)) console.log(line)
+  const selected = typeof flags.kit === 'string' ? kitName() : undefined
+  const other = printWorktreeCurrents(project, readSession(projectApp(project))?.stack, selected)
+  if (other && (selected ? !names.includes(selected) : !names.length)) return
   if (!names.length) {
     console.log('no design kit in this project yet. Once Current matches its reference: proto kit save <slug> --sources <the files its tokens and chrome came from>')
     return
@@ -3332,10 +3360,27 @@ function kitScreen() {
 
 // The kit `proto add --kit` names, checked against the session.
 function kitFor(s) {
-  const name = kitName(), k = readKit(name)
+  let name = kitName()
+  if (flags['from-worktree']) {
+    const matches = worktreeCurrents(projectRoot(), s.stack, drift, flags.kit ? name : undefined, flags.current)
+    if (!matches.length) die('no matching Current with unchanged sources and references in another worktree. Run proto kit')
+    if (matches.length > 1) die('multiple worktrees or kits match this Current. Specify --kit=<name> or match Current locally')
+    const found = matches[0]
+    console.log(`reusing Current "${found.sn}" from ${tilde(found.root)}`)
+    return { ...found, scope: `kit:${found.name}:${hashOf(join(found.kd, 'theme.css'))}` }
+  }
+  if (!flags.kit && typeof flags.current === 'string' && !Object.hasOwn(readKit(name)?.screens || {}, flags.current)) {
+    const matches = kitNames().filter(n => {
+      const kit = readKit(n)
+      return kit?.stack === s.stack && Object.hasOwn(kit.screens || {}, flags.current)
+    })
+    if (matches.length > 1) die(`multiple kits have this Current: specify ${matches.map(kitFlag).join(' or ')}`)
+    if (matches.length) name = matches[0]
+  }
+  const k = readKit(name)
   if (!k) die(`no design kit "${name}" in this project${kitNames().length ? ` (there is: ${kitNames().join(', ')})` : ''}`)
   if (k.stack !== s.stack) die(`kit ${name} was saved from a ${k.stack} session and this one is ${s.stack}`)
-  if (flags.current !== undefined && (typeof flags.current !== 'string' || !k.screens?.[flags.current])) die(`--current names a Current saved in kit ${name}${Object.keys(k.screens || {}).length ? `: ${Object.keys(k.screens).join(', ')}` : ' (it has none yet)'}`)
+  if (flags.current !== undefined && (typeof flags.current !== 'string' || !Object.hasOwn(k.screens || {}, flags.current))) die(`--current names a Current saved in kit ${name}${Object.keys(k.screens || {}).length ? `: ${Object.keys(k.screens).join(', ')}` : ' (it has none yet)'}`)
   return { name, k, kd: kitDir(name) }
 }
 
@@ -3345,7 +3390,7 @@ function kitFor(s) {
  * that screen's Current as A (only over A's stub) and its references. Then says whether the app
  * has moved on, so the agent knows to check or to go straight on.
  */
-function useKit(dir, pdir, slug, { name, k, kd }, a) {
+function useKit(dir, pdir, slug, { name, k, kd, scope = `kit:${name}` }, a) {
   const kept = []
   for (const f of k.parts) {
     if (existsSync(join(pdir, f))) kept.push(f)
@@ -3356,7 +3401,7 @@ function useKit(dir, pdir, slug, { name, k, kd }, a) {
   const themeFile = join(dir, 'src', 'theme.css'), mine = readFileSync(themeFile, 'utf8'), theirs = readFileSync(join(kd, 'theme.css'), 'utf8')
   if (mine !== theirs) {
     if (mine === readFileSync(join(APP, 'src', 'theme.css'), 'utf8')) writeFileSync(themeFile, theirs)
-    else writeFileSync(themeFile, mergeThemes(mine, [{ scope: `kit:${name}`, css: theirs }]).css)
+    else writeFileSync(themeFile, mergeThemes(mine, [{ scope, css: theirs }]).css)
   }
   const pkgFile = join(dir, 'package.json'), pkg = readJson(pkgFile, {})
   const want = Object.entries(k.packages || {}).filter(([p]) => !pkg.dependencies?.[p] && !pkg.devDependencies?.[p])
