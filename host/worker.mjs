@@ -5,6 +5,7 @@ import { page, ogPage, ROBOTS, SHARE_CSP, siteRedirect } from './lib/pages.mjs'
 import { json, fail } from './lib/http.mjs'
 import { upgraded } from './lib/upgrade.mjs'
 import { approveSignin, authCallback, authStart, claimUrl, signinReady, startIn, ticketIn } from './lib/github.mjs'
+import { commentInfo } from './lib/comment-info.mjs'
 import { ownerComments, viewerApi } from './lib/comments.mjs'
 import { claim, dropKey, metered, putClaimed, queueKey, reserveStore, room, today, usage } from './lib/budget.mjs'
 import { cron } from './lib/cron.mjs'
@@ -113,6 +114,10 @@ async function serve(req, env) {
     headers['x-proto-api'] = String(API)
     headers['x-proto-api-min'] = String(API_MIN)
     return new Response('ok', { headers })
+  }
+  if (r.at === 'info') {
+    if (!['GET', 'HEAD'].includes(req.method)) return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } })
+    return commentInfo(r.path)
   }
   await upgraded(env)
   if (r.at === 'api') return await api(req, env, url, r.path)

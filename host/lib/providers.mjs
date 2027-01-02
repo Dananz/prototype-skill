@@ -7,7 +7,7 @@ const github = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 256 
 
 // Already published viewers also enter here through /_in/start. Only the
 // selected provider starts an OAuth flow and sets the share's nonce cookie.
-export function providerPage(lang, back) {
+export function providerPage(lang, back, apex) {
   const he = lang === 'he'
   const title = he ? 'התחברות כדי להגיב' : 'Sign in to comment'
   const link = (provider, icon, label) => `<a class="provider" href="/_in/start?provider=${provider}&amp;back=${encodeURIComponent(back)}">${icon}${label}</a>`
@@ -23,6 +23,7 @@ main{margin:16px;width:min(380px,calc(100% - 32px));box-sizing:border-box;text-a
 h1{font-size:22px;letter-spacing:-.025em;margin:0}p{margin:6px auto 24px;color:var(--muted);font-size:14px;text-wrap:balance}
 a{color:var(--muted);text-decoration:none;font-size:14px;display:inline-block;padding:8px}
 .provider{display:flex;align-items:center;justify-content:center;gap:12px;border:1px solid #747775;color:#1f1f1f;background:white;font-weight:500;border-radius:12px;min-height:44px;padding:0 12px;margin-bottom:12px}
+footer{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}footer a{font-size:13px}
 a:hover{text-decoration:underline}.provider:hover{background:#f4f4f5;text-decoration:none}
 </style></head><body><main>
 <h1>${title}</h1>
@@ -30,6 +31,7 @@ a:hover{text-decoration:underline}.provider:hover{background:#f4f4f5;text-decora
 ${link('google', google, he ? 'התחברות עם Google' : 'Continue with Google')}
 ${link('github', github, he ? 'התחברות עם GitHub' : 'Continue with GitHub')}
 <a href="${esc(back)}">${he ? 'חזרה לאב הטיפוס' : 'Back to prototype'}</a>
+<footer><a href="${esc(apex)}/auth/privacy">${he ? 'מדיניות פרטיות' : 'Privacy policy'}</a><a href="${esc(apex)}/auth/terms">${he ? 'תנאי שימוש' : 'Terms of use'}</a></footer>
 </main></body></html>`
   return new Response(html, { headers: {
     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',

@@ -61,7 +61,7 @@ export function startIn(env, url, share) {
   const back = safeBack(url.origin, '/', url.searchParams.get('back'))
   if (!provider && googleReady(env)) {
     const lang = url.searchParams.get('lang')
-    return providerPage(lang === 'en' || lang === 'he' ? lang : share.lang, back)
+    return providerPage(lang === 'en' || lang === 'he' ? lang : share.lang, back, `${url.protocol}//${env.BASE}`)
   }
   if (provider && provider !== 'github' && !(provider === 'google' && googleReady(env))) return page('signin', { lang: share.lang })
   const nonce = random(16)

@@ -10,6 +10,7 @@ export function route(url, base) {
   const names = (Array.isArray(base) ? base : [base]).map(b => b.toLowerCase())
   if (names.includes(host)) {
     if (path === '/api' || path.startsWith('/api/')) return { at: 'api', path }
+    if (['/auth/comments', '/auth/privacy', '/auth/terms'].includes(path)) return { at: 'info', path }
     if (/^\/auth\/(github|google)(\/callback)?$/.test(path) || path === '/auth/github/approve') return { at: 'auth', path }
     // prtype.dev/me: the signed-in owner's links, on the host's own name only.
     if (path === '/me' || path.startsWith('/me/')) return { at: 'me', path }

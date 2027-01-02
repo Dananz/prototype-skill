@@ -593,6 +593,20 @@ test('one origin per share: <id>.prtype.dev serves it, /s/<id>/<rest> moves ther
   assert.equal((await call(paths, `/s/${p}/`)).status, 409)
 })
 
+test('public comment information stays on the apex and needs no session or database', async () => {
+  const env = await hostEnv()
+  for (const path of ['/auth/comments', '/auth/privacy', '/auth/terms']) {
+    const res = await call(env, path)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.has('set-cookie'), false)
+    const html = await res.text()
+    assert.ok(html.includes('mailto:support@dananz.com'))
+    assert.ok(html.includes('href="/auth/privacy"') && html.includes('href="/auth/terms"'))
+    assert.equal((await call(env, path, { method: 'POST' })).status, 405)
+  }
+  assert.equal(env.DB.ops.n, 0)
+})
+
 test('Google is an optional viewer choice for existing links, never an owner sign-in', async () => {
   const env = await hostEnv({ GOOGLE_CLIENT_ID: 'client' })
   const id = await publish(env, await addUser(env, 'u1', 'una'))
@@ -608,6 +622,8 @@ test('Google is an optional viewer choice for existing links, never an owner sig
   assert.equal(choice.status, 200)
   assert.equal(choice.headers.has('set-cookie'), false)
   const html = await choice.text()
+  assert.ok(html.includes('href="https://prtype.dev/auth/privacy"'))
+  assert.ok(html.includes('href="https://prtype.dev/auth/terms"'))
   assert.match(html, /provider=google&amp;back=%2F"/)
   assert.match(html, /provider=github&amp;back=%2F"/)
   assert.equal(new URL((await call(env, base + '/_in/start?provider=github')).headers.get('location')).pathname, '/auth/github')
