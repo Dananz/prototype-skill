@@ -2795,11 +2795,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         return
       }
       case 'share-link': {
-        // A link to the prototypes themselves (share-link.ts): from a variant's menu that variant
-        // alone, from the page's menus the prototype on screen.
+        // A link to the prototypes themselves (share-link.ts): from a variant's menu that variant,
+        // from the page's menus the one on screen.
         const q = arg ? byId(arg) : cur()
         if (framed || !q || componentId(q.id)) return
-        return openLinkSheet(q, arg2 || (here?.proto === q.id ? here.variant : q.variants[0]?.id ?? ''), arg2 ? 'variant' : 'proto')
+        return openLinkSheet(q, arg2 || (here?.proto === q.id ? here.variant : q.variants[0]?.id ?? ''))
       }
       case 'settings': settingsCategory = arg === 'session' || arg === 'shortcuts' ? arg : undefined; settingsOpen = true; st.open = null; st.menu = ''; st.drawer = false; render(); void refreshStatus(); return
       case 'tweaks': {
@@ -3945,12 +3945,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   const drawShare = lazyDraw<ShareProps>(() => import('./share').then(m => m.createShare()), p => !!p)
   const drawLink = lazyDraw<LinkProps>(() => import('./share-link').then(m => m.createShareLink()), p => !!p)
   const linkProtos = () => protos.map(x => ({ id: x.id, title: x.title, archived: x.archived, screen: x.screen, variants: x.variants.map(v => ({ id: v.id, name: v.name })) }))
-  /** The Share link sheet, on a prototype and its variant (from its menus, the ⋯ menu, the popover's Choose…). */
-  function openLinkSheet(q: Proto, variant: string, what: 'variant' | 'proto' | 'all', message = '') {
+  /** The Share link sheet, on a prototype and its variant (from its menus and the ⋯ menu). */
+  function openLinkSheet(q: Proto, variant: string) {
     linkOpen = true
     st.open = null; st.menu = ''; closeCard(true); render()
     drawLink({
-      protos: linkProtos(), proto: q.id, variant, what, message, dark: st.dark,
+      protos: linkProtos(), proto: q.id, variant, dark: st.dark,
       pathOf: (proto: string, v: string) => pathOf({ view: 'variant', proto, variant: v }),
       onClose: () => { linkOpen = false; drawLink(null) },
       returnFocus: () => phoneMq.matches ? menuBtn() : [...root.querySelectorAll<HTMLElement>('[data-act]')].find(el => el.dataset.act === `vm:${q.id}:${variant}` && el.getClientRects().length > 0) ?? bar.querySelector<HTMLElement>('[data-share-btn]') ?? bar.querySelector<HTMLElement>('[data-shoot=more]'),
@@ -3978,7 +3978,6 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       anchor: () => { const b = bar.querySelector<HTMLElement>('[data-share-btn]'); return b?.offsetParent ? b : null },
       pathOf: (proto: string, v: string) => pathOf({ view: 'variant', proto, variant: v }),
       onClose: () => { if (st.open === 'share') { st.open = null; render() } },
-      onChoose: (what, message) => { const q = cur(); if (q && h) openLinkSheet(q, h.variant, what, message) },
     })
   }
   if (!framed) {

@@ -2,10 +2,10 @@
 // routes (/__proto/share/*) and the share's host routes (api/*) answered by the check itself, so the
 // page is driven through every view without a host, GitHub or a network: the button's amber dot and
 // green count; signed out, Sign in with GitHub opening the claim page in a new tab and the popover
-// turning to the links once `owner` says so; home with a link behind its edits and Update; New link
-// with a starter and a message, the review, Create link and the link; Choose… opening the sheet with
-// the message; Esc and a press outside; a publish refused for sign-in; Hebrew once; the phone's pill
-// menu still opening the sheet. Then a share built for real (the session's own share build) served
+// turning to the links once `owner` says so; home with the link of the variant in view and Update;
+// all the links, each opening in its place; a new link picked by picture, with a starter and a
+// message; Esc and a press outside; a publish refused for sign-in; Hebrew once; the same panel in the
+// wide page's dialog and the phone's drawer. Then a share built for real (the session's own share build) served
 // here, its owner's message on the first visit, folded into the comments, "Shared by", and the
 // presence ping.
 //
@@ -182,101 +182,141 @@ async function main() {
   ok(true, 'signed in: the popover turns to the links')
   await tab.close()
 
-  // 3. Home: as Dananz, this prototype's link behind its edits, who is looking, views and new comments.
-  ok((await page.locator('[data-share-pop] header').innerText()).includes('as Dananz'), 'home says Share as Dananz')
-  ok((await page.locator('[data-pop-looking]').innerText()).includes('Dana is looking at #2 Two'), 'home says who is in the link now and where')
-  ok((await page.locator('[data-pop-views]').innerText()) === '14 views', 'home shows the views')
-  ok((await page.locator('[data-pop-new]').innerText()) === '2 new', 'home marks the new comments')
-  ok((await page.locator('[data-pop-behind]').innerText()).includes('You changed 1 variant since v2'), 'home says the link fell behind')
-  ok((await page.locator('[data-pop-changed] li').allInnerTexts()).join('|') === '#2 Two|Shared parts', 'home lists the changed variants and shared parts')
-  ok(await page.locator('[data-pop-row]').count() === 2, 'home lists the other links')
-  ok(await page.locator('[data-pop-row="p2v7wd"] [data-pop-row-update]').count() === 1 && await page.locator('[data-pop-row="r8m2kq"] [data-pop-row-update]').count() === 0, 'only the other link behind offers Update')
-  await page.locator('[data-pop-note]').fill('The tiles are bigger now')
+  // 3. Home: this variant's link behind its edits, who is looking and the new comments. Update asks
+  // what changed only once pressed, and the second press sends.
+  const panel = page.locator('[data-share-pop]')
+  const settle = () => sleep(600)
+  ok((await panel.locator('header').innerText()).includes('as Dananz'), 'home says as Dananz')
+  ok((await panel.locator('[data-pop-looking]').innerText()).replace(/[\u2068\u2069]/g, '').includes('Dana is looking at #2 Two'), 'home says who is in the link now and where')
+  ok((await panel.locator('[data-pop-here] [data-pop-new]').innerText()).includes('2 new'), 'home marks the new comments')
+  ok(await panel.locator('[data-pop-here] [data-link-status=behind]').count() === 1, 'home says the link fell behind')
+  ok(await panel.locator('[data-pop-note]').count() === 0, 'what changed is not asked before Update is pressed')
+  ok(await panel.locator('[data-pop-here] [data-link-copy]').count() === 1, 'a link behind offers Copy once')
   await page.locator('[data-link-preview] canvas.opacity-100').waitFor({ timeout: 30_000 }).catch(() => {})
   await shot(page, 'popover-home-behind')
-  await page.locator('[data-pop-update]').click()
-  await page.locator('[data-pop-updated]').waitFor()
-  ok(stub.update.at(-1)?.id === 'k3x9p2' && stub.update.at(-1)?.note === 'The tiles are bigger now', 'Update sends the link and the note')
-  await page.locator('[data-pop-here][data-version="3"]').waitFor()
-  ok(await page.locator('[data-pop-behind]').count() === 0, 'updated: the link is at v3 and no longer behind')
+  await panel.locator('[data-pop-update]').click()
+  await panel.locator('[data-pop-note]').fill('The tiles are bigger now')
+  ok((await panel.locator('[data-pop-changed]').innerText()).replace(/[\u2068\u2069]/g, '').includes('#2 Two, Shared parts'), 'Update names the changed variants and shared parts')
+  ok(stub.update.length === 0, 'the first press sends nothing')
+  await shot(page, 'popover-update-note')
+  await page.keyboard.press('Escape')
+  ok(await isOpen(page) && await panel.locator('[data-pop-update][aria-expanded=false]').count() === 1, 'Esc puts the question away and keeps the popover')
+  await panel.locator('[data-pop-update]').click()
+  await panel.locator('[data-pop-update]').click()
+  await panel.locator('[data-pop-here][data-version="3"]').waitFor()
+  ok(stub.update.length === 1 && stub.update[0].id === 'k3x9p2' && stub.update[0].note === 'The tiles are bigger now', 'Update sends the link and the note, once')
+  await panel.locator('[data-pop-here] [data-link-main][data-link-copy]').waitFor()
+  ok(await panel.locator('[data-pop-here] [data-link-copy]').count() === 1, 'up to date, the big button is the one Copy')
+  ok((await panel.locator('[data-link-trouble]').innerText()).includes('https://cdn.example.com'), 'updated: what will not load for viewers is said')
   ok(await page.locator('[data-share-behind]').count() === 1, 'the bar keeps its amber dot while another link is behind')
+  await panel.locator('[data-pop-here] [data-link-qr-open]').click()
+  await panel.locator('[data-link-qr-share]').waitFor()
+  await settle()
+  ok(await panel.locator('[data-share-scroll]').first().evaluate(el => { const b = el.querySelector('[data-link-qr-share]').getBoundingClientRect(), a = el.getBoundingClientRect(); return b.bottom <= a.bottom + 1 }), 'the QR code opens in sight, its Share button too')
+  await shot(page, 'popover-qr')
 
-  // 3b. A link's ⋯: disable it and back on, the row saying so; remove it in two presses.
-  const row = page.locator('[data-pop-row="r8m2kq"]')
-  ok(await row.locator('[data-pop-actions]').count() === 0, 'a link\'s Disable and Remove wait behind its ⋯')
+  // 3b. All links: a dot for each one's state; a row opens in its place into the whole link, one at a
+  // time. Disable it and back on; deleting asks once, naming the comments.
+  await panel.locator('[data-share-all]').click()
+  await settle()
+  ok(await panel.locator('[data-link-row]').count() === 5, 'all links lists this session\'s and the other projects\'')
+  await shot(page, 'popover-all')
+  const row = panel.locator('[data-link-row="r8m2kq"]')
+  await row.locator('[data-link-row-open]').click()
+  await settle()
+  const menuItem = async (of, name) => { await of.locator('[data-pop-more]').click(); await page.locator(`[data-pop-actions] [${name}]`).click() }
   await row.locator('[data-pop-more]').click()
-  await row.locator('[data-link-disable]').click()
-  await row.locator('[data-pop-disabled]').waitFor()
-  ok(stub.disabled.r8m2kq === true, 'Disable turns the link off')
-  ok(await row.locator('[data-pop-enable]').count() === 1, 'a disabled link offers Enable in plain sight')
+  await page.locator('[data-pop-actions]').waitFor()
+  await shot(page, 'popover-link-actions')
+  await page.keyboard.press('Escape')
+  await page.locator('[data-pop-actions]').waitFor({ state: 'detached' })
+  ok(await isOpen(page), 'Esc closes the menu, not the popover')
+  await menuItem(row, 'data-link-disable')
+  await row.locator('[data-link-status=disabled]').waitFor()
+  ok(stub.disabled.r8m2kq === true && await row.locator('[data-link-copy]').count() === 0, 'Disable turns the link off, and it is not copied while off')
   await shot(page, 'popover-link-disabled')
   await row.locator('[data-pop-enable]').click()
-  await page.waitForFunction(() => !document.querySelector('[data-pop-row="r8m2kq"] [data-pop-disabled]'))
-  ok(stub.disabled.r8m2kq === false, 'Enable turns it back on')
-  await row.locator('[data-pop-more]').click()
-  await shot(page, 'popover-link-actions')
-  await row.locator('[data-link-remove]').click()
-  ok((await row.locator('[data-link-remove]').innerText()).includes('5 comments') && stub.removed.length === 0, 'Remove asks once, naming the comments')
-  await row.locator('[data-link-remove]').click()
-  await page.waitForFunction(() => !document.querySelector('[data-pop-row="r8m2kq"]'))
-  ok(stub.removed.join() === 'r8m2kq', 'the second press removes the link')
-  ok(await isOpen(page) && await page.evaluate(() => !!document.activeElement?.closest('[data-share-pop]')), 'after a remove the popover stays open, with the focus in it')
+  await row.locator('[data-link-status=current]').waitFor()
+  ok(stub.disabled.r8m2kq === false, 'the big button enables it again')
+  await menuItem(row, 'data-link-remove')
+  await settle()
+  ok((await row.locator('[data-link-confirm]').innerText()).includes('5 comments') && stub.removed.length === 0, 'Delete asks once, naming the comments')
+  await shot(page, 'popover-delete')
+  await row.locator('[data-link-keep]').click()
+  await settle()
+  ok(stub.removed.length === 0 && await row.locator('[data-pop-more]').isVisible(), 'Cancel keeps the link')
+  await menuItem(row, 'data-link-remove')
+  await row.locator('[data-link-remove-yes]').click()
+  await row.waitFor({ state: 'detached' })
+  ok(stub.removed.join() === 'r8m2kq', 'the second press deletes the link')
+  ok(await isOpen(page) && await page.evaluate(() => !!document.activeElement?.closest('[data-share-pop]')), 'after a delete the popover stays open, with the focus in it')
 
-  // 3c. The owner's links from other projects: where each came from, views and new comments, Copy and
-  // Open, no Update; Disable from here names the link as elsewhere.
-  const away = page.locator('[data-pop-elsewhere="w4n8tz"]')
-  await away.scrollIntoViewIfNeeded()
-  ok(await page.locator('[data-pop-elsewhere]').count() === 2, 'home lists the links from other projects')
-  ok((await away.locator('[data-pop-project]').innerText()) === 'in mobile-app', 'a link from elsewhere says its project')
-  ok(await away.locator('[data-pop-row-update], [data-pop-update]').count() === 0, 'a link from elsewhere offers no Update')
-  await page.locator('[data-pop-elsewhere-list]').evaluate(el => el.scrollIntoView({ block: 'end' }))
-  ok(await page.locator('[data-pop-me]').getAttribute('href') === 'https://prtype.dev/me', 'home offers every link on prtype.dev/me')
-  await page.locator('[data-pop-me]').scrollIntoViewIfNeeded()
+  // 3c. The owner's links from other projects: where each came from, no Update; Disable names it as elsewhere.
+  const away = panel.locator('[data-pop-elsewhere="w4n8tz"]')
+  ok(await panel.locator('[data-pop-elsewhere]').count() === 2 && (await away.innerText()).includes('in mobile-app'), 'the links from other projects say their project')
+  ok(await panel.locator('[data-pop-me]').getAttribute('href') === 'https://prtype.dev/me', 'all links offers every link on prtype.dev/me')
+  await away.locator('[data-link-row-open]').click()
+  await settle()
+  ok(await away.locator('[data-pop-update]').count() === 0, 'a link from elsewhere offers no Update')
   await shot(page, 'popover-elsewhere')
-  await away.locator('[data-pop-more]').click()
-  await away.locator('[data-link-disable]').click()
-  await away.locator('[data-pop-disabled]').waitFor()
+  await menuItem(away, 'data-link-disable')
+  await away.locator('[data-link-status=disabled]').waitFor()
   ok(stub.disabledBody?.id === 'w4n8tz' && stub.disabledBody?.elsewhere === true, 'Disable on a link from elsewhere says so')
-  await shot(page, 'popover-elsewhere-disabled')
   await away.locator('[data-pop-enable]').click()
-  await page.waitForFunction(() => !document.querySelector('[data-pop-elsewhere="w4n8tz"] [data-pop-disabled]'))
+  await away.locator('[data-link-status=current]').waitFor()
+  await panel.locator('[data-pop-back]').click()
+  await settle()
 
-  // 4. New link: a starter, then the owner's own words; the review; Create link; the link with the message quoted.
-  await page.locator('[data-pop-new-link]').click()
-  await page.locator('[data-share-pop] [data-link-what=proto][aria-checked=true]').waitFor()
-  ok((await page.locator('[data-pop-opens]').innerText()).includes('Opens on Share link · 1 One'), 'New link says where the link opens')
-  await page.locator('[data-share-pop] [data-link-starter]').first().click()
-  ok(await page.locator('[data-share-pop] [data-link-message]').inputValue() === 'Which one would you pick?', 'a starter fills the message')
+  // 4. Another link: every variant picked, by picture, the one in view first; the same choice as a
+  // link already out says so; a starter and the owner's own words; then the link.
+  const openNew = async () => { await panel.locator('[data-pop-new-link]').click(); await settle(); if (await panel.locator('[data-link-message-open][aria-expanded=false]').count()) { await panel.locator('[data-link-message-open]').click(); await settle() } }
+  const picked = () => panel.locator('[data-link-variant][aria-checked=true]').evaluateAll(all => all.map(e => e.dataset.linkVariant).join())
+  await openNew()
+  ok(await picked() === 'share-link/A,share-link/B,share-link/C', 'another link starts from every variant, the one in view first')
+  ok(await panel.locator('[data-link-match]').isVisible(), 'a choice that already has a link says so')
+  await panel.locator('[data-link-variant="share-link/C"]').click()
+  await settle()
+  ok(await panel.locator('[data-link-match]').isHidden() || await panel.locator('[data-fold=closed] [data-link-match]').count() === 1, 'another choice is a new link')
+  await panel.locator('[data-link-start]').click()
+  await page.locator('[data-link-make-start="share-link/B"]').click()
+  ok((await panel.locator('[data-link-start]').innerText()).includes('#2 Two'), 'the link can open on another of its variants')
+  const words = panel.locator('[data-link-message]')
+  await panel.locator('[data-link-starter]').first().click()
+  ok(await words.inputValue() === 'Which one would you pick?', 'a starter fills the message')
   // Typed for real: letters stay in the field (no shortcut fires), Esc from the field still closes.
-  await page.locator('[data-share-pop] [data-link-message]').fill('')
-  await page.locator('[data-share-pop] [data-link-message]').focus()
+  await words.fill('')
+  await words.focus()
   await page.keyboard.type('fprx')
-  ok(await page.locator('[data-share-pop] [data-link-message]').inputValue() === 'fprx' && await isOpen(page) && await page.evaluate(() => location.pathname) === '/share-link/A', 'typing in the message stays in it: no shortcut fires')
+  ok(await words.inputValue() === 'fprx' && await isOpen(page) && await page.evaluate(() => location.pathname) === '/share-link/A', 'typing in the message stays in it: no shortcut fires')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-share-pop]')?.getAttribute('data-share-pop') === 'closed')
   ok(true, 'Esc from the message closes the popover')
   await btn.click()
-  ok(await page.locator('[data-pop-here]').count() === 1, 'closed with nothing under way, it opens on home again')
-  await page.locator('[data-pop-new-link]').click()
-  ok(await page.locator('[data-share-pop] [data-link-message]').inputValue() === 'fprx', 'the message written so far is kept')
-  await page.locator('[data-share-pop] [data-link-message]').fill('Which one would you pick? The tiles or the rows?')
+  ok(await panel.locator('[data-pop-here]').count() === 1, 'closed with nothing under way, it opens on home again')
+  await openNew()
+  ok(await words.inputValue() === 'fprx', 'the message written so far is kept')
+  await words.fill('Which one would you pick? The tiles or the rows?')
+  await panel.locator('[data-link-variant="share-link/C"]').click()
+  await panel.locator('[data-link-start]').click()
+  await page.locator('[data-link-make-start="share-link/B"]').click()
+  await panel.locator('[data-share-scroll]').last().evaluate(el => { el.scrollTop = 0 })
   await shot(page, 'popover-new-link')
   // Closed while the link is being built: it goes on, and the popover opens on it.
   stub.publishDelay = 1500
-  await page.locator('[data-share-pop] [data-link-create]').click()
+  await panel.locator('[data-link-create]').click()
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.querySelector('[data-share-pop]')?.getAttribute('data-share-pop') === 'closed')
   await sleep(1800)
   stub.publishDelay = 0
   await btn.click()
-  await page.locator('[data-share-pop] [data-link-made]').waitFor()
+  await panel.locator('[data-link-made]').waitFor()
   ok(true, 'a link made while the popover was closed is there when it opens')
   const sent = stub.publish.at(-1)
-  ok(sent.message === 'Which one would you pick? The tiles or the rows?' && sent.yes === true && sent.scope.join() === 'share-link/A,share-link', `publish sends the scope and the message (${JSON.stringify(sent)})`)
-  ok((await page.locator('[data-link-made-message]').innerText()).includes('The tiles or the rows?'), 'the link made quotes the message')
+  ok(sent.message === 'Which one would you pick? The tiles or the rows?' && sent.yes === true && sent.scope.join() === 'share-link/B,share-link/A', `publish sends the scope, its start first, and the message (${JSON.stringify(sent)})`)
   ok(stub.publish.length === 1, 'one press makes the link: nothing asks for a second')
-  const madeText = await page.locator('[data-share-pop] [data-link-made]').innerText()
+  const madeText = await panel.locator('[data-link-made]').innerText()
   ok(madeText.includes('They can also read its code.') && madeText.includes('This won’t load for viewers:') && madeText.includes('https://cdn.example.com') && !madeText.includes('real screens'), 'the link made says its code can be read and what won\'t load, not that it has real screens')
+  ok(await panel.locator('[data-link-open]').first().getAttribute('href') === 'https://prtype.dev/x7c4hq', 'the link made opens the new link')
   await shot(page, 'popover-made')
 
   // 5. Esc closes it and gives the focus back to the button; a press outside closes it.
@@ -289,43 +329,32 @@ async function main() {
   await page.waitForFunction(() => document.querySelector('[data-share-pop]')?.getAttribute('data-share-pop') === 'closed')
   ok(true, 'a press outside closes the popover')
 
-  // 6. Choose… opens the full sheet with the message so far; a publish refused for sign-in shows the sign-in step.
-  await btn.click()
-  await page.locator('[data-pop-new-link]').click()
-  await page.locator('[data-share-pop] [data-link-message]').fill('Is the price clear?')
-  await page.locator('[data-pop-choose]').click()
-  await page.locator('[data-share-link]').waitFor()
-  ok(await page.locator('[data-share-link] [data-link-message]').inputValue() === 'Is the price clear?', 'Choose… opens the sheet with the message')
-  ok(await page.locator('[data-share-link] [data-link-what=proto][aria-checked=true]').count() === 1, 'Choose… keeps what was picked')
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(() => !document.querySelector('[data-share-link]'))
+  // 6. A publish refused for sign-in shows the sign-in step; all the links stay within reach.
   stub.publishRefuse = true
   await btn.click()
-  await page.locator('[data-pop-new-link]').click()
-  await page.locator('[data-share-pop] [data-link-create]').click()
-  await page.locator('[data-share-pop] [data-link-gate]').waitFor()
+  await openNew()
+  await panel.locator('[data-link-create]').click()
+  await panel.locator('[data-link-gate]').waitFor()
   ok(true, 'a publish refused for sign-in turns the popover to the sign-in step')
   stub.publishRefuse = false
   await page.keyboard.press('Escape')
   await context.close()
 
-  // 6b. The full sheet, signed out: its New link is the sign-in step; signed in, its message goes with the link.
+  // 6b. The sheet from the ⋯ menu is the same panel in a dialog: signed out, the sign-in step; signed in, home.
   stub.owner = OWNER_OUT
   ;({ page, context } = await newPage('share-link/A?theme=dark'))
   await page.locator('[data-shoot=more]').click()
   await page.locator('[data-act=share-link]').click()
   await page.locator('[data-share-link] [data-link-gate]').waitFor()
-  ok(true, 'the sheet, signed out: New link is the sign-in step')
+  ok(await page.locator('[data-share-link] [data-share-all]').count() === 1, 'the sheet, signed out: the sign-in step, and all the links')
   stub.owner = OWNER_IN
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[data-share-link]'))
   await page.locator('[data-shoot=more]').click()
   await page.locator('[data-act=share-link]').click()
-  await page.locator('[data-share-link] [data-link-message]').waitFor()
-  await page.locator('[data-share-link] [data-link-message]').fill('Does the copy read well?')
-  await page.locator('[data-share-link] [data-link-create]').click()
-  await page.locator('[data-share-link] [data-link-made-message]').waitFor()
-  ok(stub.publish.at(-1).message === 'Does the copy read well?', 'the sheet sends its message with the link')
+  await page.locator('[data-share-link] [data-pop-here]').waitFor()
+  await shot(page, 'sheet-home')
+  ok(true, 'the sheet, signed in: the link of the variant in view')
   await context.close()
 
   // 7. Hebrew: the popover opens from the button's start side, right to left.
@@ -336,6 +365,11 @@ async function main() {
   ok(await page.evaluate(() => document.documentElement.dir) === 'rtl' && Math.abs(hb.x - hp.x) < 2, 'Hebrew: the popover lines up with the button\'s start, right to left')
   ok((await page.locator('[data-share-pop] header').innerText()).includes('בתור Dananz'), 'Hebrew: the popover speaks Hebrew')
   await shot(page, 'popover-home-he')
+  await page.locator('[data-share-all]').click()
+  await sleep(600)
+  const [hr, hq] = [await page.locator('[data-link-row]').first().boundingBox(), await pop(page).boundingBox()]
+  ok(hr.x >= hq.x && hr.x + hr.width <= hq.x + hq.width, 'Hebrew: the page turned to slides into the popover, not out of it')
+  await shot(page, 'popover-all-he')
   await context.close()
 
   // 7b. A disabled link at the top of home, in both directions: Enable in sight, no Update, no looking line.
@@ -344,9 +378,8 @@ async function main() {
     ;({ page, context } = await newPage(`share-link/A?theme=dark${query}`))
     await page.locator('[data-share-btn]').click()
     const here = page.locator('[data-pop-here]')
-    await here.locator('[data-pop-disabled]').waitFor()
-    ok(await here.locator('[data-pop-enable]').count() === 1 && await here.locator('[data-pop-looking]').count() === 0 && await here.locator('[data-pop-behind]').count() === 0, `disabled at the top of home${query}: Enable in sight, no Update, nobody looking`)
-    await here.locator('[data-pop-more]').click()
+    await here.locator('[data-link-status=disabled]').waitFor()
+    ok(await here.locator('[data-pop-enable]').count() === 1 && await here.locator('[data-pop-looking]').count() === 0 && await here.locator('[data-pop-update]').count() === 0, `disabled at the top of home${query}: Enable is the big button, no Update, nobody looking`)
     await page.locator('[data-link-preview] canvas.opacity-100').waitFor({ timeout: 30_000 }).catch(() => {})
     await shot(page, name)
     await context.close()
@@ -386,8 +419,10 @@ async function main() {
   await page.locator('[data-shoot=menu]').click()
   await page.locator('[data-menu-card] [data-act=share-link]').click()
   await page.locator('[data-share-link][data-phone]').waitFor()
-  await page.locator('[data-share-link] [data-link-message]').waitFor()
-  ok(true, 'phone: the sheet\'s drawer has the message field')
+  await page.locator('[data-share-link] [data-pop-here]').waitFor()
+  await sleep(600)
+  ok(await page.evaluate(() => { const b = document.querySelector('[data-share-link] [data-link-main]').getBoundingClientRect(); return b.height >= 44 && b.bottom < innerHeight }), 'phone: the drawer opens on the link, its one big button in reach')
+  await shot(page, 'sheet-home-phone')
   await context.close()
 
   // 8b. A session with many prototypes: what Create link came back with is in sight at once, with its
@@ -413,8 +448,13 @@ async function main() {
     ;({ page, context } = await newPage(`share-link/A?${query}`, size))
     await page.locator(size.phone ? '[data-shoot=menu]' : '[data-shoot=more]').click()
     await page.locator(`${size.phone ? '[data-menu-card] ' : ''}[data-act=share-link]`).click()
+    await page.locator('[data-share-link] [data-pop-new-link]').click()
+    await page.locator('[data-share-link] [data-link-others]').click()
     await page.locator('[data-share-link] [data-link-proto=filler-30]').waitFor({ state: 'attached' })
-    ok(await page.evaluate(() => { const e = document.querySelector('[data-link-scroll]'); return e.scrollHeight > e.clientHeight * 1.5 }), `${name}: the list is longer than the sheet`)
+    await sleep(600)
+    ok(await page.evaluate(() => { const e = document.querySelector('[data-share-link] [data-link-variant]').closest('[data-share-scroll]'); return e.scrollHeight > e.clientHeight * 1.5 }), `${name}: the list is longer than the sheet`)
+    ok(await page.evaluate(() => { const q = s => document.querySelector(`[data-share-link] ${s}`).getBoundingClientRect(); return document.querySelector('[data-share-link] [data-link-variant]').closest('[data-share-scroll]').getBoundingClientRect().bottom <= q('footer').top + 1 && q('footer').bottom <= innerHeight }), `${name}: a long list ends at Create link, not under it`)
+    await shot(page, `sheet-new-${name}`)
     const create = async (answered, selector) => {
       stub.publishAnswer = answered
       await page.locator('[data-share-link] [data-link-create]').click()
@@ -428,7 +468,7 @@ async function main() {
     ok(!(await page.locator('[data-share-link] [data-link-review]').innerText()).includes('real screens'), `${name}: a blocked share says only what stops it`)
     ok(await page.evaluate(() => document.activeElement?.contains(document.querySelector('[data-link-review]')) && document.activeElement !== document.body), `${name}: the focus goes to what stopped it`)
     // A change to the picks drops it: it was of the picks before.
-    await page.locator('[data-share-link] [data-link-remove="share-link/B"]').click()
+    await page.locator('[data-share-link] [data-link-variant="share-link/B"]').click()
     ok(await page.locator('[data-share-link] [data-link-review]').count() === 0 && await inSight('[data-link-create]'), `${name}: another pick puts Create link back`)
     // Many findings scroll in their own list; the button stays.
     await create(blocked(12), '[data-link-review]')
@@ -445,6 +485,7 @@ async function main() {
     const before = stub.publish.length
     await page.locator('[data-share-link] [data-link-create]').click()
     await page.locator('[data-share-link] [data-link-made]').waitFor()
+    await sleep(600)
     ok(stub.publish.length === before + 1 && stub.publish.at(-1).yes === true, `${name}: one press makes the link`)
     ok(await page.locator('[data-share-link] [data-link-made-code]').count() === 1 && await inSight('[data-link-trouble]') && await page.locator('[data-share-link] [data-link-trouble] [data-link-ask]').count() === 1, `${name}: the notes are under the link made`)
     await shot(page, `sheet-made-${name}`)
