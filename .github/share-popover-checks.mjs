@@ -559,7 +559,9 @@ async function main() {
   forkedPage.on('pageerror', e => errors.push(`fork: ${e.message}`))
   await forkedPage.goto(`${local}forked-link/B?theme=dark`)
   await forkedPage.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 60_000 })
-  await forkedPage.waitForFunction(() => document.body.innerText.includes('B'), null, { timeout: 30_000 })
+  // The fork may open on the gallery. Select B in the tree before checking its mounted design.
+  if (!await forkedPage.locator('[data-mount] main').count()) await forkedPage.locator('[data-mv="forked-link:B"] [data-row-label]').first().click()
+  await forkedPage.locator('[data-mount] main').filter({ hasText: 'B' }).first().waitFor()
   ok((await forkedPage.locator('[data-tree], aside').first().innerText()).includes('(@Dananz)') || (await forkedPage.innerText('body')).includes('(@Dananz)'), 'beside one of the same name, the fork says whose it is')
   ok(await forkedPage.evaluate(() => getComputedStyle(document.querySelector('[data-mount] main') || document.body).backgroundColor) !== '', 'the forked prototype draws in the app')
   await shot(forkedPage, 'forked-in-app')
@@ -569,10 +571,10 @@ async function main() {
   await vpage.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 60_000 })
   await sleep(800)
   ok(await vpage.locator('[data-owner-message]').count() === 0, 'viewer: once read, the message stays folded on the next visit')
-  ok(await vpage.locator('[data-owner-message-folded]').count() === 1, 'viewer: folded, the message sits at the top of the comments')
 
   // A viewer answers the owner's reply: Reply under it, the field, Enter; the reply sits in the thread.
   await vpage.locator('[data-comments-toggle]').click()
+  ok(await vpage.locator('[data-owner-message-folded]').count() === 1, 'viewer: folded, the message sits at the top of the comments')
   await vpage.locator(`[data-comment-card="${first.id}"] [data-reply]`).waitFor({ timeout: 10_000 })
   ok(true, 'viewer: a comment the owner answered offers Reply')
   await vpage.locator(`[data-comment-card="${first.id}"] [data-reply]`).click()

@@ -4,6 +4,8 @@
 // The second row is for comments (comments.tsx): the field, the commenters' faces and count, and
 // in the full view the Comment toggle for pins; asking for the comments grows the same card upward
 // into them. On a phone the bar is that row alone, and the same list is the switcher (named).
+import { useKeyboardInsets } from '../comments/keyboard'
+import './discussion.css'
 import { Level } from '../creativity'
 import { useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type RefObject } from 'react'
 import { Popover } from '@base-ui/react/popover'
@@ -34,6 +36,17 @@ export function Bar({ screens, i, go, step, store, api, root, full, back, wide, 
   const lastFull = useRef(full)
   if (full) lastFull.current = full
   const f = full ?? lastFull.current
+  const insets = useKeyboardInsets(talk.expanded)
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = content.current
+    if (!el) return
+    const clip = el.parentElement!
+    const measure = () => { clip.style.height = el.offsetHeight + 'px' }
+    const observer = new ResizeObserver(measure)
+    measure(); observer.observe(el)
+    return () => observer.disconnect()
+  }, [wide, row])
   const list = useRef<HTMLDivElement>(null)
   // Follow a new comment down as it grows in, and once more when it has.
   const sent = () => {
@@ -42,11 +55,12 @@ export function Bar({ screens, i, go, step, store, api, root, full, back, wide, 
   }
   if (!wide && !row) return null
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))]">
-      <div ref={barRef} data-viewer-bar data-open={(row && talk.open) || undefined} dir={dir}
+    <div style={{ bottom: insets.bottom, '--available': (window.innerHeight - insets.top - insets.bottom) + 'px' } as React.CSSProperties} className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <div ref={barRef} data-viewer-bar data-expanded={talk.expanded || undefined} data-open={(row && talk.open) || undefined} dir={dir}
         className={`${card} pointer-events-auto mx-auto flex flex-col p-1.5 shadow-[0_18px_40px_-12px_rgba(0,0,0,.5)] transition-[border-radius] duration-[230ms] ease-out motion-reduce:transition-none ${row && talk.open ? 'rounded-[20px]' : 'rounded-[24px]'} ${wide ? 'max-w-[540px]' : 'max-w-[440px]'}`}>
+        <div className="discussion-clip"><div ref={content}>
         {row && <Panel here={here} wide={wide} list={list} />}
-        {wide && <div className="flex h-9 shrink-0 items-center gap-1 ps-3 pe-1">
+        {wide && !talk.open && !talk.expanded && !talk.pinMode && <div className="flex h-9 shrink-0 items-center gap-1 ps-3 pe-1">
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
             <bdi dir="ltr" className="shrink-0 text-zinc-400 tabular-nums">#{cur.n}</bdi>
             <bdi className="min-w-0 truncate font-semibold">{cur.name}</bdi>
@@ -73,6 +87,7 @@ export function Bar({ screens, i, go, step, store, api, root, full, back, wide, 
           </div>
         </div>}
         {row && <Foot here={here} pins={!wide || !!full} onSent={sent} />}
+        </div></div>
       </div>
     </div>
   )

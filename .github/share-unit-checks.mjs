@@ -1737,3 +1737,43 @@ test('health names the host version; every answer is nosniff and noindex, none h
   hardened(await pubCall(env, `/s/${id}/api/state`, { headers: XP }))
   hardened(await pubCall(env, '/nope'))
 })
+
+test('tagged viewer comments keep images behind the same visibility rules, edits and quotes bound to their author and thread', async () => {
+  const env = await ghEnv()
+  const { id } = await publish(env, 'x', realMeta())
+  addViewer(env, 4242, 'dana-test')
+  addViewer(env, 7, 'noa')
+  const dana = await mint(id), noa = await mint(id, 7)
+  const one = uuid(), target = { kind: 'element', label: '237', path: 'main > button', x: 30, y: 40, view: { size: 'phone', w: 390, h: 844 } }
+  const image = 'data:image/jpeg;base64,/9j/2Q=='
+  const body = { id: one, variant: 'pricing/C', body: '', target, tags: [{ ...target, label: '241' }], pictures: [image, image] }
+  const read = (cookie, position = 1) => call(env, shareApi(id, 'comments/' + one + '/images/' + position), { headers: { ...XP, cookie } })
+  const edit = cookie => call(env, shareApi(id, 'comments/' + one), { method: 'PATCH', headers: { ...XP, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ body: 'new wording' }) })
+  assert.equal((await post(env, id, dana, { ...body, pictures: ['data:image/svg+xml;base64,AA=='] })).status, 400)
+  assert.equal((await post(env, id, dana, { ...body, pictures: Array(7).fill(image) })).status, 400)
+  assert.equal((await post(env, id, dana, { ...body, tags: [null] })).status, 400)
+  assert.equal((await post(env, id, dana, body)).status, 201)
+  assert.equal((await post(env, id, dana, body)).status, 200)
+  const row = (await list(env, id, dana)).comments[0]
+  assert.deepEqual(row.target, target)
+  assert.deepEqual(row.tags, body.tags)
+  assert.equal(row.photos, 2)
+  assert.equal(row.pictures, undefined)
+  assert.equal((await (await read(noa)).json()).image, image)
+  assert.equal((await (await owner(env, 'comments/' + one + '?share=' + id + '&image=0')).json()).image, image)
+  assert.equal((await owner(env, 'comments/' + one + '?share=unknown&image=0')).status, 404)
+  assert.equal((await edit(noa)).status, 409)
+  assert.equal((await (await edit(dana)).json()).body, 'new wording')
+  const reply = { id: uuid(), re: one, body: 'same' }
+  assert.equal((await post(env, id, noa, { ...reply, quote: uuid() })).status, 404)
+  assert.equal((await post(env, id, noa, { ...reply, quote: one })).status, 201)
+  await patch(env, one, { hidden: true })
+  assert.equal((await read(dana)).status, 404)
+  await patch(env, one, { hidden: false })
+  env.DB.sql.prepare('UPDATE shares SET others_visible=0 WHERE id=?').run(id)
+  assert.equal((await read(noa)).status, 404)
+  assert.equal((await read(dana)).status, 200)
+  assert.equal((await post(env, id, noa, { ...reply, id: uuid() })).status, 404)
+  assert.equal((await call(env, shareApi(id, 'comments/' + one), { method: 'DELETE', headers: { ...XP, cookie: dana } })).status, 200)
+  assert.equal(env.DB.sql.prepare('SELECT COUNT(*) AS n FROM comment_images').get().n, 0)
+})

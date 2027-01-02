@@ -303,7 +303,7 @@ function Viewer({ protos, newer, designs }: { protos: Proto[]; newer: Flag; desi
   }, [protos])
 
   // Comments: the link's, from its host; the bar grown into them; the one lit; pin mode and the pin being written.
-  const { notes, add, retry, remove, fresh, told } = useNotes(hosted, account.me)
+  const { notes, add, retry, remove, fresh, told, edit } = useNotes(hosted, account.me)
   usePresencePing(account.me, cur.key)
   const message: OwnerMessage | null = account.message ? { text: account.message, login: facts.owner || t('The owner'), avatar: facts.avatar } : null
   const msg = useMessageRead(account.message)
@@ -320,6 +320,19 @@ function Viewer({ protos, newer, designs }: { protos: Proto[]; newer: Flag; desi
   const [active, setActive] = useState<string | null>(null)
   const [pinMode, setPinMode] = useState(false)
   const [placing, setPlacing] = useState<Placing | null>(null)
+  const design = useRef<Talk['design']['current']>(null)
+  const [preview, reveal] = useState<Talk['preview']>(null)
+  const [thread, setThread] = useState<string | null>(null)
+  const [quote, setQuote] = useState<string>()
+  const [pickTag, tag] = useState<number>()
+  const [expanded, expand] = useState(false)
+  const stopPicking = () => { setPinMode(false); setPlacing(null); tag(undefined) }
+  const reply = (id: string | null, ref?: string) => {
+    reveal(null); setThread(id); setQuote(ref); stopPicking(); expand(!!id)
+    if (id) { setActive(id); setBarOpen(true) }
+  }
+  const show = (open: boolean) => { reply(null); setBarOpen(open); setActive(null) }
+  useEffect(() => { if (thread && !notes.some(n => n.id === thread)) reply(null) }, [notes, thread])
   const [reach, setReach] = useState(!wide)
   const [seek, setSeek] = useState<Talk['seek']>(null)
   const can: Talk['can'] = !account.comments ? 'off' : account.me ? 'write' : account.me === null ? 'signin' : 'off'
@@ -327,16 +340,22 @@ function Viewer({ protos, newer, designs }: { protos: Proto[]; newer: Flag; desi
   // Pins are placed in the full view and on a phone, by someone who can comment.
   const pinnable = can === 'write' && (wide ? full : true)
   useEffect(() => { if (!pinnable) { setPinMode(false); setPlacing(null) } }, [pinnable])
-  useEffect(() => { setPlacing(null) }, [cur.key, full])
+  useEffect(() => { reply(null) }, [cur.key, full])
   useEffect(() => { if (!wide) setReach(true) }, [wide])
   const barInset = () => bar.current?.offsetHeight ?? 0
   const talk: Talk = {
     hosted, can, google: account.google, signIn: signedIn.signIn, owner: account.owner || facts.owner, ownerAvatar: facts.avatar, message, me: account.me, notes, fresh, told, add, retry, remove,
     lost: new Set(Object.entries(lostBy).filter(([k]) => k.startsWith(`${full ? 'full' : wide ? 'desk' : 'phone'}:`)).flatMap(([, ids]) => ids)), setLost,
-    open: barOpen, setOpen: setBarOpen, active, setActive, pinMode, setPinMode: on => { setPinMode(on); if (!on) setPlacing(null) }, placing, setPlacing,
+    design, preview, reveal, expanded, expand, edit, thread, reply, quote, pickTag, tag,
+    open: barOpen, setOpen: show, active, setActive, pinMode,
+    setPinMode: on => {
+      if (!on) return stopPicking()
+      reveal(null); setActive(null); setPinMode(true); setPlacing(null)
+      if (!thread) setBarOpen(false)
+    }, placing, setPlacing,
     reach: wide ? reach : true,
     onPin: (c: Note) => {
-      setSel(c.variant); setActive(c.id); setBarOpen(true)
+      show(true); setSel(c.variant); setActive(c.id)
       // Once grown, if the bar now covers the pin, bring the pin up into the open part of the desk.
       if (wide && !full) setTimeout(() => {
         const pin = document.querySelector(`[data-board] [data-pin="${CSS.escape(c.id)}"]`), b = bar.current
@@ -347,12 +366,16 @@ function Viewer({ protos, newer, designs }: { protos: Proto[]; newer: Flag; desi
   }
   // Esc, before it goes back to the desk: the pin being written goes, then pin mode, then the grown bar folds.
   const talkEsc = () => {
-    if (placing) { setPlacing(null); return true }
-    if (pinMode) { setPinMode(false); return true }
-    if (barOpen) { setBarOpen(false); return true }
+    if (document.querySelector('[data-shot-editor], [data-image-view], [data-mentions]')) return true
+    if (placing) { stopPicking(); return true }
+    if (pinMode) { stopPicking(); return true }
+    if (thread) { reply(null); return true }
+    if (barOpen) { show(false); return true }
+    if (preview) { reveal(null); return true }
+    if (expanded) { expand(false); (document.activeElement as HTMLElement)?.blur(); return true }
     return false
   }
-  const togglePins = () => { if (pinnable && talk.reach) { setPinMode(p => !p); setPlacing(null) } }
+  const togglePins = () => { if (pinnable && talk.reach) { talk.setPinMode(!pinMode) } }
   // The grown bar is sized against the viewer, not the window: about 70 % of it on a phone.
   useLayoutEffect(() => {
     const el = root.current

@@ -20,7 +20,7 @@ import type { LinkComment, LinkTray } from './types'
 import { isSendKey } from './enter-sends'
 
 type Result = { id: string; result: 'sent' | 'already_sent' | 'deleted' | 'unknown' | 'ambiguous' | 'error'; error?: string }
-type Answer = { tray?: LinkTray; error?: string; results?: Result[]; batch?: string | null; pending?: boolean }
+type Answer = { image?: string; tray?: LinkTray; error?: string; results?: Result[]; batch?: string | null; pending?: boolean }
 
 /** One of the tray's routes; the tray it answers with goes straight into the store. */
 async function call(store: Store, name: string, body: Record<string, unknown>): Promise<Answer> {
@@ -117,6 +117,7 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
   const [text, setText] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (replying) box.current?.focus({ preventScroll: true }) }, [replying])
+  const [pictures, setPictures] = useState<Record<number, string>>({})
   const login = nameOf(c)
   const fresh = c.status === 'new'
   const status = STATUS[c.status]
@@ -153,6 +154,15 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
         </p>
       )}
       <p dir="auto" data-own-side data-link-body className="mt-1.5 whitespace-pre-wrap break-words text-[12.5px] leading-[18px] text-zinc-800 dark:text-zinc-100">{c.body}</p>
+      {c.tags?.map((target, i) => <button key={i} className="me-1 mt-1 max-w-full truncate rounded-lg bg-proto-primary-soft px-2 py-1 text-xs text-proto-primary-soft-fg"
+        onClick={() => showOn(host, { ...c, target })}>{target.label || target.component || t('Element')}</button>)}
+      {Array.from({ length: c.photos || 0 }, (_, position) => <button key={position} disabled={busy} className="mt-2 flex items-center gap-1 text-xs text-proto-primary-soft-fg" onClick={async () => {
+        if (pictures[position]) { setPictures(old => ({ ...old, [position]: '' })); return }
+        const result = await run('picture', { id: c.id, share: c.share.id, position })
+        if (result?.image) setPictures(old => ({ ...old, [position]: result.image! }))
+      }}>
+        {pictures[position] ? <img src={pictures[position]} className="max-h-80 rounded-lg" alt={t('Attached image')} /> : <>{t('Attached image')} {position + 1}</>}
+      </button>)}
       {c.owner_reply && (
         <div className="mt-2 flex justify-start">
           <p className="max-w-[85%] rounded-2xl rounded-ss-sm bg-proto-primary-soft px-2.5 py-1.5 text-[11.5px] leading-4 text-zinc-800 ring-1 ring-proto-primary-ring/40 dark:text-zinc-100">
@@ -249,7 +259,7 @@ export function LinksTray() {
         </p>
       )}
       <div className="space-y-2">
-        {comments.map(c => <Card key={`${c.share.id}/${c.id}`} c={c} parent={c.re ? comments.find(p => p.id === c.re && p.share.id === c.share.id) : undefined} busy={busy} run={run} picked={picked.includes(c.id)} onPick={on => setPicked(p => on ? [...p, c.id] : p.filter(x => x !== c.id))} />)}
+        {comments.map(c => <Card key={`${c.share.id}/${c.id}`} c={c} parent={c.re ? comments.find(p => p.id === (c.quote || c.re) && p.share.id === c.share.id) : undefined} busy={busy} run={run} picked={picked.includes(c.id)} onPick={on => setPicked(p => on ? [...p, c.id] : p.filter(x => x !== c.id))} />)}
       </div>
       {note && <p role="status" className="mt-2 px-1 text-xs text-zinc-500">{note}</p>}
       {picked.length > 1 && (

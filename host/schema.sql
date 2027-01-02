@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS comments (id TEXT NOT NULL,               -- the view
                        body TEXT NOT NULL,             -- the viewer's words, plain text, at most 4000 characters; '' once deleted
                        gh_id INTEGER,                  -- viewers.gh_id of the author
                        variant TEXT,                   -- slug/LETTER, one of the share's variants
+                       details TEXT,
                        target TEXT,                    -- JSON { src?, component?, path?, x, y, view: { size, w, h } }, NULL for the whole design
                        re TEXT,                        -- id of the comment this follows up
                        status TEXT NOT NULL DEFAULT 'new'
@@ -107,3 +108,8 @@ CREATE TABLE IF NOT EXISTS offers   (origin_id TEXT NOT NULL,        -- the link
 -- Negate this id for viewers.gh_id. GitHub ids are positive. Never reuse a
 -- number, even if a mapping is removed while its comments still exist.
 CREATE TABLE IF NOT EXISTS google_viewers (id INTEGER PRIMARY KEY AUTOINCREMENT, subject_hash TEXT NOT NULL UNIQUE);
+
+CREATE TABLE IF NOT EXISTS comment_images (
+  share_id TEXT NOT NULL, comment_id TEXT NOT NULL, position INTEGER NOT NULL, image TEXT NOT NULL,
+  PRIMARY KEY (share_id, comment_id, position)
+);

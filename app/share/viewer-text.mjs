@@ -101,7 +101,10 @@ export function fromComment(row, sessionDir, parent = null) {
   const view = v && ['phone', 'tablet', 'desktop'].includes(v.size) && px(v.w) && px(v.h) ? { size: v.size, w: v.w, h: v.h } : undefined
   return {
     route: here ? `${slug}/${letter}` : slug,
-    text: clean(row.body).trim() || '(no words)',
+    text: [clean(row.body).trim() || '(no words)',
+      ...(Array.isArray(row.tags) ? row.tags.slice(0, 12).map(checkedTarget).filter(Boolean).map(tag => 'Tagged element: ' + [tag.label, tag.path].filter(Boolean).join(' · ')) : []),
+      ...(int(row.photos, 1) && row.photos <= 6 ? [`Images in From links: ${row.photos}`] : []),
+    ].join('\n'),
     from: {
       share, version, viewer: loginOf(row.author?.login) || 'unknown', name: nameOf(row.author?.name), verified: true, link: share,
       comment: row.id, title: titleOf(row.share?.title),
@@ -153,6 +156,18 @@ const AVATAR = /^https:\/\/(?:avatars\.githubusercontent|lh3\.googleusercontent)
 // The host's handle for a Google account: GitHub allows no double hyphen in a login.
 export const GOOGLE = /^google--\d+$/
 
+function checkedTarget(t) {
+  let target = null
+  if (t && typeof t === 'object' && num(t.x, 0, 100) && num(t.y, 0, 100) && t.view && /^[a-z]{1,20}$/.test(String(t.view.size)) && num(t.view.w, 1, 20000) && num(t.view.h, 1, 20000)) {
+    target = { x: t.x, y: t.y, view: { size: t.view.size, w: t.view.w, h: t.view.h } }
+    if (typeof t.label === 'string') target.label = clean(t.label, 100).replace(/\s+/g, ' ')
+    if (typeof t.src === 'string' && t.src.length <= 300) target.src = clean(t.src, 300).replace(/\s/g, '')
+    if (typeof t.component === 'string' && IDENT.test(t.component)) target.component = t.component
+    if (typeof t.path === 'string') target.path = clean(t.path, 1000).replace(/\n/g, ' ')
+  }
+  return target
+}
+
 /**
  * A comment from the host, checked before anything on this Mac keeps or prints it: the host is
  * trusted for the owner's token, not for what viewers wrote. Only the known fields, each of its type;
@@ -164,17 +179,14 @@ export function trayRow(r) {
   if (!time(r.created_at) || !time(r.updated_at)) return null
   const login = loginOf(r.author?.login)
   if (!login || (typeof r.body !== 'string')) return null
-  const t = r.target
-  let target = null
-  if (t && typeof t === 'object' && num(t.x, 0, 100) && num(t.y, 0, 100) && t.view && /^[a-z]{1,20}$/.test(String(t.view.size)) && num(t.view.w, 1, 20000) && num(t.view.h, 1, 20000)) {
-    target = { x: t.x, y: t.y, view: { size: t.view.size, w: t.view.w, h: t.view.h } }
-    if (typeof t.src === 'string' && t.src.length <= 300) target.src = clean(t.src, 300).replace(/\s/g, '')
-    if (typeof t.component === 'string' && IDENT.test(t.component)) target.component = t.component
-    if (typeof t.path === 'string') target.path = clean(t.path, 1000).replace(/\n/g, ' ')
-  }
+  const target = checkedTarget(r.target)
+  const tags = Array.isArray(r.tags) ? r.tags.slice(0, 12).map(checkedTarget).filter(Boolean) : []
   const avatar = typeof r.author?.avatar === 'string' && AVATAR.test(r.author.avatar) && r.author.avatar.length <= 300 ? r.author.avatar : null
   return {
     id: r.id, share: { id: r.share.id, title: titleOf(r.share.title) || r.share.id, version: r.share.version },
+    ...(tags.length ? { tags } : {}),
+    ...(int(r.photos, 1) && r.photos <= 6 ? { photos: r.photos } : {}),
+    ...(UUID.test(String(r.quote)) ? { quote: String(r.quote) } : {}),
     variant: r.variant, version: r.version, body: clean(r.body), target, status: r.status,
     owner_reply: typeof r.owner_reply === 'string' ? clean(r.owner_reply) : null, owner_reply_at: time(r.owner_reply_at) ? r.owner_reply_at : null,
     hidden: !!r.hidden, deleted: !!r.deleted, withdrawn: !!r.withdrawn, done_in: int(r.done_in, 1) ? r.done_in : null,

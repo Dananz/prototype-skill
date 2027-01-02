@@ -2,6 +2,16 @@
 // f64ced15), Phosphor's own icons, the zoom state the desk writes and the bar reads, and the one
 // way a design is put on the page (Mounted), with the stack's own mount.
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import pickElement from '@phosphor-icons/core/assets/regular/cursor-click.svg?raw'
+import touchElement from '@phosphor-icons/core/assets/regular/hand-tap.svg?raw'
+import tag from '@phosphor-icons/core/assets/regular/at.svg?raw'
+import parent from '@phosphor-icons/core/assets/regular/arrow-up.svg?raw'
+import child from '@phosphor-icons/core/assets/regular/arrow-down.svg?raw'
+import pin from '@phosphor-icons/core/assets/regular/map-pin.svg?raw'
+import picture from '@phosphor-icons/core/assets/regular/image-square.svg?raw'
+import camera from '@phosphor-icons/core/assets/regular/camera.svg?raw'
+import selection from '@phosphor-icons/core/assets/regular/selection.svg?raw'
+import quote from '@phosphor-icons/core/assets/regular/quotes.svg?raw'
 import caretDown from '@phosphor-icons/core/assets/bold/caret-down-bold.svg?raw'
 import caretLeft from '@phosphor-icons/core/assets/bold/caret-left-bold.svg?raw'
 import caretRight from '@phosphor-icons/core/assets/bold/caret-right-bold.svg?raw'
@@ -49,7 +59,7 @@ export const iconBtn = 'inline-grid size-8 place-items-center rounded-lg text-zi
 /** A popup that opens from its anchor: scales and fades in 150 ms. */
 export const popup = `${card} origin-[var(--transform-origin)] p-1 shadow-2xl outline-none transition-[opacity,scale] duration-150 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 motion-reduce:transition-none`
 
-const ICONS = { translate, grid, 'caret-down': caretDown, 'caret-left': caretLeft, 'caret-right': caretRight, check, minus, plus, info, reload, eye, x, github, google, userCircle, 'sign-out': signOut, center, chat, 'chat-fill': chatFill, 'chat-text': chatText, 'chat-dots': chatDots, send, circle, seen, working, done, trash, reply, close, flag, 'git-fork': gitFork, 'copy-simple': copySimple, pencil, 'open-out': openOut, link: linkIcon }
+const ICONS = { pickElement, touchElement, tag, parent, child, pin, picture, camera, selection, quote, translate, grid, 'caret-down': caretDown, 'caret-left': caretLeft, 'caret-right': caretRight, check, minus, plus, info, reload, eye, x, github, google, userCircle, 'sign-out': signOut, center, chat, 'chat-fill': chatFill, 'chat-text': chatText, 'chat-dots': chatDots, send, circle, seen, working, done, trash, reply, close, flag, 'git-fork': gitFork, 'copy-simple': copySimple, pencil, 'open-out': openOut, link: linkIcon }
 export type IconName = keyof typeof ICONS
 /** One of Phosphor's own files, at the size the class gives. Carets along the line (and the send arrow) mirror in a right-to-left page. */
 export function Icon({ name, className = 'size-4' }: { name: IconName; className?: string }) {

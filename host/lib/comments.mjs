@@ -31,7 +31,7 @@ const parse = s => { try { return s ? JSON.parse(s) : null } catch { return null
 const provider = id => id < 0 ? { provider: 'google' } : {}
 
 const viewerShape = (c, me) => ({
-  id: c.id, variant: c.variant, body: c.body, target: parse(c.target), status: c.status,
+  id: c.id, variant: c.variant, body: c.body, target: parse(c.target), ...parse(c.details), status: c.status,
   owner_reply: c.owner_reply, owner_reply_at: c.owner_reply_at, re: c.re || null,
   author: { ...provider(c.gh_id), login: c.login, name: c.vname, avatar: c.avatar },
   mine: !!me && me.gh_id === c.gh_id,
@@ -41,7 +41,7 @@ const viewerShape = (c, me) => ({
 
 const ownerShape = c => ({
   id: c.id, share: { id: c.share_id, title: c.share_title, version: c.share_version },
-  variant: c.variant, version: c.version, body: c.body, target: parse(c.target), status: c.status,
+  variant: c.variant, version: c.version, body: c.body, target: parse(c.target), ...parse(c.details), status: c.status,
   owner_reply: c.owner_reply, owner_reply_at: c.owner_reply_at, re: c.re || null, hidden: !!c.hidden, deleted: !!c.deleted, withdrawn: !!c.withdrawn, done_in: c.done_in,
   author: { ...provider(c.gh_id), gh_id: c.gh_id < 0 ? null : c.gh_id, login: c.login, name: c.vname, avatar: c.avatar },
   created_at: c.created_at, updated_at: c.updated_at,
@@ -73,7 +73,48 @@ function readTarget(t) {
     if (!str(t[key], max)) return null
     out[key] = t[key]
   }
+  if (t.kind === 'element' || t.kind === 'point' || t.kind === 'region') {
+    out.kind = t.kind
+    if (str(t.label, 100)) out.label = t.label
+    if (t.kind === 'region') {
+      if (!Array.isArray(t.rect) || t.rect.length !== 4 || !t.rect.every(n => num(n, 0, 100))) return null
+      out.rect = t.rect
+    }
+  }
   return { value: { ...out, x: t.x, y: t.y, view: { size: v.size, w: v.w, h: v.h } } }
+}
+
+// Keep shared links backwards compatible: a target with no kind is a legacy point.
+function readDetails(b) {
+  const tags = b.tags ?? [], pictures = b.pictures ?? []
+  if (!Array.isArray(tags) || tags.length > 12 || !Array.isArray(pictures) || pictures.length > 6) return null
+  const refs = tags.map(t => readTarget(t)?.value)
+  if (refs.some(t => !t)) return null
+  if (pictures.some(s => !str(s, 350000) || !s.startsWith('data:image/jpeg;base64,/9j/') || /[^a-zA-Z0-9+/=]/.test(s.slice(23)))) return null
+  if (pictures.reduce((sum, v) => sum + v.length, 0) > 1000000) return null
+  if (b.quote != null && (!b.re || typeof b.quote !== 'string' || !UUID.test(b.quote))) return null
+  return { tags: refs, photos: pictures.length, quote: b.quote || null }
+}
+
+async function picture(env, share, id, position, me) {
+  const row = await env.DB.prepare(`SELECT p.image FROM comment_images p
+    JOIN comments c ON c.share_id=p.share_id AND c.id=p.comment_id
+    WHERE c.share_id=? AND c.id=? AND p.position=? AND c.deleted=0 AND c.hidden=0 AND c.withdrawn=0
+    AND (c.gh_id=? OR ?=1)`).bind(share.id, id, position, me?.gh_id ?? null, share.others_visible).first()
+  return row ? json({ image: row.image }) : fail(404, 'No such picture.')
+}
+
+// Only the author can revise the words, until they leave the new queue.
+async function editComment(req, env, share, id, me) {
+  if (!me || !signinReady(env) || share.comments !== 1) return fail(403, 'Comments unavailable.')
+  const b = await bodyOf(req)
+  if (b instanceof Response) return b
+  if (!str(b.body, MAX_BODY) || !b.body.trim()) return fail(400, 'Invalid comment.')
+  if (!await room(env.DB, 'd1_write', 3) || !await take(env, 'edit:'+me.gh_id, Math.floor(Date.now()/3600000), 60)) return fail(429, 'Too many edits.')
+  const r = await env.DB.prepare(`UPDATE comments SET body=?, updated_at=? WHERE share_id=? AND id=? AND gh_id=?
+    AND status='new' AND deleted=0 AND withdrawn=0 AND hidden=0`).bind(b.body, Date.now(), share.id, id, me.gh_id).run()
+  if (!r.meta.changes) return fail(409, 'This comment cannot be edited.')
+  return json(viewerShape(await env.DB.prepare(`${VIEW} WHERE c.share_id=? AND c.id=?`).bind(share.id,id).first(),me))
 }
 
 // D1 counters: one row per viewer per hour and per share per day. The conditional upsert counts and
@@ -90,7 +131,7 @@ export const giveBack = (env, what, slot) => env.DB.prepare('UPDATE caps SET n =
  * uploads in flight). Daily: share:<id>, up:<owner> (uploads), new:<owner> (new ids).
  */
 export function pruneCaps(env, now = Date.now()) {
-  return env.DB.prepare("DELETE FROM caps WHERE ((what LIKE 'gh:%' OR what LIKE 'ip:%' OR what LIKE 'held:%') AND slot < ?) OR ((what LIKE 'share:%' OR what LIKE 'up:%' OR what LIKE 'new:%') AND slot < ?)").bind(Math.floor(now / 3_600_000), Math.floor(now / 86_400_000)).run()
+  return env.DB.prepare("DELETE FROM caps WHERE ((what LIKE 'gh:%' OR what LIKE 'edit:%' OR what LIKE 'ip:%' OR what LIKE 'held:%') AND slot < ?) OR ((what LIKE 'share:%' OR what LIKE 'up:%' OR what LIKE 'new:%') AND slot < ?)").bind(Math.floor(now / 3_600_000), Math.floor(now / 86_400_000)).run()
 }
 
 /** Every route under <share origin>/api/. `share` has the owner's name joined in (owner_name). */
@@ -121,7 +162,10 @@ export async function viewerApi(req, env, url, share, path, pathForm) {
     if (m === 'POST') return createComment(req, env, share, who)
     return only()
   }
+  const image = /^\/api\/comments\/([a-f0-9-]+)\/images\/([0-5])$/.exec(path)
+  if (image && m === 'GET') return picture(env, share, image[1], Number(image[2]), await who())
   const one = /^\/api\/comments\/([^/]+)$/.exec(path)
+  if (one && m === 'PATCH') return editComment(req, env, share, one[1], await who())
   if (one) return m === 'DELETE' ? deleteComment(req, env, share, one[1], who) : only()
   return fail(404, 'No such route.', { code: 'no_route' })
 }
@@ -189,7 +233,9 @@ async function createComment(req, env, share, who) {
   }
   const again = await known()
   if (again) return again
-  if (typeof b.body !== 'string' || !b.body.trim()) return fail(400, 'Write something first.', { code: 'empty' })
+  const details = readDetails(b)
+  if (!details) return fail(400, 'Invalid comment attachments.', { code: 'invalid' })
+  if (typeof b.body !== 'string' || (!b.body.trim() && !details.photos && !details.tags.length)) return fail(400, 'Write something first.', { code: 'empty' })
   if (b.body.length > MAX_BODY) return fail(429, 'A comment is at most 4,000 characters.', { code: 'too_long' })
   // A reply to a comment on the link (the owner answered it, and the viewer answers back): it joins
   // that comment's thread, on its design and its spot. Threads are flat: a reply to a reply is one more
@@ -197,9 +243,13 @@ async function createComment(req, env, share, who) {
   let re = null
   if (b.re !== undefined && b.re !== null) {
     const rid = typeof b.re === 'string' ? b.re.toLowerCase() : ''
-    const parent = UUID.test(rid) ? await env.DB.prepare('SELECT id, re, variant, target, deleted, withdrawn, hidden FROM comments WHERE share_id = ? AND id = ?').bind(share.id, rid).first() : null
-    if (!parent || parent.deleted || parent.withdrawn || parent.hidden) return fail(404, 'The comment you are replying to is gone.', { code: 'no_comment' })
+    const parent = UUID.test(rid) ? await env.DB.prepare('SELECT id, re, variant, target, deleted, withdrawn, hidden, gh_id FROM comments WHERE share_id = ? AND id = ?').bind(share.id, rid).first() : null
+    if (!parent || (share.others_visible !== 1 && parent.gh_id !== me.gh_id) || parent.deleted || parent.withdrawn || parent.hidden) return fail(404, 'The comment you are replying to is gone.', { code: 'no_comment' })
     re = parent.re || parent.id
+    if (details.quote && details.quote !== re) {
+      const quoted = await env.DB.prepare('SELECT gh_id FROM comments WHERE share_id=? AND id=? AND re=? AND deleted=0 AND hidden=0 AND withdrawn=0').bind(share.id, details.quote, re).first()
+      if (!quoted || (share.others_visible !== 1 && quoted.gh_id !== me.gh_id)) return fail(404, 'No such quote.')
+    }
     b.variant = parent.variant
     b.target = parse(parent.target)
   }
@@ -210,7 +260,7 @@ async function createComment(req, env, share, who) {
   // The host's own D1 write budget (90% of Free): the viewer's page shows its "Couldn't send". A
   // comment writes about 10 rows: its row and two indexes, two counters with their keys, the day's
   // d1_write counter.
-  if (!await room(env.DB, 'd1_write', COMMENT_ROWS)) return fail(429, "The host's daily budget for comments is used up. Try again tomorrow.", { code: 'budget' })
+  if (!await room(env.DB, 'd1_write', COMMENT_ROWS + details.photos * 2)) return fail(429, "The host's daily budget for comments is used up. Try again tomorrow.", { code: 'budget' })
   const now = Date.now()
   const day = Math.floor(now / 86_400_000), hour = Math.floor(now / 3_600_000)
   const atHourCap = () => fail(429, "You've written 30 comments this hour. Try again in a while.", { code: 'hour' })
@@ -225,10 +275,15 @@ async function createComment(req, env, share, who) {
   if (Math.random() < 1 / 50) await pruneCaps(env, now)
   // The phase-0 columns are NOT NULL: the open link is '', every commenter is verified by a provider,
   // and route is the variant.
-  const ins = await env.DB.prepare(
-    `INSERT INTO comments (id, share_id, link_id, viewer, verified, version, route, body, gh_id, variant, target, re, status, hidden, deleted, created_at, updated_at)
-     VALUES (?, ?, '', ?, 1, ?, ?, ?, ?, ?, ?, ?, 'new', 0, 0, ?, ?) ON CONFLICT(share_id, id) DO NOTHING`,
-  ).bind(id, share.id, `gh:${me.gh_id}`, share.version, b.variant, b.body, me.gh_id, b.variant, target.value && JSON.stringify(target.value), re, now, now).run()
+  const detail = details.photos || details.tags.length || details.quote ? JSON.stringify(details) : null
+  const insert = env.DB.prepare(
+    `INSERT INTO comments (id, share_id, link_id, viewer, verified, version, route, body, gh_id, variant, target, re, details, status, hidden, deleted, created_at, updated_at)
+     VALUES (?, ?, '', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 0, 0, ?, ?) ON CONFLICT(share_id, id) DO NOTHING`,
+  ).bind(id, share.id, `gh:${me.gh_id}`, share.version, b.variant, b.body, me.gh_id, b.variant, target.value && JSON.stringify(target.value), re, detail, now, now)
+  // Use a transaction so neither a failed insert nor a competing retry can orphan or replace a picture.
+  const ins = details.photos ? (await env.DB.batch([insert, ...b.pictures.map((image, i) => env.DB.prepare(
+    'INSERT INTO comment_images (share_id, comment_id, position, image) SELECT ?, ?, ?, ? WHERE changes() = 1'
+  ).bind(share.id, id, i, image))]))[0] : await insert.run()
   if (!ins.meta?.changes) {
     // The same id arrived twice at once: the other request stored it.
     await giveBack(env, `share:${share.id}`, day)
@@ -268,7 +323,8 @@ async function deleteComment(req, env, share, raw, who) {
   if (!c || c.deleted) return fail(404, 'No such comment.', { code: 'no_comment' })
   if (c.gh_id !== me.gh_id) return fail(403, 'Only its author can delete a comment.', { code: 'not_yours' })
   const now = Date.now()
-  const r = await env.DB.prepare("UPDATE comments SET deleted = 1, body = '', target = NULL, updated_at = ? WHERE share_id = ? AND id = ? AND status = 'new' AND deleted = 0").bind(now, share.id, id).run()
+  const del = env.DB.prepare("UPDATE comments SET deleted = 1, body = '', target = NULL, details = NULL, updated_at = ? WHERE share_id = ? AND id = ? AND status = 'new' AND deleted = 0").bind(now, share.id, id)
+  const [r] = await env.DB.batch([del, env.DB.prepare('DELETE FROM comment_images WHERE share_id=? AND comment_id=? AND changes()=1').bind(share.id,id)])
   if (r.meta?.changes) return json({ id, deleted: true })
   await env.DB.prepare('UPDATE comments SET withdrawn = 1, updated_at = ? WHERE share_id = ? AND id = ?').bind(now, share.id, id).run()
   return json({ id, withdrawn: true })
@@ -283,6 +339,13 @@ export async function ownerComments(req, env, owner, url, id) {
     const now = Date.now()
     const { results } = await env.DB.prepare(`${OWNED} AND c.updated_at >= ? ORDER BY c.updated_at, c.rowid`).bind(owner.id, since).all()
     return json({ comments: results.map(ownerShape), now })
+  }
+  if (req.method === 'GET' && UUID.test(id) && /^[0-5]$/.test(url.searchParams.get('image'))) {
+    const row = await env.DB.prepare(`SELECT p.image FROM comment_images p
+      JOIN shares s ON p.share_id = s.id
+      WHERE s.owner_id = ? AND s.deleted_at IS NULL AND s.id = ? AND p.comment_id = ? AND p.position = ?`)
+      .bind(owner.id, url.searchParams.get('share'), id, Number(url.searchParams.get('image'))).first()
+    return row ? json(row) : fail(404, 'No such picture.')
   }
   if (req.method !== 'PATCH') return fail(405, 'Method not allowed.', { code: 'method' })
   return patchComment(req, env, [owner.id], id.toLowerCase())
