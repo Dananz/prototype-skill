@@ -5,7 +5,7 @@
 // 127.0.0.1. Nothing here reaches a network, the Keychain or ~/.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -17,6 +17,7 @@ import worker from '../host/worker.mjs'
 import { cron, purge } from '../host/lib/cron.mjs'
 import { upgrade } from '../host/lib/upgrade.mjs'
 import { sign } from '../host/lib/cookies.mjs'
+import { withSignIn } from '../host/lib/signin-sheet.mjs'
 import { today } from '../host/lib/budget.mjs'
 import { assertFreeConfig, onlineConfig } from '../scripts/share-online.mjs'
 import { TOKEN, hex, memoryEnv } from './share-memory-env.mjs'
@@ -618,19 +619,36 @@ test('Google is an optional viewer choice for existing links, never an owner sig
   assert.equal((await call(env, base + '/_in/start?provider=google')).status, 400)
   env.GOOGLE_CLIENT_SECRET = 'test-only'
   assert.equal((await config()).google, true)
+  // No provider chosen: back to the page, whose own drawer asks. Never off the share's origin.
   const choice = await call(env, start)
-  assert.equal(choice.status, 200)
+  assert.equal(choice.status, 302)
   assert.equal(choice.headers.has('set-cookie'), false)
-  const html = await choice.text()
-  assert.ok(html.includes('href="https://prtype.dev/auth/privacy"'))
-  assert.ok(html.includes('href="https://prtype.dev/auth/terms"'))
-  assert.match(html, /provider=google&amp;back=%2F"/)
-  assert.match(html, /provider=github&amp;back=%2F"/)
+  assert.equal(choice.headers.get('location'), base + '/?signin=1')
+  assert.equal((await call(env, base + '/_in/start?back=' + encodeURIComponent('/?lang=he#/pricing/A'))).headers.get('location'), base + '/?lang=he&signin=1#/pricing/A')
   assert.equal(new URL((await call(env, base + '/_in/start?provider=github')).headers.get('location')).pathname, '/auth/github')
   for (const kind of ['me', 'signin', 'claim']) {
     assert.equal((await call(env, `/auth/google?${kind}=1&share=${id}&nonce=${'x'.repeat(22)}`)).status, 400)
   }
   assert.equal((await call(env, '/auth/google/approve', { method: 'POST' })).status, 404)
+})
+
+test('a page already published gets the sign-in drawer without a new upload', async () => {
+  const env = await hostEnv()
+  const id = await publish(env, await addUser(env, 'u1', 'una'))
+  const base = `https://${id}.prtype.dev`
+  const bytes = async path => Buffer.from(await (await call(env, base + path)).arrayBuffer())
+  const plain = await bytes('/')
+  Object.assign(env, { GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'test-only' })
+  // gunzip checks the trailer's checksum and length, which the host works out without unpacking.
+  const page = gunzipSync(await bytes('/')).toString()
+  assert.equal(page, '<!doctype html><script src="/_in/signin.js" defer></script>' + gunzipSync(plain))
+  assert.deepEqual(await bytes('/?frame=pricing%2FA'), plain)
+  for (const text of ['', 'x', 'אב טיפוס', 'abc'.repeat(700_001)]) assert.ok(gunzipSync(withSignIn(gzipSync(text))).toString().endsWith('</script>' + text))
+  const js = await call(env, base + '/_in/signin.js')
+  assert.match(js.headers.get('content-type'), /^text\/javascript/)
+  const code = await js.text()
+  assert.doesNotThrow(() => new Function(code))
+  assert.ok(code.includes('APEX = "https://prtype.dev"'))
 })
 
 test('Google round trip binds provider, PKCE, browser, share and author. Only GitHub can be the owner', async t => {

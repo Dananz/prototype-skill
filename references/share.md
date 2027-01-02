@@ -299,7 +299,10 @@ Mac's (`sent` means sent to Claude), so /me never changes it.
 ## Viewer comments
 
 Viewers choose **Sign in to comment** and continue with Google or GitHub when both are enabled.
-Older links may still say **Sign in with GitHub**. That button opens the same choice. A Google
+The choice opens over the page: a drawer on a phone, a card by the button on a wide screen. The host
+adds it to every page it serves (`host/lib/signin-sheet.mjs`), so links already out have it too, and
+their old **Sign in with GitHub** button reads like today's. Changing it needs a host deploy, never
+a new upload of a share. A Google
 account can comment, even if its owner has no GitHub account. Publishing and managing shares
 still require GitHub. Comments wait on the host until the owner acts on them.
 

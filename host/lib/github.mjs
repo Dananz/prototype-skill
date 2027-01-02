@@ -5,7 +5,6 @@ import { sha256hex } from './auth.mjs'
 import { isId } from './ids.mjs'
 import { namesOf } from './routes.mjs'
 import { googleAuthorize, googleViewer } from './google.mjs'
-import { providerPage } from './providers.mjs'
 import { confirmPage, page } from './pages.mjs'
 import { redirect } from './http.mjs'
 import { ME_DAYS, b64url, cookie, meCookie, nonceCookie, readCookies, sign, stateCookie, verify, viewerCookie } from './cookies.mjs'
@@ -60,8 +59,10 @@ export function startIn(env, url, share) {
   const provider = url.searchParams.get('provider')
   const back = safeBack(url.origin, '/', url.searchParams.get('back'))
   if (!provider && googleReady(env)) {
-    const lang = url.searchParams.get('lang')
-    return providerPage(lang === 'en' || lang === 'he' ? lang : share.lang, back, `${url.protocol}//${env.BASE}`)
+    // No provider chosen: back to the page, whose own drawer asks (signin-sheet.mjs).
+    const to = new URL(back, url.origin)
+    to.searchParams.set('signin', '1')
+    return redirect(to.href)
   }
   if (provider && provider !== 'github' && !(provider === 'google' && googleReady(env))) return page('signin', { lang: share.lang })
   const nonce = random(16)
