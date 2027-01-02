@@ -13,7 +13,7 @@ import { uiBox } from '../portals'
 import { dismissPreviewDrawer } from '../preview-drawers'
 import { useAgentName, useCtx } from './ctx'
 import { find } from './dom'
-import { useKeyboard } from './keyboard'
+import { useKeyboardInsets } from './keyboard'
 import { progress, useStore } from './store'
 import { capture, ShotEditor } from './shot'
 import type { AskMode, Box, Draft, Seg, Shot, Target, Time } from './types'
@@ -305,9 +305,8 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); act.close() }
   }
   const refocus = () => requestAnimationFrame(() => ed.current?.focus())
-  // The @ menu floats over the page, off the composer's edge (above it, or below it when there is
-  // more room there), lined up with the editor; it rises in and sinks away. The phone's sheet keeps
-  // it inline.
+  // The @ menu floats beside the editor on desktop. On phones it sits above the drawer
+  // so opening it never changes the drawer's height.
   const taggedNow = () => {
     const keys = new Set<string>()
     ed.current?.querySelectorAll<HTMLElement>('[data-tag]').forEach(n => { const r = tagsRef.current[Number(n.dataset.tag)]?.variantRef; if (r) keys.add(`${r.proto}/${r.variant}`) })
@@ -359,7 +358,7 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
             onKeyUp={saveRange} onMouseUp={saveRange} onBlur={() => { saveRange(); setMention(null) }}
             onPaste={e => { const f = imageIn(e.clipboardData); if (!f) return; e.preventDefault(); void attach(f, 'paste') }}
             className="max-h-40 min-h-[52px] overflow-y-auto whitespace-pre-wrap break-words py-1 leading-5 outline-none [@media(pointer:coarse)]:min-h-[60px] [@media(pointer:coarse)]:text-base [@media(pointer:coarse)]:leading-6" />
-          {menu && edBox ? createPortal(menu, uiBox()) : menu}
+          {menu && edBox && createPortal(menu, uiBox())}
           {/* The @ hint starts its own line, so it never breaks in the middle. */}
           {empty && !inlineN && <span className="pointer-events-none absolute start-3 top-2.5 whitespace-pre-line text-zinc-400 [@media(pointer:coarse)]:text-base [@media(pointer:coarse)]:leading-6">
             {(time
@@ -397,7 +396,7 @@ export function Composer({ target, time, docked, n, initial, place, sheet, taggi
   )
   return (
     <>
-      {sheet ? <Sheet onClose={() => act.close()}>{body}</Sheet> : body}
+      {sheet ? <Sheet menu={menu} onClose={() => act.close()}>{body}</Sheet> : body}
       {marking && <ShotEditor src={marking.src} onCancel={() => { setMarking(null); refocus() }} onDone={url => {
         const at = marking.at
         setShots(s => at < 0 ? (count() < MAX_SHOTS ? [...s, { src: url }] : s) : s.map((p, j) => j === at ? { src: url, ...(p.pasted ? { pasted: true } : {}), ...(p.tag !== undefined ? { tag: p.tag } : {}) } : p))
@@ -453,14 +452,15 @@ function AskPicker({ ask, onAsk, agent }: { ask: AskMode; onAsk: (k: AskMode) =>
 // The phone's composer: a drawer from the foot of the screen (Base UI's, like the shell's other
 // sheets) over the bar, riding the keyboard while it is up. It leaves the design free to touch,
 // for scrolling the preview, tagging another element, and using Parent on the outline.
-function Sheet({ children, onClose }: { children: ReactNode; onClose: () => void }) {
-  const kb = useKeyboard(true)
+function Sheet({ children, menu, onClose }: { children: ReactNode; menu: ReactNode; onClose: () => void }) {
+  const { top, bottom } = useKeyboardInsets(true)
   return (
     <Drawer.Root open modal={false} disablePointerDismissal onOpenChange={(open, details) => { if (!open) dismissPreviewDrawer(details, onClose) }}>
       <Drawer.Portal container={uiBox()}>
-        <Drawer.Viewport data-comment-ui="" className="pointer-events-none fixed inset-x-0 top-0 z-[200] flex items-end justify-center transition-[bottom] duration-300 ease-out" style={{ bottom: kb }}>
-          <Drawer.Popup data-preview-drawer="sheet" data-shoot="composer-sheet" className="pointer-events-auto w-full rounded-t-[22px] border-t border-black/10 bg-white pt-2 shadow-[0_-12px_40px_-12px_rgb(0_0_0/.35)] outline-none [transform:translateY(var(--drawer-swipe-movement-y))] transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:select-none data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] dark:border-white/10 dark:bg-zinc-900"
-            style={{ paddingBottom: kb ? 0 : 'max(.25rem, env(safe-area-inset-bottom))' }}>
+        <Drawer.Viewport data-comment-ui="" className="pointer-events-none fixed inset-x-0 z-[200] flex flex-col justify-end transition-[bottom] duration-300 ease-out" style={{ top, bottom }}>
+          {menu}
+          <Drawer.Popup initialFocus={false} data-preview-drawer="sheet" data-shoot="composer-sheet" className="pointer-events-auto w-full shrink-0 rounded-t-[22px] border-t border-black/10 bg-white pt-2 shadow-[0_-12px_40px_-12px_rgb(0_0_0/.35)] outline-none [transform:translateY(var(--drawer-swipe-movement-y))] transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:select-none data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] dark:border-white/10 dark:bg-zinc-900"
+            style={{ paddingBottom: bottom ? 0 : 'max(.25rem, env(safe-area-inset-bottom))' }}>
             <div className="mx-auto h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700" />
             <Drawer.Title className="sr-only">{t('Comment')}</Drawer.Title>
             <Drawer.Content>{children}</Drawer.Content>
