@@ -38,11 +38,23 @@
 .pt-action, .pt-count { border-radius: 20px; min-height: 32px; padding-inline: 8px; }
 .pt-action { display: grid; place-items: center; flex: none; color: var(--pt-muted, currentColor); }
 :is(.pt-action, .pt-count):hover { background: rgb(128 128 138 / .14); color: var(--pt-ink); }
-.pt-mine .pt-bubble, .pt-pair > button {
-  padding: 9px 13px; background: #464192; color: white;
+.pt-mine .pt-bubble, .pt-pending {
+  /* The same chips also live on pale cards and in editors. Invert their
+     local palette only on a solid outgoing bubble. */
+  --proto-primary-soft: color-mix(in srgb, var(--proto-primary-fg) 92%, var(--proto-primary));
+  --proto-primary-soft-fg: color-mix(in srgb, var(--proto-primary) 78%, black);
+  padding: 9px 13px; background: var(--proto-primary); color: var(--proto-primary-fg);
   border-radius: 16px 16px 6px 16px;
 }
-.pt-pair > button { width: fit-content; max-width: 90%; margin-left: auto; }
+.pt-pending { position: relative; width: fit-content; max-width: 90%; margin-left: auto; }
+.pt-pending :is(a, [role=link], [data-img], [data-shoot=comment-pictures]) { position: relative; }
+.pt-bubble [data-comment-tag] { max-width: calc(100% - 2px); white-space: normal; }
+.pt-bubble [data-img] { max-width: min(14rem, calc(100% - 2px)); }
+.pt-bubble [data-view-chip] { margin-top: 5px; max-width: 100%; background: rgb(0 0 0 / .16); color: inherit; }
+.pt-bubble [data-shoot=comment-pictures] > span { padding: 6px 0 0; }
+.pt-bubble [role=link], .pt-bubble a, .pt-quote a { text-decoration: underline; text-underline-offset: 2px; }
+.pt-agent a, .pt-composer a { color: var(--proto-primary-soft-fg); }
+.pt-mine .pt-quote, .pt-pending .pt-quote { margin: 0 0 7px; padding: 5px 9px; background: rgb(0 0 0 / .12); border-radius: 4px; }
 .pt-pair .pt-mine + .pt-agent { margin-top: 10px; }
 .pt-pair .pt-agent .pt-bubble { flex: 1; max-width: none; }
 .pt-thread { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--pt-panel); z-index: 1; }
@@ -75,3 +87,17 @@
 .pt-divider.pt-new::before, .pt-divider.pt-new::after { background: currentColor; opacity: .3; }
 .pt-scroll:has(> .pt-thread) .pt-feed { pointer-events: none; }
 .pt-conversation .pt-tools { white-space: normal; }
+
+/* A touch follows the finger in either direction. Keep the reply arrow visible
+   on the side the bubble uncovers, including in a right-to-left drawer. */
+[data-swipe-reply] { position: relative; touch-action: pan-y pinch-zoom; translate: var(--swipe-x, 0); }
+.pt-message:has([data-swipe-reply]) { overflow: clip; }
+.pt-swipe-mark { display: none; position: absolute; top: 50%; translate: 0 -50%; width: 32px; height: 32px; border-radius: 50%; place-items: center; color: var(--pt-muted); }
+[data-swipe] + .pt-reply { visibility: hidden; }
+[data-swipe] .pt-swipe-mark { display: grid; }
+[data-swipe=right] .pt-swipe-mark { right: calc(100% + 5px); }
+[data-swipe=left] .pt-swipe-mark { left: calc(100% + 5px); }
+[data-ready-reply] .pt-swipe-mark { background: var(--proto-primary); color: var(--proto-primary-fg); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-swipe-reply]:not([data-swipe]) { transition: translate .18s ease-out; }
+}
