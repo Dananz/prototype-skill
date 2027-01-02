@@ -208,7 +208,20 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     assert(await untilPage(`document.activeElement?.matches('${editor}') && document.activeElement.querySelector('[data-tag]')?.textContent === '@Preview target'`), 'the chosen element must appear as a tag in the same focused draft')
     if (shots) await page.screenshot(join(shots, 'reply-tagged.png'))
     await wait(350)
-    await tap('[data-shoot=focus-thread] [data-shoot=comment-reply] [data-shoot=quote-message]')
+    const swipe = async (selector, dx, cancel = false) => {
+      const r = await rect(selector)
+      const x = r.left + r.width / 2, y = r.top + r.height / 2
+      await page.touch('touchStart', [[x, y]])
+      for (let i = 1; i <= 6; ++i) await page.touch('touchMove', [[x + dx * i / 6, y]])
+      await page.touch(cancel ? 'touchCancel' : 'touchEnd', [])
+      await wait(250)
+    }
+    const noArrows = scope => page.run(`(() => {
+      const buttons = document.querySelectorAll(${JSON.stringify(scope)} + ' [data-shoot=quote-message]')
+      return buttons.length >= 2 && [...buttons].every(b => b.offsetWidth <= 1 && getComputedStyle(b).position === 'absolute')
+    })()`)
+    assert(await noArrows('.pt-thread'), 'touch threads must not reserve space for quote arrows')
+    await swipe('.pt-thread .pt-agent .pt-bubble', -80)
     assert(await untilPage(`document.querySelector('[data-shoot=comment-answer-box] blockquote')?.textContent.includes('הגדלתי את הרווח')`), 'quoting the agent must keep its words beside the tagged draft')
     await wait(350)
     await tap('[data-shoot=comment-answer-send]')
@@ -220,16 +233,9 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     await wait(450)
     // Both sides of the same conversation, first from the list, then inside
     // a thread with an unsent draft. Touching a link or picture stays native.
-    const swipe = async (selector, dx, cancel = false) => {
-      const r = await rect(selector)
-      const x = r.left + r.width / 2, y = r.top + r.height / 2
-      await page.touch('touchStart', [[x, y]])
-      for (let i = 1; i <= 6; ++i) await page.touch('touchMove', [[x + dx * i / 6, y]])
-      await page.touch(cancel ? 'touchCancel' : 'touchEnd', [])
-      await wait(250)
-    }
     const mine = '.pt-thread .pt-mine .pt-bubble'
     const agent = '.pt-feed .pt-agent .pt-bubble'
+    assert(await noArrows('.pt-feed'), 'the touch list must not reserve space for quote arrows')
     await swipe(agent, 25)
     await swipe(agent, -80, true)
     assert(!await rect(editor), 'short and cancelled swipes must not open a thread')
