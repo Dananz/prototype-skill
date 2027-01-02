@@ -3772,7 +3772,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     root.toggleAttribute('data-inspecting', inspecting)
     if (redraw) render()
   }
-  const commentsKeyOf = () => { const c = comments.counts(); return JSON.stringify([c.drafts, c.total, c.picking, c.held, [...c.by]]) }
+  const commentsKeyOf = () => { const c = comments.counts(); return JSON.stringify([c.drafts, c.total, c.picking, c.held, comments.store.get().live, [...c.by]]) }
   let commentsKey = commentsKeyOf()
   const pillComments = () => commentHost() ? commentsKeyOf() : ''
   /** Open (not yet done) comments on a variant, as a count in the tree. */
@@ -4010,7 +4010,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       onStop: async () => { await act('stop', '', '') },
       onClose: () => { settingsOpen = false; settingsCategory = undefined; render() },
       onAppearance: setAppearance,
-      onLive: on => { comments.act.setLive(on); paintSettings() },
+      onLive: comments.act.setLive,
       onSidebar: on => { st.side = on; remember('proto-side', on ? '1' : '0'); render() },
       onTree: on => { treeOn = on; remember('proto-tree', on ? '1' : '0'); if (st.place.view !== 'variant') show(false); render() },
       onConv: on => { convOn = on; remember('proto-conv', on ? '1' : '0'); scoped = null; paintTree(); paintGallery(); render() },

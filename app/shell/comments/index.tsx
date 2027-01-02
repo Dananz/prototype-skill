@@ -17,6 +17,7 @@ import { climb, describe } from './dom'
 import { Selection } from './selection'
 import { PhoneSheet } from './rail'
 import { Island } from './island'
+import { liveNudge } from './live-nudge'
 import { LiveNudgeDrawer } from './live-nudge-drawer'
 import { watchLinks } from './links'
 import { createStore, isRoot, progress, threadOf } from './store'
@@ -27,7 +28,15 @@ export type { ContextPopProps, DecidePopProps, Place, State, Subject, VariantCom
 export type { MenuRow } from './menu'
 
 export function createComments(host: Host, sessionId: string) {
-  const store = createStore(sessionId)
+  const store = createStore(sessionId, liveNudge.refresh())
+  // A different project may have changed the switch while this tab was away.
+  const refreshLive = () => {
+    const live = liveNudge.refresh()
+    if (live !== store.get().live) store.set({ live })
+  }
+  window.addEventListener('focus', refreshLive)
+  window.addEventListener('pageshow', refreshLive)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshLive() })
   const act = createActions(store, host)
   // The copy picker and commenting both act on the design, so only one of them is on at a time.
   const copyStore = createCopyStore()

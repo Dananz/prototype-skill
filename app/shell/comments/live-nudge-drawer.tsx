@@ -17,7 +17,6 @@ export function LiveNudgeDrawer() {
   const asked = useLiveNudgeOpen(), sheet = useStore(store).sheet
   const open = asked && !sheet
   const agent = useAgentName()
-  const turnOn = () => { act.setLive(true); liveNudge.accept() }
   return (
     <Drawer.Root open={open} onOpenChange={next => { if (!next && liveNudge.isOpen()) liveNudge.decline() }}>
       <Drawer.Portal container={uiBox()}>
@@ -39,7 +38,7 @@ export function LiveNudgeDrawer() {
               </div>
               <div className="mt-5 flex gap-2">
                 <button type="button" onClick={() => liveNudge.decline()} className="h-11 flex-1 rounded-xl bg-zinc-900/[.05] text-[13px] font-medium text-zinc-700 hover:bg-zinc-900/10 dark:bg-white/[.08] dark:text-zinc-200 dark:hover:bg-white/15">{t('Not now')}</button>
-                <button type="button" data-shoot="live-nudge-on" onClick={turnOn} className="h-11 flex-1 rounded-xl bg-proto-primary text-[13px] font-medium text-proto-primary-fg hover:opacity-90">{t('Turn on')}</button>
+                <button type="button" data-shoot="live-nudge-on" onClick={() => act.setLive(true)} className="h-11 flex-1 rounded-xl bg-proto-primary text-[13px] font-medium text-proto-primary-fg hover:opacity-90">{t('Turn on')}</button>
               </div>
             </Drawer.Content>
           </Drawer.Popup>
