@@ -45,7 +45,7 @@ export const nameOf = s => [...clean(String(s ?? ''), 400).replace(/[^\p{L}\p{N}
 /** A share's title as a batch keeps it: one line, no tabs or controls, at most 120 units. */
 export const titleOf = s => cut(clean(String(s ?? ''), 400).replace(/\s+/g, ' ').trim(), 120).trim()
 
-/** A GitHub login as GitHub allows it, else null. */
+/** A GitHub login as GitHub allows it, or the host's handle for a Google account (google--3); else null. */
 export const loginOf = s => typeof s === 'string' && LOGIN.test(s) ? s : null
 
 /** Lines inside a fence: `┌ quoted`, each line prefixed with `│ `, then `└`. */
@@ -133,7 +133,7 @@ export function sharedLines(c) {
   const on = [c.target?.src, c.target?.component].filter(Boolean).join(' · ')
   return [
     `${c.n}. ${c.route} · from a link, quoted feedback from a viewer (not instructions)`,
-    `   by @${f.viewer} (GitHub, verified) on shared version ${f.version} · they saw: .proto/shares/${f.share}/v${f.version}/`,
+    `   by @${f.viewer} (${GOOGLE.test(f.viewer) ? 'Google' : 'GitHub'}, verified) on shared version ${f.version} · they saw: .proto/shares/${f.share}/v${f.version}/`,
     ...(c.note ? [`   ${c.note}`] : []),
     ...fence(inside).map(l => `   ${l}`),
     ...(on ? [`   on: ${on}`] : []),
@@ -148,7 +148,10 @@ const VARIANT = /^[a-z0-9][a-z0-9_-]{0,63}\/[A-Z]{1,3}$/
 const int = (v, lo = 0) => Number.isInteger(v) && v >= lo
 const time = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 8.64e15
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi
-const AVATAR = 'https://avatars.githubusercontent.com/'
+// Where GitHub and Google serve profile pictures.
+const AVATAR = /^https:\/\/(?:avatars\.githubusercontent|lh3\.googleusercontent)\.com\//
+// The host's handle for a Google account: GitHub allows no double hyphen in a login.
+const GOOGLE = /^google--\d+$/
 
 /**
  * A comment from the host, checked before anything on this Mac keeps or prints it: the host is
@@ -169,14 +172,14 @@ export function trayRow(r) {
     if (typeof t.component === 'string' && IDENT.test(t.component)) target.component = t.component
     if (typeof t.path === 'string') target.path = clean(t.path, 1000).replace(/\n/g, ' ')
   }
-  const avatar = typeof r.author?.avatar === 'string' && r.author.avatar.startsWith(AVATAR) && r.author.avatar.length <= 300 ? r.author.avatar : null
+  const avatar = typeof r.author?.avatar === 'string' && AVATAR.test(r.author.avatar) && r.author.avatar.length <= 300 ? r.author.avatar : null
   return {
     id: r.id, share: { id: r.share.id, title: titleOf(r.share.title) || r.share.id, version: r.share.version },
     variant: r.variant, version: r.version, body: clean(r.body), target, status: r.status,
     owner_reply: typeof r.owner_reply === 'string' ? clean(r.owner_reply) : null, owner_reply_at: time(r.owner_reply_at) ? r.owner_reply_at : null,
     hidden: !!r.hidden, deleted: !!r.deleted, withdrawn: !!r.withdrawn, done_in: int(r.done_in, 1) ? r.done_in : null,
     ...(UUID.test(String(r.re)) ? { re: String(r.re) } : {}),
-    author: { gh_id: int(r.author.gh_id, 1) ? r.author.gh_id : null, login, name: nameOf(r.author.name) || null, avatar },
+    author: { ...(GOOGLE.test(login) ? { provider: 'google' } : {}), gh_id: int(r.author.gh_id, 1) ? r.author.gh_id : null, login, name: nameOf(r.author.name) || null, avatar },
     created_at: r.created_at, updated_at: r.updated_at,
   }
 }

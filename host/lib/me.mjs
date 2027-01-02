@@ -198,7 +198,7 @@ const csp = nonce => [
   `script-src 'nonce-${nonce}'`,
   `style-src 'nonce-${nonce}' https://fonts.googleapis.com`,
   'font-src https://fonts.gstatic.com',
-  "img-src 'self' data: https://avatars.githubusercontent.com",
+  "img-src 'self' data: https://avatars.githubusercontent.com https://lh3.googleusercontent.com",
   "connect-src 'self'",
   "frame-ancestors 'none'",
   "form-action 'self'",

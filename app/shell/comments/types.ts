@@ -150,7 +150,8 @@ export type LinkComment = {
   deleted: boolean
   withdrawn: boolean
   done_in: number | null
-  author: { gh_id: number; login: string; name: string | null; avatar: string | null }
+  /** A Google account's login is a handle the host made (google--3): show its name. */
+  author: { provider?: 'google'; gh_id: number | null; login: string; name: string | null; avatar: string | null }
   created_at: number
   updated_at: number
   /** Taken out of the tray by the owner, on this Mac only. */

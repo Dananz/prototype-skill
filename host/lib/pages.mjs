@@ -32,14 +32,14 @@ const HEAD = {
 
 // What a shared page may do (decision: the lock). Everything it loads or sends stays on its own
 // origin, so a page can't post what a visitor types anywhere else; Google Fonts are the one outside
-// source a prototype may use (app/share/review.mjs says so before publishing), and GitHub avatars are the
-// viewer's own faces. Scripts stay inline and may eval: a share is one inline module, and prototypes
+// source a prototype may use (app/share/review.mjs says so before publishing), and GitHub and Google pictures
+// are the viewers' own faces. Scripts stay inline and may eval: a share is one inline module, and prototypes
 // are code. Its iframes are the page itself (the full view, the device frames).
 export const SHARE_CSP = [
   "default-src 'self'",
   "connect-src 'self'",
   "form-action 'self'",
-  "img-src 'self' data: blob: https://avatars.githubusercontent.com",
+  "img-src 'self' data: blob: https://avatars.githubusercontent.com https://lh3.googleusercontent.com",
   "media-src 'self' data: blob:",
   "font-src 'self' data: https://fonts.gstatic.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
