@@ -34,7 +34,7 @@ Read this file only when `proto inbox` contains an `action:` line, `from a link`
 | `share-repair` | Queued from published link | Read `references/share.md` ("Repairing a published prototype"), diagnose, fix, update that same link, reply `--done`. |
 | `build-screen` | Queued from `<Go to>` chip | Add missing screen with `proto add <slug> --design <id> --variants "…"`, reply `--done`. |
 | `option` | Queued from dot panel | Make the choice the initial state and `defaultValue`. Keep the control, alternatives, and `data-tweak` ID, and set `settled: true`. Batch `proto reply <batch> "…" --done`. |
-| `more-options` | Queued from dot panel | Add 3 distinct new options to that `useTweaks`/`useCopy` control (keep today's first and clear `settled` for a tweak), reply `--done`. |
+| `more-options` | Queued from dot panel | Add 3 distinct new options to that `useTweaks`/`useCopy` control (keep today's first and clear `settled` on the control or line), reply `--done`. |
 | `to-prototype` | Legacy batch | Lift element into `<Slot>`, `proto add <new-slug> --from <slug>/<letter> --slot <id>`, remove control, reply `--done`. |
 | `ask-options` | Queued from right-click | Add 2–4 in-place options (`useTweaks` + `data-tweak`, or `useCopy` + `data-copy`), today's first, reply `--done`. |
-| `copy` | Queued from copy mode | Move chosen wording first in that `useCopy` line (keep `\n` breaks & other options), batch `proto reply <batch> "…" --done`. |
+| `copy` | Queued from copy mode, a dot or Tweaks | Set `settled: true` and move chosen wording first in that `useCopy` line (keep `\n` breaks & other options), batch `proto reply <batch> "…" --done`. |

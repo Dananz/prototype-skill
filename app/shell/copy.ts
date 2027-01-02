@@ -21,7 +21,7 @@
 import { notify, shared } from './shared'
 
 /** One line with options. options[0] is the line as it reads today. */
-export type CopyLine = { id: string; label: string; options: string[] }
+export type CopyLine = { id: string; label: string; options: string[]; settled?: boolean }
 /** What was chosen for a line: one of its options, or the user's own words; `back` when it is the
  *  way back to today's words after others were sent. */
 export type Choice = { text: string; own?: boolean; back?: boolean }
@@ -40,7 +40,7 @@ const sentFits = (v: unknown): Sent | null => isMap(v) && typeof v.batch === 'st
   : null
 // What a variant passes is taken as it comes, so a line without options or a label is skipped.
 const clean = (list: unknown): CopyLine[] => (Array.isArray(list) ? list : []).filter(l => l && typeof l.id === 'string' && l.id && Array.isArray(l.options) && l.options.length && l.options.every((o: unknown) => typeof o === 'string'))
-  .map(l => ({ id: l.id, label: typeof l.label === 'string' && l.label ? l.label : l.id, options: l.options }))
+  .map(l => ({ id: l.id, label: typeof l.label === 'string' && l.label ? l.label : l.id, options: l.options, settled: l.settled === true }))
 /** A choice still stands while it differs from the first option (or is the way back to it) and,
  *  unless it is the user's own, is one of the options. */
 const stands = (line: CopyLine, c?: Choice | null): c is Choice => !!c && typeof c.text === 'string' && !!c.text.trim() && (c.text !== line.options[0] || !!c.back) && (!!c.own || line.options.includes(c.text))

@@ -134,6 +134,10 @@ agent in one Send, one `option` comment per value (`copy` for words). For a twea
 chosen value the initial state and `defaultValue`. Keep its setter, alternatives and
 `data-tweak` ID, and set `settled: true`. When asked for new alternatives, clear `settled`.
 
+For words, keep the same `useCopy` line and `data-copy` ID. Put the chosen text first and
+set `settled: true` on the line. Clear it for new alternatives. Lines with alternatives
+appear in Tweaks even on a design with no `useTweaks` controls.
+
 Choosing a tile puts that area's dot and click target away by default. On a phone, Keep or returning to
 the preview closes the sheet and leaves the choice in effect. Opening a panel to look around
 leaves an unreviewed dot available. The shell remembers reviewed areas per variant in this tab.

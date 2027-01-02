@@ -55,7 +55,7 @@ export function createCopyStore() {
 export type CopyStore = ReturnType<typeof createCopyStore>
 
 /** What the copy picker can do, for its own parts and for the shell (the T buttons, Esc, the stage). */
-export function createCopyActions(cs: CopyStore, host: Host, comments: Store, stopPicking: () => void) {
+export function createCopyActions(cs: CopyStore, host: Host, comments: Store, stopPicking: () => void, review: (stage: Element, id: string) => void) {
   const get = cs.get, set = cs.set
   const lines = () => copy.of(get().stage)
   const unpeek = () => { const s = get().stage; if (s) copy.peek(s, '', null) }
@@ -110,6 +110,7 @@ export function createCopyActions(cs: CopyStore, host: Host, comments: Store, st
     choose(id: string, choice: Choice | null) {
       const s = get()
       if (!s.stage) return
+      review(s.stage, id)
       const before = copy.choiceOf(s.stage, id), today = copy.of(s.stage).find(l => l.id === id)?.options[0]
       if ((before?.text ?? today) === (choice?.text ?? today) && !!before?.own === !!choice?.own) return
       copy.choose(s.stage, id, choice)

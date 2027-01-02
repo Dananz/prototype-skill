@@ -53,6 +53,10 @@ Classify each `useTweaks` control by what the user is doing (see `references/twe
   The marker hides after a choice. When the user makes it the default, keep the alternatives and set
   `settled: true`. Clear `settled` when the user asks to explore new alternatives.
 
+For wording chosen through `useCopy`, move the chosen text to the first option, keep the
+other options and `data-copy` ID, and set `settled: true` on that line. It stays in Tweaks.
+Clear `settled` when offering new alternatives.
+
 ## Fast Route by Request Type (load only the reference you need)
 
 | Request | Fast path | Extra reference to read |

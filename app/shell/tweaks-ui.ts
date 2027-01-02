@@ -180,7 +180,7 @@ function Field({ field, onChange: change, onReset, onActive, markers, onMarker, 
           showDot ? h('span', { 'aria-label': t('Changed'), title: t('Changed'), className: `${dotPosition} size-1.5 rounded-full bg-sky-500` }) : null)),
       h('div', { className: 'flex shrink-0 items-center gap-2' },
         stepped(field) ? h('span', { dir: 'ltr', 'data-tweak-count': field.id, className: 'text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500' }, `${field.options.indexOf(field.value) + 1}/${field.options.length}`) : null,
-        toggle ? control : differsFromDefault(field) ? h('button', { type: 'button', 'data-tweak-reset': field.id, 'aria-label': t('Reset {name}', { name: field.label }), title: t('Reset {name}', { name: field.label }), onClick: () => onReset(field.id), className: 'grid size-7 place-items-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800' }, icon('replay', 'size-3')) : null)),
+        toggle ? control : differsFromDefault(field) ? h('button', { type: 'button', 'data-tweak-reset': field.id, 'aria-label': t('Reset {name}', { name: field.label }), title: t('Reset {name}', { name: field.label }), onClick: (e: MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); onReset(field.id) }, className: 'grid size-7 place-items-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800' }, icon('replay', 'size-3')) : null)),
     !toggle ? control : null,
     field.note ? h('p', { id: noteId, dir: 'auto', className: `mt-1 ${note}` }, field.note) : null,
     delivery && sent !== undefined && isChanged(field) ? h('button', {
