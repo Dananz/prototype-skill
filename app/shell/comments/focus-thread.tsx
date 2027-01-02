@@ -32,7 +32,7 @@ export function ThreadBack() {
 export function QuoteBlock({ quote, remove }: { quote: Quote; remove?: () => void }) {
   // Isolate the author so the quoted words determine the side of the whole block.
   return <blockquote className="pt-quote" dir="auto" data-own-side>
-    <div><strong><bdi>{quote.author}</bdi></strong><div><ChatText text={quote.text} /></div></div>
+    <div><strong><bdi>{quote.author}</bdi></strong><div className="pt-quote-text"><ChatText text={quote.text} /></div></div>
     {remove && <button className="pt-action" aria-label={t('Remove quote')} onMouseDown={e => e.preventDefault()} onClick={remove}><Icon name="x" /></button>}
   </blockquote>
 }
@@ -42,7 +42,7 @@ function CommentContent({ item }: { item: Item }) {
   return <>
     {item.quote && <QuoteBlock quote={item.quote} />}
     {item.action && <div dir="auto" className="font-semibold">{aboutOf(item)}</div>}
-    <Body chat c={item} className="block whitespace-pre-wrap" />
+    <Body chat c={item} className="pt-body block whitespace-pre-wrap" />
     {item.time && <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-black/15 px-1.5 py-0.5 text-xs font-medium tabular-nums">
       <Icon name="clock" className="size-3.5" /><bdi dir="ltr">{spanOf(item.time)}</bdi>
     </span>}

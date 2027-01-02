@@ -1,6 +1,7 @@
 // Both thread and Build back arrows follow the current reading direction.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { commentsKey } from './comments-key.mjs'
 
 export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
   proto(['add', 'rtlchev', '--title', 'RTL chevron', '--variants', 'A:Plain'])
@@ -34,6 +35,14 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
     if (!batch) fail(`rtl chevron: the comment never reached the inbox:\n${heard}`)
     proto(['reply', batch, 'השארתי רק את אייקון המטרה ליד מספר ההערה.', '--done', '--as', 'codex'])
 
+    // The device label follows the comment even when the shell language differs.
+    await page.run(`(() => {
+      const key = '${commentsKey(app)}'
+      const saved = JSON.parse(localStorage.getItem(key))
+      const item = saved.items.find(i => i.proto === 'rtlchev')
+      item.target.view = { size: 'desktop', w: 1440, h: 900 }
+      localStorage.setItem(key, JSON.stringify(saved))
+    })()`)
     for (const [lang, back] of [['en', 'left'], ['he', 'right']]) {
       await page.run(`location.href = '${local}rtlchev/A?theme=dark&lang=${lang}'`)
       await new Promise(r => setTimeout(r, 500))
@@ -44,6 +53,8 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
         if (!reply) return 'no done row'
         const checkPair = root => {
           const mine = root.querySelector('.pt-mine'), agent = root.querySelector('.pt-agent')
+          const chip = mine.querySelector('[data-view-chip]')
+          if (!chip || Math.abs(chip.getBoundingClientRect().right - mine.querySelector('.pt-body').getBoundingClientRect().right) > 1) return 'device label should align with the Hebrew comment'
           if (getComputedStyle(agent, '::before').content !== 'none') return 'unexpected connector'
           for (const message of [mine, agent]) {
             const bubble = message.querySelector('.pt-bubble').getBoundingClientRect()
@@ -63,9 +74,12 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
         const thread = document.querySelector('[data-shoot=focus-thread]')
         thread.querySelector('.pt-agent [data-shoot=quote-message]').click()
         const quote = thread.querySelector('.pt-composer blockquote')
-        const author = quote.querySelector('strong').getBoundingClientRect()
-        if (getComputedStyle(quote).direction !== 'rtl' || author.right < quote.getBoundingClientRect().right - 16 ||
-            quote.querySelector('button').getBoundingClientRect().right > author.left) return 'Hebrew quote and author should start at the right edge'
+        const author = quote.querySelector('strong bdi').getBoundingClientRect()
+        const remove = quote.querySelector('button').getBoundingClientRect()
+        const text = quote.querySelector('.pt-quote-text').getBoundingClientRect()
+        if (getComputedStyle(quote).direction !== 'rtl' || Math.abs(author.right - text.right) > 1 ||
+            remove.right > author.left) return 'Hebrew quote and author should start at the right edge'
+        if (Math.abs(remove.top + remove.height / 2 - author.top - author.height / 2) > 2) return 'remove button should align with the author'
         const direction = button.querySelector('path').getScreenCTM().a > 0 ? 'left' : 'right'
         button.click()
         if (!await until(() => !document.querySelector('[data-shoot=focus-thread]'))) return 'Back did not close the thread'
