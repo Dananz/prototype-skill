@@ -271,19 +271,19 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   await waitFor(page, `!document.querySelector('[data-link-card="${first}"] [data-link-hide]').disabled`, 'hide: the button stayed disabled after the reply')
   await click(page, `[data-link-card="${first}"] [data-link-hide]`)
   assert(await until(async () => !(await viewerList()).some(c => c.id === first), 15_000), 'hide: the viewer still sees the comment')
-  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-hide]')?.textContent==='Unhide' && !document.querySelector('[data-link-card="${first}"] [data-link-hide]').disabled`, 'hide: the card does not offer Unhide')
+  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-hide]')?.ariaLabel==='Show on the link again' && !document.querySelector('[data-link-card="${first}"] [data-link-hide]').disabled`, 'hide: the card does not offer Unhide')
   await click(page, `[data-link-card="${first}"] [data-link-hide]`)
   assert(await until(async () => (await viewerList()).some(c => c.id === first), 15_000), 'unhide: the viewer does not see the comment again')
-  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-hide]')?.textContent==='Hide' && !document.querySelector('[data-link-card="${first}"] [data-link-hide]').disabled`, 'unhide: the card does not offer Hide')
+  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-hide]')?.ariaLabel==='Hide from the link' && !document.querySelector('[data-link-card="${first}"] [data-link-hide]').disabled`, 'unhide: the card does not offer Hide')
   // Dismiss takes it out of the tray; the ⋯ menu's Dismissed shows it again, with Undo.
   await click(page, `[data-link-card="${first}"] [data-link-dismiss]`)
   await waitFor(page, `!document.querySelector('[data-link-card="${first}"]')`, 'dismiss: the card is still in the tray')
   await click(page, '[data-link-tray-menu]')
   await waitFor(page, '!!document.querySelector("[data-link-show-dismissed]")', 'the tray\'s ⋯ menu did not open')
   await click(page, '[data-link-show-dismissed]')
-  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-dismiss]')?.textContent==='Undo dismiss' && !document.querySelector('[data-link-card="${first}"] [data-link-dismiss]').disabled`, 'Dismissed: the dismissed card is not shown with Undo')
+  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-dismiss]')?.ariaLabel==='Undo dismiss' && !document.querySelector('[data-link-card="${first}"] [data-link-dismiss]').disabled`, 'Dismissed: the dismissed card is not shown with Undo')
   await click(page, `[data-link-card="${first}"] [data-link-dismiss]`)
-  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-dismiss]')?.textContent==='Dismiss' && !document.querySelector('[data-link-card="${first}"] [data-link-dismiss]').disabled`, 'undo dismiss: the card is still dismissed')
+  await waitFor(page, `document.querySelector('[data-link-card="${first}"] [data-link-dismiss]')?.ariaLabel==='Dismiss' && !document.querySelector('[data-link-card="${first}"] [data-link-dismiss]').disabled`, 'undo dismiss: the card is still dismissed')
 
   // Two more, picked together: the tray in its full state for the screenshots first.
   const second = await comment('Could the price be bigger on the phone?', 'share-link/A')

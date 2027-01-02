@@ -310,7 +310,7 @@ To enable Google on a GitHub-enabled host, register a Google OAuth web client wi
 redirect URI `https://prtype.dev/auth/google/callback` (use the host's own domain). Apply D1
 migrations and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as Worker secrets. Without
 both, viewers go directly to GitHub. The host requests `openid profile` and keeps a hash of the
-Google subject and a display name. It discards tokens and never links providers by email.
+Google subject, a display name and the picture's address. It discards tokens and never links providers by email.
 
 - **In the page**, the comments island's "From links" tray lists them. The session's server asks
   the host every 30 s while the session has a link and a page was open in the last 10 minutes, and
@@ -391,7 +391,7 @@ that points at the card.
   scripts can't read another's storage or act as its viewer. Viewer cookies are `__Host-v` on the
   share's own name; every cookie on prtype.dev is `__Host-`, so a share can't set one there.
 - A shared page can't send or load anything from another origin, online or local: remote images,
-  scripts and API calls don't load (Google Fonts and viewers' GitHub avatars do), and forms post
+  scripts and API calls don't load (Google Fonts and viewers' GitHub and Google pictures do), and forms post
   only to the share. The review warns about such URLs before publishing.
 - An upload whose page has a password or card number field (in its first 2 MiB) is flagged for the
   maintainer in `proto share admin reports` as `auto`. It still publishes.

@@ -343,6 +343,9 @@ test('an outbox older than two minutes is flushed once, without tripping over it
 })
 
 test('trayRow keeps only a well-formed host comment, with only its fields', () => {
+  const g = trayRow(row({ author: { gh_id: null, login: 'google--3', name: 'Dana Levi', avatar: 'https://lh3.googleusercontent.com/a/x=s96-c' } }))
+  assert.deepEqual(g.author, { provider: 'google', gh_id: null, login: 'google--3', name: 'Dana Levi', avatar: 'https://lh3.googleusercontent.com/a/x=s96-c' })
+  assert.equal(trayRow(row({ author: { ...g.author, avatar: 'https://lh3.googleusercontent.com.evil.example/a' } })).author.avatar, null)
   const good = trayRow(row({ extra: 'x', author: { gh_id: 1, login: 'dana-test', name: 'Dana', avatar: 'https://evil.example/a.png' } }))
   assert.ok(good && !('extra' in good))
   assert.equal(good.author.avatar, null)

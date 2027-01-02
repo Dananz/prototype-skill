@@ -658,7 +658,7 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
   const base = `https://${id}.prtype.dev`
   const cookieOf = res => res.headers.getSetCookie()[0].split(';')[0]
   const get = (url, cookie) => call(env, url, { headers: { ...XP, cookie } })
-  let sub = '1', challenge, exchanges = 0, down = false
+  let sub = '1', challenge, exchanges = 0, down = false, picture = 'https://lh3.googleusercontent.com/a/ACg8-x_y=s96-c'
   const requests = []
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     if (down) return new Response(null, { status: 503 })
@@ -667,7 +667,7 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
       exchanges++
       return Response.json({ access_token: 'private-test-access' })
     }
-    return Response.json({ sub, name: 'Una', email: 'private@example.com', picture: 'https://example.com/image' })
+    return Response.json({ sub, name: 'Una', email: 'private@example.com', picture })
   })
   async function login() {
     const start = await call(env, base + '/_in/start?provider=google&back=%2F%23pricing%2FA')
@@ -717,7 +717,7 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
   assert.equal(endpoint, 'https://openidconnect.googleapis.com/v1/userinfo')
   assert.equal(info.headers.authorization, 'Bearer private-test-access')
   const me = await (await get(base + '/api/me', cookie)).json()
-  assert.deepEqual(me, { login: 'google--1', provider: 'google', name: 'Una', avatar: null, mine: false })
+  assert.deepEqual(me, { login: 'google--1', provider: 'google', name: 'Una', avatar: picture, mine: false })
   assert.equal(await (await get(`https://${other}.prtype.dev/api/me`, cookie)).json(), null)
   assert.equal((await get('/me/api/me', cookie.replace('__Host-v=', '__Host-o='))).status, 401)
   assert.equal((await call(env, '/api/shares', { method: 'POST', headers: { cookie } })).status, 401)
@@ -726,13 +726,15 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
   assert.equal((await post('here', { route: 'pricing/A' })).status, 204)
   assert.equal((await post('comments', { id: cid, variant: 'pricing/A', body: 'Test comment' })).status, 201)
   const author = (await (await call(env, '/api/owner/comments', { headers: bearer(token) })).json()).comments[0].author
-  assert.deepEqual(author, { login: me.login, name: me.name, provider: 'google', avatar: null, gh_id: null })
+  assert.deepEqual(author, { login: me.login, name: me.name, provider: 'google', avatar: picture, gh_id: null })
   const same = await login()
   const list = async c => (await (await get(base + '/api/comments', c)).json()).comments
   assert.equal((await list(same))[0].mine, true)
   const del = c => call(env, base + '/api/comments/' + cid, { method: 'DELETE', headers: { ...XP, cookie: c } })
   sub = '123456789012345678901'
+  picture = 'https://example.com/image'
   const second = await login()
+  assert.equal((await (await get(base + '/api/me', second)).json()).avatar, null, 'a picture from anywhere else is not kept')
   assert.equal((await list(second))[0].mine, false)
   assert.equal((await del(second)).status, 403)
   env.DB.sql.exec("INSERT INTO viewers (gh_id,login,seen_at) VALUES (1,'una',1)")
@@ -1033,7 +1035,7 @@ test('migration 0007 on top of 0001-0006: reports gain source, old reports keep 
 
 const CSP_WANTED = {
   'default-src': ["'self'"], 'connect-src': ["'self'"], 'form-action': ["'self'"],
-  'img-src': ["'self'", 'data:', 'blob:', 'https://avatars.githubusercontent.com'], 'media-src': ["'self'", 'data:', 'blob:'],
+  'img-src': ["'self'", 'data:', 'blob:', 'https://avatars.githubusercontent.com', 'https://lh3.googleusercontent.com'], 'media-src': ["'self'", 'data:', 'blob:'],
   'font-src': ["'self'", 'data:', 'https://fonts.gstatic.com'], 'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
   'script-src': ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'blob:'], 'worker-src': ["'self'", 'blob:'], 'frame-src': ["'self'"],
   'base-uri': ["'none'"], 'object-src': ["'none'"], 'frame-ancestors': ["'self'"],

@@ -38,8 +38,8 @@ export type PopProps = {
 const failed = (r: { status: number; body: Record<string, any> }): Step =>
   ({ phase: r.status === 503 ? 'down' : 'error', error: r.body.error || t('The session server answered {status}.', { status: r.status }) })
 
-/** A GitHub picture, or the first letter of the login when there is none or it doesn't load. */
-function Face({ who, size = 20, ring = false, now = false }: { who: { login: string; avatar: string | null }; size?: number; ring?: boolean; now?: boolean }) {
+/** Their picture, or the first letter of their name when there is none or it doesn't load. */
+function Face({ who, size = 20, ring = false, now = false }: { who: { login: string; name?: string | null; avatar: string | null }; size?: number; ring?: boolean; now?: boolean }) {
   const [broken, setBroken] = useState<string | null>(null)
   const cls = `inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-zinc-200 font-semibold text-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 ${ring ? 'ring-2 ring-white dark:ring-zinc-900' : ''}`
   const style = { width: size, height: size, fontSize: Math.round(size * 0.42) }
@@ -47,7 +47,7 @@ function Face({ who, size = 20, ring = false, now = false }: { who: { login: str
     <span className="relative inline-flex shrink-0">
       {who.avatar && broken !== who.avatar
         ? <img src={who.avatar} alt="" referrerPolicy="no-referrer" style={style} className={cls} onError={() => setBroken(who.avatar)} />
-        : <span aria-hidden="true" style={style} className={cls}>{(who.login[0] ?? '?').toUpperCase()}</span>}
+        : <span aria-hidden="true" style={style} className={cls}>{((who.name || who.login)[0] ?? '?').toUpperCase()}</span>}
       {now && <span className="absolute -bottom-0.5 -end-0.5 size-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900" />}
     </span>
   )

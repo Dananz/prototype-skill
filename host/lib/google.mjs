@@ -2,6 +2,9 @@
 // code exchange, is used once for UserInfo and never crosses the Worker boundary.
 import { sha256hex } from './auth.mjs'
 
+// Google's own picture host, the one a shared page's policy allows (pages.mjs SHARE_CSP).
+const pictureOf = u => typeof u === 'string' && u.length <= 300 && /^https:\/\/lh3\.googleusercontent\.com\/[\w./=-]+$/.test(u) ? u : null
+
 export function googleAuthorize(env, params) {
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth')
   url.search = new URLSearchParams({
@@ -27,7 +30,7 @@ export async function googleViewer(env, code, verifier, redirectUri) {
     headers: { authorization: `Bearer ${access}` }, redirect: 'manual',
   })
   if (!info.ok) return null
-  const { sub, name } = await info.json()
+  const { sub, name, picture } = await info.json()
   if (typeof sub !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(sub)) return null
 
   // The provider's subject is opaque. In particular, never round it through
@@ -39,5 +42,5 @@ export async function googleViewer(env, code, verifier, redirectUri) {
   // A stable handle that older inboxes accept, with a double hyphen that
   // GitHub usernames cannot contain. Keep the display name out of the handle.
   const display = typeof name === 'string' && !name.includes('@') ? name.trim().slice(0, 80) : ''
-  return { gh_id: -row.id, login: `google--${row.id}`, name: display || null, avatar: null }
+  return { gh_id: -row.id, login: `google--${row.id}`, name: display || null, avatar: pictureOf(picture) }
 }

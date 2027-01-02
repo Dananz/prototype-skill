@@ -99,13 +99,15 @@ function showOn(host: Host, c: LinkComment) {
   window.setTimeout(look, 60)
 }
 
+/** What a viewer is called: a GitHub login, or the name on a Google account. */
+const nameOf = (c: LinkComment) => (c.author.provider === 'google' && c.author.name) || c.author.login
+
 function Avatar({ c }: { c: LinkComment }) {
   const [broken, setBroken] = useState(false)
-  const login = c.author.login
-  // The host keeps only avatars from GitHub's own domain (viewer-text.mjs trayRow); anything else is a letter.
-  if (c.author.avatar && !broken && c.author.avatar.startsWith('https://avatars.githubusercontent.com/'))
-    return <img data-link-avatar src={c.author.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setBroken(true)} className="size-6 shrink-0 rounded-full bg-zinc-200 ring-1 ring-black/10 dark:bg-zinc-700 dark:ring-white/10" />
-  return <span data-link-avatar aria-hidden className="grid size-6 shrink-0 place-items-center rounded-full bg-zinc-900/[.06] text-[11px] font-semibold uppercase text-zinc-600 dark:bg-white/10 dark:text-zinc-300">{login.slice(0, 1)}</span>
+  // Only pictures on GitHub's and Google's own hosts get here (viewer-text.mjs trayRow); anything else is a letter.
+  if (c.author.avatar && !broken)
+    return <img data-link-avatar src={c.author.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setBroken(true)} className="size-8 shrink-0 rounded-full bg-zinc-200 ring-1 ring-black/10 dark:bg-zinc-700 dark:ring-white/10" />
+  return <span data-link-avatar aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-zinc-900/[.06] text-[13px] font-semibold uppercase text-zinc-600 dark:bg-white/10 dark:text-zinc-300">{[...nameOf(c)][0]}</span>
 }
 
 function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent?: LinkComment; picked: boolean; onPick: (on: boolean) => void; busy: boolean; run: (name: string, body: Record<string, unknown>) => Promise<Answer | null> }) {
@@ -115,24 +117,32 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
   const [text, setText] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (replying) box.current?.focus({ preventScroll: true }) }, [replying])
-  const login = c.author.login
+  const login = nameOf(c)
   const fresh = c.status === 'new'
   const status = STATUS[c.status]
   const reply = async () => {
     const r = await run('reply', { id: c.id, share: c.share.id, text })
     if (r) { setReplying(false); setText('') }
   }
+  const act = (id: 'reply' | 'hide' | 'dismiss', icon: string, label: string, go: () => void) => (
+    <button type="button" {...{ [`data-link-${id}`]: '' }} disabled={busy} onClick={go} aria-label={label} title={label}
+      className="grid size-8 shrink-0 place-items-center rounded-md text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 disabled:opacity-40 max-sm:size-10 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"><Icon name={icon} className="size-4" /></button>
+  )
   return (
     <div data-link-card={c.id} data-shoot="link-card" className={`rounded-2xl border p-3 transition-colors ${picked ? 'border-proto-primary-ring bg-proto-primary-soft/60' : 'border-black/[.08] bg-white dark:border-white/10 dark:bg-zinc-900'} ${c.dismissed ? 'opacity-60' : ''}`}>
       <div className="flex min-w-0 items-center gap-2">
         {fresh && !c.dismissed && <input type="checkbox" data-link-select checked={picked} onChange={e => onPick(e.target.checked)} aria-label={t('Pick the comment from {login}', { login })} className="size-4 shrink-0 accent-proto-primary" />}
         <Avatar c={c} />
-        <span dir="auto" className="min-w-0 truncate text-[13px] font-semibold" title={c.author.name ? `${c.author.name} (${login})` : login}>{login}</span>
-        <button type="button" data-link-where onClick={() => showOn(host, c)} title={t('Show it on the design')}
-          className="inline-flex shrink-0 items-center gap-1 rounded bg-zinc-900/[.05] px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 hover:bg-zinc-900/10 dark:bg-white/10 dark:text-zinc-300 dark:hover:bg-white/15">
-          <span dir="ltr">{routeOf(c.variant)}</span><span className="opacity-60">·</span><span>v{c.version}</span>
-        </button>
-        <span className="ms-auto shrink-0 text-[11px] tabular-nums text-zinc-400">{ago(c.created_at)}</span>
+        <div className="min-w-0 flex-1 leading-4">
+          <div className="flex items-baseline gap-2">
+            <span dir="auto" data-link-name className="min-w-0 truncate text-[13px] font-semibold" title={c.author.provider === 'google' ? t('Google account') : c.author.name ?? undefined}>{login}</span>
+            <span className="ms-auto shrink-0 text-[11px] tabular-nums text-zinc-400">{ago(c.created_at)}</span>
+          </div>
+          <button type="button" data-link-where onClick={() => showOn(host, c)} title={t('Show it on the design')}
+            className="flex max-w-full items-center gap-1 rounded text-[11px] text-zinc-500 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-white">
+            <span dir="ltr" className="truncate">{routeOf(c.variant)}</span><span className="shrink-0">· v{c.version}</span>
+          </button>
+        </div>
       </div>
       {c.changed && <p data-link-changed className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">{t('On v{version}. It has changed since.', { version: c.version })}</p>}
       {c.gone && <p className="mt-1.5 text-[11px] text-zinc-500">{t('No longer in this session')}</p>}
@@ -168,11 +178,12 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
           </div>
         </div>
       )}
-      <div className="-mb-1 -me-1 mt-1.5 flex flex-wrap items-center justify-end gap-x-0.5">
-        <button type="button" data-link-dismiss disabled={busy} onClick={() => void run('dismiss', { id: c.id, share: c.share.id, ...(c.dismissed ? { off: true } : {}) })} className={TEXT_BTN}>{c.dismissed ? t('Undo dismiss') : t('Dismiss')}</button>
-        <button type="button" data-link-hide disabled={busy} onClick={() => void run('hide', { id: c.id, share: c.share.id, ...(c.hidden ? { off: true } : {}) })} className={TEXT_BTN}>{c.hidden ? t('Unhide') : t('Hide')}</button>
-        {!replying && <button type="button" data-link-reply onClick={() => { setText(c.owner_reply ?? ''); setReplying(true) }} className={TEXT_BTN}><span dir="auto" className="max-w-36 truncate">{c.owner_reply ? t('Edit reply') : t('Reply to {login}', { login })}</span></button>}
-        {fresh && <button type="button" data-link-send disabled={busy} onClick={() => void run('send', { ids: [c.id], share: c.share.id })} className={`${TEXT_BTN} !font-semibold !text-proto-primary-soft-fg`}><Icon name="send-plane" className="size-3.5" />{t('Send to {agent}', { agent })}</button>}
+      {/* The one thing to do next in words, the rest as icons. Sending is the row's end, apart from them. */}
+      <div className="-mb-1 -me-1 -ms-2 mt-1.5 flex items-center">
+        {!replying && act('reply', 'reply-back', c.owner_reply ? t('Edit reply') : t('Reply to {login}', { login }), () => { setText(c.owner_reply ?? ''); setReplying(true) })}
+        {act('hide', c.hidden ? 'eye' : 'eyeoff', c.hidden ? t('Show on the link again') : t('Hide from the link'), () => void run('hide', { id: c.id, share: c.share.id, ...(c.hidden ? { off: true } : {}) }))}
+        {act('dismiss', c.dismissed ? 'original' : 'x-simple', c.dismissed ? t('Undo dismiss') : t('Dismiss'), () => void run('dismiss', { id: c.id, share: c.share.id, ...(c.dismissed ? { off: true } : {}) }))}
+        {fresh && <button type="button" data-link-send disabled={busy} onClick={() => void run('send', { ids: [c.id], share: c.share.id })} className={`${TEXT_BTN} ms-auto !font-semibold !text-proto-primary-soft-fg`}><Icon name="send-plane" className="size-3.5" />{t('Send to {agent}', { agent })}</button>}
       </div>
     </div>
   )
