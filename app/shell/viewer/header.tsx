@@ -1,6 +1,6 @@
 // The viewer's header: whose link this is and which prototype of it is shown (its title opens the
 // list of the share's prototypes), a quiet hint on a wide screen, About, and who is looking: Sign
-// in with GitHub (comments need it, decision 20), or the signed-in viewer's face and login with a
+// in to comment, or the signed-in viewer's face and login with a
 // menu to sign out. Little to do up here, so it stays small: 56 px, 48 px on a phone.
 import { useState, type ReactNode, type RefObject } from 'react'
 import { Popover } from '@base-ui/react/popover'
@@ -13,14 +13,14 @@ import { Count } from './bar'
 import { useTalk } from './comments'
 
 export type Appearance = 'system' | 'light' | 'dark'
-/** The viewer signed in with GitHub, as the host's api/me answers. mine: they own this link. */
-export type Me = { login: string; name: string | null; avatar: string | null; mine?: boolean }
+/** The signed-in viewer, as the host's api/me answers. mine: they own this link. */
+export type Me = { provider?: 'google'; login: string; name: string | null; avatar: string | null; mine?: boolean }
 /**
  * Who is looking. me: undefined until the host answers. signIn: where Sign in goes, or null when there
  * is no host to sign in to. report: sends "Report this link" to the host (true once it took it), or
  * null when there is no host (a share opened from a file).
  */
-export type Account = { me: Me | null | undefined; comments: boolean; signIn: string | null; signOut: () => void; owner: string; sharer?: Me | null; report?: ((reason: string) => Promise<boolean>) | null }
+export type Account = { me: Me | null | undefined; comments: boolean; google: boolean; signIn: string | null; signOut: () => void; owner: string; sharer?: Me | null; report?: ((reason: string) => Promise<boolean>) | null }
 type Facts = { owner: string; avatar?: string | null; version: number; updatedAt: string }
 const dir = rtl ? 'rtl' : 'ltr'
 const TINTS = ['bg-zinc-900 text-white dark:bg-white dark:text-zinc-900', 'bg-amber-500 text-white', 'bg-violet-500 text-white', 'bg-teal-500 text-white', 'bg-sky-500 text-white', 'bg-rose-500 text-white']
@@ -294,9 +294,9 @@ function Report({ report }: { report: (reason: string) => Promise<boolean> }) {
   )
 }
 
-/** Signed out, with comments on: Sign in with GitHub. Signed in: their face and login, and a menu to sign out. */
+/** Signed out, with comments on: Sign in. Signed in: their face and login, and a menu to sign out. */
 function Who({ account, wide, root }: { account: Account; wide: boolean; root: RefObject<HTMLDivElement | null> }) {
-  const { me, comments, signIn, signOut } = account
+  const { me, google, comments, signIn, signOut } = account
   const [open, setOpen] = useState(false)
   useClosable(open, setOpen)
   if (me === undefined) return null
@@ -311,20 +311,22 @@ function Who({ account, wide, root }: { account: Account; wide: boolean; root: R
         </button>
       </span>
     )
+    const label = google ? t('Sign in') : t('Sign in with GitHub')
     return (
-      <a data-signin href={signIn} aria-label={t('Sign in with GitHub')}
+      <a data-signin href={signIn} aria-label={label}
         className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[.08] hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-200 dark:ring-white/10 dark:hover:bg-white/10 dark:hover:text-white">
-        <Icon name="github" className="size-4" />{wide && <span>{t('Sign in with GitHub')}</span>}
+        <Icon name={google ? 'userCircle' : 'github'} className="size-4" />{wide && <span>{label}</span>}
       </a>
     )
   }
+  const label = viewerName(me)
   const row = 'flex h-9 w-full cursor-default items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] text-zinc-700 outline-none data-[highlighted]:bg-zinc-900/[.05] dark:text-zinc-300 dark:data-[highlighted]:bg-white/[.07]'
   return (
     <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
-      <Menu.Trigger data-account aria-label={t('Signed in as {login}', { login: me.login })}
+      <Menu.Trigger data-account aria-label={t('Signed in as {login}', { login: label })}
         className="-me-1.5 flex h-9 shrink-0 items-center gap-2 rounded-full py-1 ps-1 pe-1 text-[13px] font-medium hover:bg-zinc-900/5 data-[popup-open]:bg-zinc-900/5 sm:pe-2.5 dark:hover:bg-white/[.07] dark:data-[popup-open]:bg-white/[.07]">
         <Face me={me} size="size-7 text-[12px]" />
-        <span dir="ltr" className={wide ? 'max-w-[140px] truncate' : 'sr-only'}>{me.login}</span>
+        <span dir="auto" className={wide ? 'max-w-[140px] truncate' : 'sr-only'}>{label}</span>
       </Menu.Trigger>
       <Menu.Portal container={root}>
         <Menu.Positioner side="bottom" align={rtl ? 'start' : 'end'} sideOffset={6} collisionPadding={8} className="z-50 outline-none">
@@ -333,7 +335,7 @@ function Who({ account, wide, root }: { account: Account; wide: boolean; root: R
               <Face me={me} size="size-9 text-[14px]" />
               <span className="min-w-0 leading-tight">
                 <span dir="auto" className="block truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{me.name || me.login}</span>
-                <span className="mt-0.5 flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400"><Icon name="github" className="size-3.5" />{t('Signed in with GitHub')}</span>
+                <span className="mt-0.5 flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400"><Icon name={me.provider ?? 'github'} className="size-3.5" />{me.provider === 'google' ? t('Signed in with Google') : t('Signed in with GitHub')}</span>
               </span>
             </div>
             <Menu.Separator className="mx-2 my-1 h-px bg-black/[.06] dark:bg-white/10" />
@@ -352,11 +354,13 @@ function Who({ account, wide, root }: { account: Account; wide: boolean; root: R
   )
 }
 
-/** A viewer's GitHub picture, or the first letter of their login when GitHub gave none or it doesn't load. */
+const viewerName = (me: Me) => (me.provider === 'google' && me.name) || me.login
+
+/** A viewer's picture or initial. */
 function Face({ me, size }: { me: Me; size: string }) {
   const cls = `${size} shrink-0 rounded-full bg-zinc-200 ring-1 ring-black/[.06] dark:bg-zinc-800 dark:ring-white/10`
   const [broken, setBroken] = useState<string | null>(null)
   return me.avatar && broken !== me.avatar
     ? <img data-face src={me.avatar} alt="" referrerPolicy="no-referrer" className={cls} onError={() => setBroken(me.avatar)} />
-    : <span data-face aria-hidden="true" className={`${cls} grid place-items-center font-semibold text-zinc-600 dark:text-zinc-300`}>{(me.login[0] ?? '?').toUpperCase()}</span>
+    : <span data-face aria-hidden="true" className={`${cls} grid place-items-center font-semibold text-zinc-600 dark:text-zinc-300`}>{(viewerName(me)[0] ?? '?').toUpperCase()}</span>
 }

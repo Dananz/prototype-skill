@@ -4,6 +4,8 @@
 import { sha256hex } from './auth.mjs'
 import { isId } from './ids.mjs'
 import { namesOf } from './routes.mjs'
+import { googleAuthorize, googleViewer } from './google.mjs'
+import { providerPage } from './providers.mjs'
 import { confirmPage, page } from './pages.mjs'
 import { redirect } from './http.mjs'
 import { ME_DAYS, b64url, cookie, meCookie, nonceCookie, readCookies, sign, stateCookie, verify, viewerCookie } from './cookies.mjs'
@@ -22,6 +24,9 @@ const apiBase = env => (env.GITHUB_API || 'https://api.github.com').replace(/\/+
  * redirect_uri on any other name, so workers.dev reads comments and shows sign-in as not set up.
  */
 export const signinReady = env => !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.VIEWER_KEY) && (env.SIGNIN === '1' || namesOf(env.BASE).local)
+
+// Google is an optional second choice on a host already set up for GitHub.
+export const googleReady = env => !!(signinReady(env) && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)
 
 const NONCE = /^[\w-]{22}$/
 const random = n => b64url(crypto.getRandomValues(new Uint8Array(n)))
@@ -45,18 +50,25 @@ function shareReturnOrigin(env, protocol, id) {
 }
 
 /**
- * GET <share origin>/_in/start?back=<path>: where "Sign in with GitHub" goes. It sets a nonce cookie
+ * GET <share origin>/_in/start?back=<path>: where old and new viewers start sign-in. It sets a nonce cookie
  * on the share's origin and sends the browser to the apex with the nonce, which rides in the signed
  * state and the ticket. /_in/auth then takes the ticket only with that cookie, so a ticket replayed
  * in another browser, or pushed into a victim's (login CSRF), is refused.
  */
 export function startIn(env, url, share) {
   if (url.origin !== shareReturnOrigin(env, url.protocol, share.id) || !signinReady(env)) return page('signin', { lang: share.lang })
+  const provider = url.searchParams.get('provider')
+  const back = safeBack(url.origin, '/', url.searchParams.get('back'))
+  if (!provider && googleReady(env)) {
+    const lang = url.searchParams.get('lang')
+    return providerPage(lang === 'en' || lang === 'he' ? lang : share.lang, back)
+  }
+  if (provider && provider !== 'github' && !(provider === 'google' && googleReady(env))) return page('signin', { lang: share.lang })
   const nonce = random(16)
   const nc = nonceCookie(url, share.id, false)
-  const to = new URL(`${url.protocol}//${env.BASE}/auth/github`)
+  const to = new URL(`${url.protocol}//${env.BASE}/auth/${provider || 'github'}`)
   to.searchParams.set('share', share.id)
-  to.searchParams.set('back', url.searchParams.get('back') || '/')
+  to.searchParams.set('back', back)
   to.searchParams.set('nonce', nonce)
   return redirect(to.href, [cookie(nc.name, nonce, { path: nc.path, maxAge: STATE_MS / 1000, secure: nc.secure })])
 }
@@ -79,24 +91,23 @@ async function claimStart(env, url, claim) {
   const c = await verify(env.VIEWER_KEY, 'claim', claim)
   if (!c || typeof c.owner !== 'string' || typeof c.cn !== 'string') return page('claimfail', {})
   if (!await env.DB.prepare("SELECT 1 AS ok FROM owners WHERE id = ? AND gh_id IS NULL AND status <> 'banned'").bind(c.owner).first()) return page('claimfail', {})
-  return toGitHub(env, url, { claim: c.owner, cn: c.cn, cexp: c.exp })
+  return authorize(env, url, { claim: c.owner, cn: c.cn, cexp: c.exp })
 }
 
-// Off to GitHub's authorize page, with the signed state in a 10-minute cookie for the callback.
-async function toGitHub(env, url, carry) {
+// Off to the provider's authorize page, with the signed state in a 10-minute cookie for the callback.
+async function authorize(env, url, carry) {
   const n = random(16), verifier = random(32)
   const sc = stateCookie(url)
-  const state = await sign(env.VIEWER_KEY, 'state', { n, v: verifier, ...carry, exp: Date.now() + STATE_MS })
-  const go = new URL(`${oauthBase(env)}/login/oauth/authorize`)
-  go.search = new URLSearchParams({
-    client_id: env.GITHUB_CLIENT_ID,
-    redirect_uri: `${url.protocol}//${url.host}/auth/github/callback`,
-    scope: '', // the public profile only
+  const google = url.pathname === '/auth/google'
+  const state = await sign(env.VIEWER_KEY, google ? 'google-state' : 'state', { n, v: verifier, ...carry, exp: Date.now() + STATE_MS })
+  const params = {
+    redirect_uri: `${url.origin}${url.pathname}/callback`,
     state: n,
-    allow_signup: 'true',
     code_challenge: await sha256(verifier),
     code_challenge_method: 'S256',
-  }).toString()
+  }
+  const go = google ? googleAuthorize(env, params) : new URL(`${oauthBase(env)}/login/oauth/authorize`)
+  if (!google) go.search = new URLSearchParams({ ...params, client_id: env.GITHUB_CLIENT_ID, scope: '', allow_signup: 'true' })
   return redirect(go.href, [cookie(sc.name, state, { path: sc.path, maxAge: STATE_MS / 1000, secure: sc.secure })])
 }
 
@@ -105,19 +116,22 @@ async function toGitHub(env, url, carry) {
 async function signinStart(env, url, code) {
   const row = isId(code) ? await env.DB.prepare('SELECT exp, owner_id FROM signins WHERE code = ?').bind(code).first() : null
   if (!row || row.owner_id || row.exp <= Date.now()) return page('claimfail', {})
-  return toGitHub(env, url, { signin: code })
+  return authorize(env, url, { signin: code })
 }
 
-/** GET <apex>/auth/github?share=<id>&back=<path>&nonce=<from /_in/start>, ?claim=<signed>, ?signin=<code> or ?me=1 */
+/** Share sign-in for either provider. Only GitHub supports claim, signin or me. */
 export async function authStart(env, url) {
   if (!signinReady(env)) return page('signin', {})
   const q = url.searchParams
+  const google = url.pathname === '/auth/google'
+  if (google && !googleReady(env)) return page('signin', {})
   for (const kind of ['claim', 'signin', 'me']) {
     if (!q.has(kind)) continue
+    if (google) return page('signin', {})
     // The claim and sign-in links are made on BASE; on the other loopback name they go there as they are.
     if (url.host.toLowerCase() !== env.BASE.toLowerCase()) return redirect(`${url.protocol}//${env.BASE}/auth/github?${kind}=${encodeURIComponent(q.get(kind))}`)
     // prtype.dev/me: any GitHub account may sign in; /me then shows the links of the owners it is.
-    if (kind === 'me') return toGitHub(env, url, { me: 1 })
+    if (kind === 'me') return authorize(env, url, { me: 1 })
     return kind === 'claim' ? claimStart(env, url, q.get('claim')) : signinStart(env, url, q.get('signin'))
   }
   if (!NONCE.test(q.get('nonce') || '')) return page('signin', {})
@@ -131,14 +145,14 @@ export async function authStart(env, url) {
   // GitHub matches redirect_uri exactly, so the flow runs on the one name the OAuth App knows
   // (BASE). A visitor on the other loopback name is sent there.
   if (url.host.toLowerCase() !== env.BASE.toLowerCase()) {
-    const to = new URL(`${url.protocol}//${env.BASE}/auth/github`)
+    const to = new URL(`${url.protocol}//${env.BASE}${url.pathname}`)
     to.searchParams.set('share', id)
     if (q.has('back')) to.searchParams.set('back', q.get('back'))
     to.searchParams.set('nonce', q.get('nonce'))
     return redirect(to.href)
   }
   const back = safeBack(origin, '/', q.get('back'))
-  return toGitHub(env, url, { nn: q.get('nonce'), share: id, origin, root: '/', back })
+  return authorize(env, url, { nn: q.get('nonce'), share: id, origin, root: '/', back })
 }
 
 // Avatars are shown as images on every viewer's page, so only GitHub's own image host is kept; a test
@@ -160,20 +174,22 @@ export function viewerFrom(u, env) {
   }
 }
 
-/** GET <apex>/auth/github/callback?code&state */
+/** GET <apex>/auth/{github,google}/callback?code&state */
 export async function authCallback(req, env, url) {
   const sc = stateCookie(url)
   const clear = cookie(sc.name, '', { path: sc.path, maxAge: 0, secure: sc.secure })
   const failed = kind => { const r = page(kind, {}); r.headers.append('set-cookie', clear); return r }
   let bad = () => failed('signin')
-  if (!signinReady(env)) return bad()
+  const google = url.pathname === '/auth/google/callback'
+  if (google ? !googleReady(env) : !signinReady(env)) return bad()
   let st = null
-  for (const [name, value] of readCookies(req)) if (!st && name === sc.name) st = await verify(env.VIEWER_KEY, 'state', value)
+  for (const [name, value] of readCookies(req)) if (!st && name === sc.name) st = await verify(env.VIEWER_KEY, google ? 'google-state' : 'state', value)
   const q = url.searchParams
   if (!st || typeof st.n !== 'string' || q.get('state') !== st.n) return bad()
   const claim = typeof st.claim === 'string' ? st.claim : null
   const signin = typeof st.signin === 'string' ? st.signin : null
   const me = st.me === 1
+  if (google && (claim || signin || me)) return bad()
   if (claim || signin) bad = () => failed('claimfail')
   if (!claim && !signin && !me) {
     const origin = shareReturnOrigin(env, url.protocol, st.share)
@@ -182,9 +198,16 @@ export async function authCallback(req, env, url) {
   // prtype.dev/me: declined or failed, back to its signed-out page, which offers the sign-in again.
   if (me) bad = () => redirect(`${url.origin}/me?failed=1`, [clear])
   if (me && (q.get('error') || !q.get('code'))) return redirect(`${url.origin}/me`, [clear])
-  // Declined on GitHub: back to the link, still signed out (the owner's claim and sign-in have no
+  // Declined by the viewer: back to the link, still signed out (the owner's claim and sign-in have no
   // link: their page).
   if (q.get('error') || !q.get('code')) return claim || signin ? bad() : redirect(st.origin + st.back, [clear])
+  if (google) {
+    // End here, before any GitHub owner, device or /me logic.
+    try {
+      const viewer = await googleViewer(env, q.get('code'), st.v, url.origin + url.pathname)
+      return viewer ? issueTicket(env, st, viewer, Date.now(), clear) : bad()
+    } catch { return bad() }
+  }
   let user = null, raw = null, access = null
   try {
     const t = await fetch(`${oauthBase(env)}/login/oauth/access_token`, {
@@ -213,6 +236,10 @@ export async function authCallback(req, env, url) {
   }
   // The access token is used here for the org check at most, and dropped with this request.
   if (signin) return confirmSignin(env, url, signin, user, () => admits(env, raw, user, access), now, clear)
+  return issueTicket(env, st, user, now, clear)
+}
+
+async function issueTicket(env, st, user, now, clear) {
   await env.DB.prepare(
     `INSERT INTO viewers (gh_id, login, name, avatar, seen_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(gh_id) DO UPDATE SET login = excluded.login, name = excluded.name, avatar = excluded.avatar, seen_at = excluded.seen_at`,
@@ -377,6 +404,7 @@ export async function ticketIn(req, env, url, share) {
   if (!t || t.share !== share.id || !Number.isSafeInteger(t.gh) || typeof t.nn !== 'string') return bad
   const nc = nonceCookie(url, share.id, false)
   if (!readCookies(req).some(([name, value]) => name === nc.name && value === t.nn)) return bad
+  if (t.gh < 0 && !googleReady(env)) return bad
   if (!await env.DB.prepare('SELECT 1 AS ok FROM viewers WHERE gh_id = ?').bind(t.gh).first()) return bad
   // Used once: the nonce is the ticket's id. Spent ones are dropped once their ticket has expired.
   const now = Date.now()
@@ -402,6 +430,7 @@ export async function viewerOf(req, env, shareId, only) {
     if (only ? name !== only : name !== 'v' && name !== '__Host-v') continue
     const p = await verify(env.VIEWER_KEY, 'v', value)
     if (!p || p.share !== shareId || !Number.isSafeInteger(p.gh)) continue
+    if (p.gh < 0 && !googleReady(env)) continue
     const row = await env.DB.prepare('SELECT gh_id, login, name, avatar FROM viewers WHERE gh_id = ?').bind(p.gh).first()
     if (row) return row
   }

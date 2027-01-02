@@ -5,7 +5,7 @@
 // the switcher. Designs are mounted with the stack's own mount, so each runs exactly as in the
 // session, tweaks at their defaults. A design open full size runs in a frame of this same page at a
 // device's size (full.tsx); that frame is this page too, opened with ?frame=, and draws only the
-// design (framed.tsx). Who is looking comes from the host (api/config, api/me): Sign in with GitHub,
+// design (framed.tsx). Who is looking comes from the host (api/config, api/me): Sign in,
 // or the signed-in viewer at the top right. Comments (comments.tsx, pins.tsx): the bar's second row,
 // which grows into the comments of the design in view, pins on the designs, counts on the labels.
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -13,7 +13,7 @@ import { createRoot } from 'react-dom/client'
 import type { Design, Proto, Session, Variant } from '../shell'
 import { Ph } from '../tree/row'
 import { shareInfo, shareScope } from '../mode'
-import { rtl, t } from '../i18n'
+import { lang, rtl, t } from '../i18n'
 import { numberOf } from '../variants'
 import { Bar } from './bar'
 import { Desk } from './desk'
@@ -64,12 +64,13 @@ function useAppearance() {
   return { appearance, setAppearance, dark }
 }
 
-/** Where Sign in with GitHub starts: the share's own `_in/start` (at /s/<id>/ in path mode, else at
+/** Where Sign in starts: the share's own `_in/start` (at /s/<id>/ in path mode, else at
  *  the root), which sends the viewer on to the apex and brings them back to `back`. None from disk. */
 function signInUrl(hash = location.hash): string | null {
   if (!/^https?:$/.test(location.protocol)) return null
   const base = location.pathname.match(/^\/s\/[a-z0-9]+\//)?.[0] ?? '/'
-  return `${location.origin}${base}_in/start?back=${encodeURIComponent(location.pathname + hash)}`
+  const language = new URLSearchParams(location.search).has('lang') ? `?lang=${lang}` : ''
+  return `${location.origin}${base}_in/start?back=${encodeURIComponent(location.pathname + language + hash)}&lang=${lang}`
 }
 
 const ask = (path: string, init?: RequestInit) => fetch(path, { ...init, headers: { 'X-Proto': '1' }, cache: 'no-store' })
@@ -77,6 +78,7 @@ const ask = (path: string, init?: RequestInit) => fetch(path, { ...init, headers
 
 /** Whether comments are on for this link, who is signed in, and who shared it: asked of the host once, at start. */
 function useAccount(): Account & { message: string } {
+  const [google, setGoogle] = useState(false)
   const [comments, setComments] = useState(false)
   const [owner, setOwner] = useState('')
   const [sharer, setSharer] = useState<Me | null>(null)
@@ -85,7 +87,7 @@ function useAccount(): Account & { message: string } {
   const [signIn] = useState(signInUrl)
   useEffect(() => {
     if (!/^https?:$/.test(location.protocol)) return setMe(null)
-    ask('api/config').then(c => { setComments(c?.comments === true); if (typeof c?.owner === 'string') setOwner(c.owner) }, () => {})
+    ask('api/config').then(c => { setGoogle(c?.google === true); setComments(c?.comments === true); if (typeof c?.owner === 'string') setOwner(c.owner) }, () => {})
     ask('api/me').then(m => setMe(m && typeof m.login === 'string' ? m : null), () => setMe(null))
     // The owner's GitHub name and picture, and their message for viewers (a host before them has neither).
     ask('api/state').then(s => {
@@ -97,7 +99,7 @@ function useAccount(): Account & { message: string } {
   const signOut = () => { void ask('api/signout', { method: 'POST' }).catch(() => {}).finally(() => setMe(null)) }
   // "Report this link": one row for the host's maintainer; the host takes 5 an hour from one place.
   const report = hosted ? (reason: string) => fetch('api/report', { method: 'POST', headers: { 'X-Proto': '1', 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ reason }) }).then(r => r.ok, () => false) : null
-  return { me, comments, signIn, signOut, owner: sharer?.login || owner, sharer, message, report }
+  return { me, comments, google, signIn, signOut, owner: sharer?.login || owner, sharer, message, report }
 }
 
 /**
@@ -329,7 +331,7 @@ function Viewer({ protos, newer, designs }: { protos: Proto[]; newer: Flag; desi
   useEffect(() => { if (!wide) setReach(true) }, [wide])
   const barInset = () => bar.current?.offsetHeight ?? 0
   const talk: Talk = {
-    hosted, can, signIn: signedIn.signIn, owner: account.owner || facts.owner, ownerAvatar: facts.avatar, message, me: account.me, notes, fresh, told, add, retry, remove,
+    hosted, can, google: account.google, signIn: signedIn.signIn, owner: account.owner || facts.owner, ownerAvatar: facts.avatar, message, me: account.me, notes, fresh, told, add, retry, remove,
     lost: new Set(Object.entries(lostBy).filter(([k]) => k.startsWith(`${full ? 'full' : wide ? 'desk' : 'phone'}:`)).flatMap(([, ids]) => ids)), setLost,
     open: barOpen, setOpen: setBarOpen, active, setActive, pinMode, setPinMode: on => { setPinMode(on); if (!on) setPlacing(null) }, placing, setPlacing,
     reach: wide ? reach : true,

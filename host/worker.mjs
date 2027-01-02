@@ -121,7 +121,7 @@ async function serve(req, env) {
     const method = r.path === '/auth/github/approve' ? 'POST' : 'GET'
     if (req.method !== method) return new Response(null, { status: 405, headers: { allow: method } })
     if (method === 'POST') return await approveSignin(req, env, url)
-    return r.path === '/auth/github' ? await authStart(env, url) : await authCallback(req, env, url)
+    return r.path.endsWith('/callback') ? await authCallback(req, env, url) : await authStart(env, url)
   }
   if (r.at === 'me') return await meFace(req, env, url, r.path, { pathsOnly: pathsOnly(env) })
   if (r.at === 'apex') return await apex(env, url, r.shareId)

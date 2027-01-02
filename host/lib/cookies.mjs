@@ -64,11 +64,13 @@ export function nonceCookie(url, shareId, pathForm) {
   return { ...v, name: v.name === '__Host-v' ? '__Host-vn' : 'vn' }
 }
 
-// The apex's OAuth state cookie: 10 minutes, only for /auth/github. Its name differs from the
+// The apex's OAuth state cookie: 10 minutes, separate for each provider. Its name differs from the
 // viewer's because in path mode the apex and the shares are one origin.
 export function stateCookie(url) {
   const secure = url.protocol === 'https:'
-  return { name: secure ? '__Host-gh' : 'gh', path: secure ? '/' : '/auth/github', secure }
+  const google = url.pathname.startsWith('/auth/google')
+  const name = google ? 'google' : 'gh'
+  return { name: secure ? '__Host-' + name : name, path: secure ? '/' : google ? '/auth/google' : '/auth/github', secure }
 }
 
 // prtype.dev/me's sign-in: who the GitHub account is, signed with its own purpose ('me'), so it is

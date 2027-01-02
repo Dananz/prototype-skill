@@ -593,6 +593,115 @@ test('one origin per share: <id>.prtype.dev serves it, /s/<id>/<rest> moves ther
   assert.equal((await call(paths, `/s/${p}/`)).status, 409)
 })
 
+test('Google is an optional viewer choice for existing links, never an owner sign-in', async () => {
+  const env = await hostEnv({ GOOGLE_CLIENT_ID: 'client' })
+  const id = await publish(env, await addUser(env, 'u1', 'una'))
+  const base = `https://${id}.prtype.dev`
+  const start = base + '/_in/start?back=//#'
+  const config = async () => (await call(env, base + '/api/config', { headers: XP })).json()
+  assert.equal((await config()).google, undefined)
+  assert.equal(new URL((await call(env, start)).headers.get('location')).pathname, '/auth/github')
+  assert.equal((await call(env, base + '/_in/start?provider=google')).status, 400)
+  env.GOOGLE_CLIENT_SECRET = 'test-only'
+  assert.equal((await config()).google, true)
+  const choice = await call(env, start)
+  assert.equal(choice.status, 200)
+  assert.equal(choice.headers.has('set-cookie'), false)
+  const html = await choice.text()
+  assert.match(html, /provider=google&amp;back=%2F"/)
+  assert.match(html, /provider=github&amp;back=%2F"/)
+  assert.equal(new URL((await call(env, base + '/_in/start?provider=github')).headers.get('location')).pathname, '/auth/github')
+  for (const kind of ['me', 'signin', 'claim']) {
+    assert.equal((await call(env, `/auth/google?${kind}=1&share=${id}&nonce=${'x'.repeat(22)}`)).status, 400)
+  }
+  assert.equal((await call(env, '/auth/google/approve', { method: 'POST' })).status, 404)
+})
+
+test('Google round trip binds provider, PKCE, browser, share and author. Only GitHub can be the owner', async t => {
+  const env = await hostEnv({ GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret' })
+  const token = await addUser(env, 'u1', 'una', { gh_id: 1 })
+  const id = await publish(env, token), other = await publish(env, token)
+  const base = `https://${id}.prtype.dev`
+  const cookieOf = res => res.headers.getSetCookie()[0].split(';')[0]
+  const get = (url, cookie) => call(env, url, { headers: { ...XP, cookie } })
+  let sub = '1', challenge, exchanges = 0
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    requests.push([url, opts])
+    if (url === 'https://oauth2.googleapis.com/token') {
+      exchanges++
+      return Response.json({ access_token: 'private-test-access' })
+    }
+    return Response.json({ sub, name: 'Una', email: 'private@example.com', picture: 'https://example.com/image' })
+  })
+  async function login() {
+    const start = await call(env, base + '/_in/start?provider=google&back=%2F%23pricing%2FA')
+    const nonce = cookieOf(start)
+    const apex = await call(env, start.headers.get('location'))
+    const state = cookieOf(apex)
+    assert.match(state, /^__Host-google=/)
+    const auth = new URL(apex.headers.get('location'))
+    assert.equal(auth.origin + auth.pathname, 'https://accounts.google.com/o/oauth2/v2/auth')
+    const q = auth.searchParams
+    assert.equal(q.get('client_id'), 'test-client')
+    assert.equal(q.get('redirect_uri'), 'https://prtype.dev/auth/google/callback')
+    assert.equal(q.get('scope'), 'openid profile')
+    assert.equal(q.get('code_challenge_method'), 'S256')
+    challenge = q.get('code_challenge')
+    const callback = q.get('redirect_uri') + '?code=test&state=' + q.get('state')
+    const before = exchanges
+    assert.equal((await get(callback + 'bad', state)).status, 400)
+    assert.equal((await get(callback.replace('/google/', '/github/'), state.replace('__Host-google=', '__Host-gh='))).status, 400)
+    assert.equal((await get(callback.replace('code=test', 'error=access_denied'), state)).headers.get('location'), base + '/#pricing/A')
+    assert.equal(exchanges, before)
+    const cb = await get(callback, state)
+    assert.equal(cb.status, 302)
+    const ticket = cb.headers.get('location')
+    assert.ok(ticket.startsWith(base + '/_in/auth?t='))
+    assert.equal((await get(ticket, '')).status, 400)
+    assert.equal((await get(ticket.replace(id + '.', other + '.'), nonce)).status, 400)
+    const landed = await get(ticket, nonce)
+    assert.equal(landed.headers.get('location'), base + '/#pricing/A')
+    assert.equal((await get(ticket, nonce)).status, 400)
+    return cookieOf(landed)
+  }
+  const cookie = await login()
+  const [[, exchange], [endpoint, info]] = requests
+  assert.equal(exchange.body.get('client_secret'), 'test-secret')
+  assert.equal(exchange.body.get('redirect_uri'), 'https://prtype.dev/auth/google/callback')
+  assert.equal(Buffer.from(await hex(exchange.body.get('code_verifier')), 'hex').toString('base64url'), challenge)
+  assert.equal(endpoint, 'https://openidconnect.googleapis.com/v1/userinfo')
+  assert.equal(info.headers.authorization, 'Bearer private-test-access')
+  const me = await (await get(base + '/api/me', cookie)).json()
+  assert.deepEqual(me, { login: 'google--1', provider: 'google', name: 'Una', avatar: null, mine: false })
+  assert.equal(await (await get(`https://${other}.prtype.dev/api/me`, cookie)).json(), null)
+  assert.equal((await get('/me/api/me', cookie.replace('__Host-v=', '__Host-o='))).status, 401)
+  assert.equal((await call(env, '/api/shares', { method: 'POST', headers: { cookie } })).status, 401)
+  const cid = crypto.randomUUID()
+  const post = (path, body) => call(env, base + '/api/' + path, { method: 'POST', headers: { cookie, ...XP, ...JSONH }, body: JSON.stringify(body) })
+  assert.equal((await post('here', { route: 'pricing/A' })).status, 204)
+  assert.equal((await post('comments', { id: cid, variant: 'pricing/A', body: 'Test comment' })).status, 201)
+  const author = (await (await call(env, '/api/owner/comments', { headers: bearer(token) })).json()).comments[0].author
+  assert.deepEqual(author, { login: me.login, name: me.name, provider: 'google', avatar: null, gh_id: null })
+  const same = await login()
+  const list = async c => (await (await get(base + '/api/comments', c)).json()).comments
+  assert.equal((await list(same))[0].mine, true)
+  const del = c => call(env, base + '/api/comments/' + cid, { method: 'DELETE', headers: { ...XP, cookie: c } })
+  sub = '123456789012345678901'
+  const second = await login()
+  assert.equal((await list(second))[0].mine, false)
+  assert.equal((await del(second)).status, 403)
+  env.DB.sql.exec("INSERT INTO viewers (gh_id,login,seen_at) VALUES (1,'una',1)")
+  const github = '__Host-v=' + await sign(KEY, 'v', { gh: 1, share: id, exp: Date.now() + 60000 })
+  assert.equal((await (await get(base + '/api/me', github)).json()).mine, true)
+  assert.equal((await del(github)).status, 403)
+  assert.ok((await del(same)).ok)
+  assert.equal(env.DB.sql.prepare('SELECT count(*) AS n FROM google_viewers').get().n, 2)
+  assert.doesNotMatch(JSON.stringify(env.DB.sql.prepare('SELECT * FROM viewers').all()), /private|example.com|123456789012345678901/)
+  delete env.GOOGLE_CLIENT_ID
+  assert.equal(await (await get(base + '/api/me', cookie)).json(), null)
+})
+
 test('the online config: on the domain, path mode off and exactly the wildcard route; anything else refused', () => {
   const opts = { accountId: 'a', kvId: 'k', dbId: 'd', hostVersion: 'v' }
   const domain = onlineConfig({ ...opts, base: 'prtype.dev', signin: true, card: true, subdomains: true })
@@ -804,6 +913,7 @@ test('migration 0011 agrees with local upgrade and leaves legacy reservations un
     db.exec("INSERT INTO ids (id, kind) VALUES ('legacy0001', 'share')")
   }
   sql.exec(migration[1])
+  for (const [f, text] of list) if (f > migration[0]) sql.exec(text)
   await upgrade(d1Of(local))
   assert.deepEqual(shapeOf(sql), shapeOf(await fromSchema()))
   assert.deepEqual(shapeOf(local), shapeOf(sql))
