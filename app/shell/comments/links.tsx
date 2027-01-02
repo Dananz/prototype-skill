@@ -124,9 +124,9 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
     const r = await run('reply', { id: c.id, share: c.share.id, text })
     if (r) { setReplying(false); setText('') }
   }
-  const act = (id: 'reply' | 'hide' | 'dismiss', icon: string, label: string, go: () => void) => (
+  const act = (id: 'reply' | 'hide' | 'dismiss', icon: string, label: string, go: () => void, cls = '') => (
     <button type="button" {...{ [`data-link-${id}`]: '' }} disabled={busy} onClick={go} aria-label={label} title={label}
-      className="grid size-8 shrink-0 place-items-center rounded-md text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 disabled:opacity-40 max-sm:size-10 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"><Icon name={icon} className="size-4" /></button>
+      className={`grid size-8 shrink-0 place-items-center rounded-md text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 disabled:opacity-40 max-sm:size-10 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white ${cls}`}><Icon name={icon} className="size-4" /></button>
   )
   return (
     <div data-link-card={c.id} data-shoot="link-card" className={`rounded-2xl border p-3 transition-colors ${picked ? 'border-proto-primary-ring bg-proto-primary-soft/60' : 'border-black/[.08] bg-white dark:border-white/10 dark:bg-zinc-900'} ${c.dismissed ? 'opacity-60' : ''}`}>
@@ -134,15 +134,16 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
         {fresh && !c.dismissed && <input type="checkbox" data-link-select checked={picked} onChange={e => onPick(e.target.checked)} aria-label={t('Pick the comment from {login}', { login })} className="size-4 shrink-0 accent-proto-primary" />}
         <Avatar c={c} />
         <div className="min-w-0 flex-1 leading-4">
-          <div className="flex items-baseline gap-2">
+          <div className="flex">
             <span dir="auto" data-link-name className="min-w-0 truncate text-[13px] font-semibold" title={c.author.provider === 'google' ? t('Google account') : c.author.name ?? undefined}>{login}</span>
-            <span className="ms-auto shrink-0 text-[11px] tabular-nums text-zinc-400">{ago(c.created_at)}</span>
           </div>
           <button type="button" data-link-where onClick={() => showOn(host, c)} title={t('Show it on the design')}
             className="flex max-w-full items-center gap-1 rounded text-[11px] text-zinc-500 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-white">
             <span dir="ltr" className="truncate">{routeOf(c.variant)}</span><span className="shrink-0">· v{c.version}</span>
           </button>
         </div>
+        <span className="shrink-0 self-start text-[11px] leading-4 tabular-nums text-zinc-400">{ago(c.created_at)}</span>
+        {act('dismiss', c.dismissed ? 'original' : 'x-simple', c.dismissed ? t('Undo dismiss') : t('Dismiss'), () => void run('dismiss', { id: c.id, share: c.share.id, ...(c.dismissed ? { off: true } : {}) }), '-mx-2 -my-2 self-start max-sm:-mx-3 max-sm:-my-3')}
       </div>
       {c.changed && <p data-link-changed className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300">{t('On v{version}. It has changed since.', { version: c.version })}</p>}
       {c.gone && <p className="mt-1.5 text-[11px] text-zinc-500">{t('No longer in this session')}</p>}
@@ -182,7 +183,6 @@ function Card({ c, parent, picked, onPick, busy, run }: { c: LinkComment; parent
       <div className="-mb-1 -me-1 -ms-2 mt-1.5 flex items-center">
         {!replying && act('reply', 'reply-back', c.owner_reply ? t('Edit reply') : t('Reply to {login}', { login }), () => { setText(c.owner_reply ?? ''); setReplying(true) })}
         {act('hide', c.hidden ? 'eye' : 'eyeoff', c.hidden ? t('Show on the link again') : t('Hide from the link'), () => void run('hide', { id: c.id, share: c.share.id, ...(c.hidden ? { off: true } : {}) }))}
-        {act('dismiss', c.dismissed ? 'original' : 'x-simple', c.dismissed ? t('Undo dismiss') : t('Dismiss'), () => void run('dismiss', { id: c.id, share: c.share.id, ...(c.dismissed ? { off: true } : {}) }))}
         {fresh && <button type="button" data-link-send disabled={busy} onClick={() => void run('send', { ids: [c.id], share: c.share.id })} className={`${TEXT_BTN} ms-auto !font-semibold !text-proto-primary-soft-fg`}><Icon name="send-plane" className="size-3.5" />{t('Send to {agent}', { agent })}</button>}
       </div>
     </div>
