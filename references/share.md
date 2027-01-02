@@ -188,8 +188,8 @@ own files changed it says `proto up` restarts it on the new code.
 
 ## Repairing a published prototype
 
-An existing link's options offer **Fix prototype**, in the Share popover and the phone's Share
-sheet. The description is optional: with no words, the agent investigates; with words, they guide
+A link's **More** menu offers **Ask Claude for a fix** (it names the session's agent), in the Share
+popover and the phone's Share sheet. The description is optional: with no words, the agent investigates; with words, they guide
 the diagnosis. Send queues an `action: share-repair` in Comments and the session's inbox, with
 the published URL, ID, version and opening variant. It uses the session's normal listener, so a
 session that is not listening handles it on the agent's next turn. Links from other projects
@@ -235,7 +235,7 @@ away comes back only with a new offer. A link holds 50 offers.
 
 ## The owner's links from other projects
 
-The Share popover lists this project's links, then "In your other projects": every other live link of
+**All links**, in the Share popover and sheet, lists this project's links, then "In your other projects": every other live link of
 the owner on the default host (its `GET /api/shares`), each with the project it was published from,
 views, comments, Copy, Open, Disable and Remove. They have no Update: their source is in that project.
 The session server sends `elsewhere: true` with a disable or remove for one of them; this project's
@@ -441,7 +441,7 @@ that points at the card.
 | A link opens in Chrome but not in Safari | Use a browser that resolves `*.localhost`, or publish through the online host. |
 | "No owner token for the host" | The token was lost (Keychain item deleted). Online: `proto share signin`. The host on this Mac: `proto share setup --local`. |
 | A `<id>.localhost` link shows another app | The host listens on 127.0.0.1 and links say `localhost`, so a server of yours on `::1` at the same port can answer them. Stop that server and open the link again. |
-| A link says "This link is turned off" | It was disabled from the Share popover or with `proto share disable`; `proto share enable <id>` or Enable in the popover brings it back. A disabled link still counts toward the 25 live links: remove it to free the slot. |
+| A link says "This link is turned off" | It was disabled from the Share popover or with `proto share disable`; `proto share enable <id>` or **Enable the link** in Share brings it back. A disabled link still counts toward the 25 live links: remove it to free the slot. |
 | A link says "This link was removed" | It was taken down with `proto share rm`; share again for a new link. |
 | The tray says the host can't be reached | A local host is stopped: `proto share ls` starts it. An online one: check the network. Replies and statuses waiting in the outbox go once it answers. |
 | "Already sent from another session" | Another session or tab sent that comment to Claude first; it is in that session's inbox. |

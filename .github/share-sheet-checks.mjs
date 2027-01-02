@@ -1,7 +1,7 @@
 // Share links in the owner's page (phase 1, Task 5): the Share sheet and the "From links" tray, driven
 // in a real Chrome against a real local host under wrangler dev with a fake GitHub. The sheet first
-// says there is no host; once one is set up it makes a link for two variants, lists it in Your links,
-// says it changed since shared, updates it and removes it. A viewer's comment reaches the tray within
+// says there is no host; once one is set up it makes a link for two variants, finds it again for the
+// variant in view, says it fell behind, updates it and deletes it. A viewer's comment reaches the tray within
 // a poll; Reply shows on the viewer's side; Send to Claude, and Send n for several picked together,
 // make inbox batches. It leaves screenshots of both, wide and on a phone, light and dark, in English
 // and Hebrew, in PROTO_SHARE_SHEET_SHOTS (else <shots>/share-sheet).
@@ -90,12 +90,21 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
     await waitFor(page, '!!document.querySelector("[data-act=share-link]")', 'the ⋯ menu has no Share link… row')
     await click(page, '[data-act=share-link]')
     await waitFor(page, '!!document.querySelector("[data-share-link]")', 'Share link… did not open the sheet')
-    await waitFor(page, '!!document.querySelector("[data-link-tab], [data-link-nohost], [data-link-error]")', 'the sheet did not finish looking for the host')
+    await waitFor(page, '!!document.querySelector("[data-pop-here], [data-link-create], [data-link-gate], [data-link-nohost], [data-link-error]")', 'the sheet did not finish looking for the host')
   }
+
+  // All links, and one of them opened in its place.
+  const openRow = async (p, id) => {
+    await click(p, '[data-share-all]')
+    await waitFor(p, `!!document.querySelector('[data-link-row="${id}"]')`, 'All links: the link is not listed')
+    await click(p, `[data-link-row="${id}"] [data-link-row-open]`)
+    await waitFor(p, `!!document.querySelector('[data-link-row="${id}"] [data-pop-more]')`, 'All links: the link does not open in its place')
+  }
+  const picked = '[...document.querySelectorAll("[data-link-variant][aria-checked=true]")].map(e=>e.dataset.linkVariant).join()'
 
   // 1. No hosts.json: the built-in online host, with no token, so the New link view is the GitHub
   // sign-in (nothing is asked of prtype.dev until it is pressed).
-  // A design with colour, so the Opens on preview has something to show (put back at the end), and a
+  // A design with colour, so the pictures have something to show (put back at the end), and a
   // font by absolute path, so the share has a review to ask Claude about.
   const fileA = join(app, 'src', 'protos', 'share-link', 'A.tsx'), designA = readFileSync(fileA, 'utf8')
   writeFileSync(fileA, `export default function A() { return <main style={{ minHeight: '100vh', background: '#2563eb', color: '#fff', display: 'grid', placeItems: 'center', fontSize: 64 }}><style>{"@font-face{font-family:Smoke;src:url(/fonts/Smoke-Regular.woff2)}"}</style><h1>MARK-A</h1></main> }\n`)
@@ -129,7 +138,7 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
     if (form === 'phone') { p.close(); pages.splice(pages.indexOf(p), 1) }
   }
 
-  // 2. A host on this Mac: the page opened again finds it, and the New link view shows the prototypes and their variants.
+  // 2. A host on this Mac: the page opened again finds it, and and with no link to this screen yet it starts at making one.
   assert(share(['setup', '--local', '--name', 'Smoke']).status === 0, 'setup --local failed')
   const host = JSON.parse(readFileSync(join(home, '.config', 'prototype', 'hosts.json'), 'utf8'))[0]
   const hostPort = Number(new URL(host.url).port)
@@ -140,34 +149,37 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   page.close(); pages.splice(pages.indexOf(page), 1)
   page = await open('share-link/A?theme=light')
   await sheetOpen(page)
-  await waitFor(page, '!!document.querySelector("[data-link-what=proto]")', 'with a host: the New link view does not show')
-  assert(await page.run('document.querySelector("[data-link-what=proto]").getAttribute("aria-checked")==="true"'), 'This prototype is not the default')
-  // The preview of the variant the link opens on: drawn, and blue like the design.
-  await waitFor(page, `(()=>{const c=document.querySelector('[data-link-preview] canvas.opacity-100');if(!c||!c.width)return false;const d=c.getContext('2d').getImageData(Math.floor(c.width/2),Math.floor(c.height*0.8),1,1).data;return d[2]>180&&d[0]<120})()`, 'Opens on: the preview is not drawn, or not the design', 40_000)
-  assert(await page.run('(()=>{const all=document.querySelectorAll("input[data-link-variant^=\'share-link/\']");return all.length>=3&&[...all].every(e=>e.checked)})()'), 'This prototype does not check every variant of it')
-  await click(page, '[data-link-what=variant]')
-  assert(await page.run('[...document.querySelectorAll("input[data-link-variant]:checked")].map(e=>e.dataset.linkVariant).join()==="share-link/A"'), 'This variant does not check only the variant on the page')
-  await click(page, 'input[data-link-variant="share-link/C"]')
-  assert(await page.run('[...document.querySelectorAll("input[data-link-variant]:checked")].map(e=>e.dataset.linkVariant).join()==="share-link/A,share-link/C"'), 'checking a second variant did not add it')
-  // In the link: the strip pictures what is picked, the variant it opens on first and marked.
-  const strip = '[...document.querySelectorAll("[data-link-strip-item]")].map(e=>e.dataset.linkStripItem).join()'
-  assert(await page.run(strip) === 'share-link/A,share-link/C', 'strip: does not show the two picked variants, the start first')
-  assert(await page.run('!!document.querySelector("[data-link-strip-item=\'share-link/A\'] [data-link-opens]")'), 'strip: the variant it opens on is not marked')
-  await click(page, '[data-link-make-start="share-link/C"]')
-  assert(await page.run(strip) === 'share-link/C,share-link/A', 'strip: making C the start does not move it first')
-  assert(await page.run('document.activeElement?.dataset.linkRemove==="share-link/C"'), 'strip: focus is lost after making C the start')
-  await click(page, '[data-link-remove="share-link/A"]')
-  assert(await page.run('[...document.querySelectorAll("input[data-link-variant]:checked")].map(e=>e.dataset.linkVariant).join()==="share-link/C"'), 'strip: removing A does not uncheck it')
-  assert(await page.run('document.activeElement?.dataset.linkRemove==="share-link/C"'), 'strip: focus is lost after removing A')
-  await click(page, 'input[data-link-variant="share-link/A"]')
-  await click(page, '[data-link-make-start="share-link/A"]')
-  assert(await page.run(strip) === 'share-link/A,share-link/C', 'strip: A put back and made the start is not first')
-  await waitFor(page, '[...document.querySelectorAll("[data-link-strip-item] [data-link-preview] canvas")].filter(c=>c.classList.contains("opacity-100")&&c.width).length===2', 'strip: not every picked variant is pictured', 60_000)
+  await waitFor(page, '!!document.querySelector("[data-link-create]")', 'with a host: making a link does not show')
+  assert(await page.run(picked) === 'share-link/A', 'a first link does not start from the variant on the page alone')
+  assert(await page.run('document.querySelector("[data-link-variant]").dataset.linkVariant==="share-link/A"'), 'the variant on the page is not the first picture')
+  // Its picture: drawn, and blue like the design.
+  await waitFor(page, `(()=>{const c=document.querySelector('[data-link-variant="share-link/A"] [data-link-preview] canvas.opacity-100');if(!c||!c.width)return false;const d=c.getContext('2d').getImageData(Math.floor(c.width/2),Math.floor(c.height*0.8),1,1).data;return d[2]>180&&d[0]<120})()`, 'the picture is not drawn, or not the design', 40_000)
+  await click(page, '[data-link-all]')
+  assert(await page.run('[...document.querySelectorAll("[data-link-variant^=\'share-link/\']")].every(e=>e.getAttribute("aria-checked")==="true")'), 'Pick all does not pick every variant')
+  await click(page, '[data-link-all]')
+  assert(await page.run(picked) === 'share-link/A', 'Keep only does not go back to the variant on the page')
+  await click(page, '[data-link-variant="share-link/C"]')
+  assert(await page.run(picked) === 'share-link/A,share-link/C', 'picking a second variant did not add it')
+  // Opens on: another of the picked variants; one taken out of the link is no longer where it opens.
+  const opensOn = async key => {
+    await click(page, '[data-link-start]')
+    await waitFor(page, `!!document.querySelector('[data-link-make-start="${key}"]')`, 'Opens on: no choice of variant')
+    await click(page, `[data-link-make-start="${key}"]`)
+    await waitFor(page, '!document.querySelector("[data-link-make-start]")', 'Opens on: the menu stayed open')
+  }
+  const start = 'document.querySelector("[data-link-start]").textContent'
+  await opensOn('share-link/C')
+  assert((await page.run(start)).includes('#3'), 'Opens on: making C the start is not shown')
+  await click(page, '[data-link-variant="share-link/C"]')
+  await click(page, '[data-link-variant="share-link/C"]')
+  await opensOn('share-link/A')
+  assert((await page.run(start)).includes('#1'), 'Opens on: A is not the start again')
+  await waitFor(page, '[...document.querySelectorAll("[data-link-variant] [data-link-preview] canvas")].filter(c=>c.classList.contains("opacity-100")&&c.width).length>=3', 'not every variant is pictured', 60_000)
   await shot(page, 'sheet-new-desktop-light')
 
   // 3. Create link: one press, then the link with Copy, Open and its QR, and what may go wrong for its viewers.
   await click(page, '[data-link-create]')
-  await waitFor(page, '!!document.querySelector("[data-link-url]") || !!document.querySelector("[data-link-review]") || !!document.querySelector("[data-link-error]")', 'create: nothing came back', 300_000)
+  await waitFor(page, '!!document.querySelector("[data-link-made]") || !!document.querySelector("[data-link-review]") || !!document.querySelector("[data-link-error]")', 'create: nothing came back', 300_000)
   assert(await page.run('document.querySelector("[data-link-trouble]")?.textContent.includes("/fonts/Smoke-Regular.woff2")'), 'create: the font that will not load is not said with the link')
   {
     // Ask Claude to fix this: the owner's words and the findings reach the inbox as a share-fix
@@ -187,11 +199,13 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
     rmSync(join(inboxDir, 'new', fix), { recursive: true, force: true })
     await shot(page, 'sheet-made-asked-desktop-light')
   }
-  await waitFor(page, '!!document.querySelector("[data-link-url]")', `create: no link (${await page.run('document.querySelector("[data-link-error]")?.textContent||""')})`, 300_000)
-  const link = await page.run('document.querySelector("[data-link-url]").value')
+  await waitFor(page, '!!document.querySelector("[data-link-made] [data-link-open]")', `create: no link (${await page.run('document.querySelector("[data-link-error]")?.textContent||""')})`, 300_000)
+  const link = await page.run('document.querySelector("[data-link-made] [data-link-open]").href')
   assert(/^http:\/\/127\.0\.0\.1:\d+\/s\/\w+\/$|^http:\/\/\w+\.localhost:\d+\/$/.test(link), `create: the link is ${link}`)
   assert((await fetch(link)).status === 200, `create: ${link} does not answer`)
-  assert(await page.run(`document.querySelector("[data-link-open]").href===${JSON.stringify(link)} && !!document.querySelector("[data-link-copy]")`), 'create: no Open or Copy')
+  assert(await page.run(`!!document.querySelector("[data-link-made] [data-link-main][data-link-copy]")`), 'create: no Copy')
+  await click(page, '[data-link-made] [data-link-qr-open]')
+  await waitFor(page, '!!document.querySelector("canvas[data-link-qr]")', 'the QR code does not open')
   const qr = await page.run(`(async()=>{const c=document.querySelector('canvas[data-link-qr]');if(!c)return 'none';if('BarcodeDetector' in window){try{const r=await new BarcodeDetector({formats:['qr_code']}).detect(c);if(r.length)return r[0].rawValue}catch{}}const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let dark=0;for(let i=0;i<d.length;i+=4)if(d[i]<80)dark++;return dark>50?'drawn':'blank'})()`)
   assert(qr === link || qr === 'drawn', `QR: ${qr}`)
   await shot(page, 'sheet-created-desktop-light')
@@ -221,24 +235,29 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   }
   const first = await comment('The monthly toggle is easy to miss, I didn\'t see it at first.\n<b>not bold</b>', 'share-link/C', { src: 'share-link/C.tsx:1', component: 'C', path: 'main > h1', x: 10, y: 20, view: { size: 'desktop', w: 1280, h: 800 } })
 
-  // 4. Your links: the row, then Changed since shared after an edit, and Update link.
-  await click(page, '[data-link-tab=mine]')
-  await waitFor(page, `!!document.querySelector('[data-link-row="${id}"]')`, 'Your links: the new link is not listed')
+  // 4. Opened again, the sheet has the link of this variant; after an edit it says so, and Update sends.
+  const reopen = async () => {
+    await page.key('Escape')
+    await waitFor(page, '!document.querySelector("[data-share-link]")', 'Esc did not close the sheet')
+    await sheetOpen(page)
+    await waitFor(page, `!!document.querySelector('[data-pop-here="${id}"]')`, 'home: the link of this variant is not found')
+  }
+  await reopen()
   writeFileSync(join(app, 'src', 'protos', 'share-link', 'C.tsx'), readFileSync(join(app, 'src', 'protos', 'share-link', 'C.tsx'), 'utf8') + '\n// changed after sharing\n')
-  await click(page, '[data-link-tab=new]')
-  await click(page, '[data-link-tab=mine]')
-  await waitFor(page, `!!document.querySelector('[data-link-row="${id}"] [data-link-changed]')`, 'Your links: Changed since shared is not shown after an edit')
-  await shot(page, 'sheet-links-desktop-light')
-  await click(page, `[data-link-row="${id}"] [data-link-update]`)
-  await waitFor(page, `document.querySelector('[data-link-row="${id}"]')?.dataset.version==='2' && !document.querySelector('[data-link-row="${id}"] [data-link-changed]')`, 'update: the row is not at v2', 300_000)
+  await reopen()
+  await waitFor(page, `!!document.querySelector('[data-pop-here="${id}"] [data-link-status=behind]')`, 'home: an edit after sharing does not show')
+  await shot(page, 'sheet-home-desktop-light')
+  await click(page, '[data-pop-here] [data-pop-update]')
+  await waitFor(page, '!!document.querySelector("[data-pop-note]")', 'update: it does not ask what changed')
+  await click(page, '[data-pop-here] [data-pop-update]')
+  await waitFor(page, `document.querySelector('[data-pop-here="${id}"]')?.dataset.version==='2' && !!document.querySelector('[data-pop-here="${id}"] [data-link-status=current]')`, 'update: the link is not at v2', 300_000)
   assert(JSON.parse(readFileSync(sharesFile, 'utf8')).find(s => s.id === id)?.version === 2, 'update: shares.json is not at v2')
 
   // The same in dark, in a page of its own (the shell's theme is its own, chosen as the page loads).
   {
     const dark = await open('share-link/A?theme=dark')
     await sheetOpen(dark)
-    await click(dark, '[data-link-tab=mine]')
-    await waitFor(dark, `!!document.querySelector('[data-link-row="${id}"]')`, 'dark: Your links is empty')
+    await openRow(dark, id)
     await shot(dark, 'sheet-links-desktop-dark')
     dark.close(); pages.splice(pages.indexOf(dark), 1)
   }
@@ -321,11 +340,10 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   // 6. The same in Hebrew, and on a phone: the sheet is a drawer from the pill's menu.
   page = await open('share-link/A?lang=he&theme=light')
   await sheetOpen(page)
-  await waitFor(page, '!!document.querySelector("[data-link-what=proto]")', 'Hebrew: no New link view')
+  await waitFor(page, '!!document.querySelector("[data-pop-here]")', 'Hebrew: the link of this variant is not found')
   assert(await page.run('document.documentElement.dir==="rtl"'), 'Hebrew: the page is not right to left')
-  await shot(page, 'sheet-new-desktop-light-he')
-  await click(page, '[data-link-tab=mine]')
-  await waitFor(page, `!!document.querySelector('[data-link-row="${id}"]')`, 'Hebrew: Your links is empty')
+  await shot(page, 'sheet-home-desktop-light-he')
+  await openRow(page, id)
   await shot(page, 'sheet-links-desktop-light-he')
   await page.key('Escape')
   await click(page, '[data-shoot=island-open]')
@@ -342,10 +360,9 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
     await waitFor(page, '!!document.querySelector("[data-menu-card] [data-act=share-link]")', 'phone: the pill\'s menu has no Share link row')
     await click(page, '[data-menu-card] [data-act=share-link]')
     await waitFor(page, '!!document.querySelector("[data-share-link][data-phone]")', 'phone: the sheet is not the drawer')
-    await waitFor(page, '!!document.querySelector("[data-link-what=proto]")', 'phone: no New link view')
-    await shot(page, `sheet-new-phone-${name}`)
-    await click(page, '[data-link-tab=mine]')
-    await waitFor(page, `!!document.querySelector('[data-link-row="${id}"]')`, 'phone: Your links is empty')
+    await waitFor(page, '!!document.querySelector("[data-pop-here]")', 'phone: the link of this variant is not found')
+    await shot(page, `sheet-home-phone-${name}`)
+    await openRow(page, id)
     await shot(page, `sheet-links-phone-${name}`)
     await page.key('Escape')
     await waitFor(page, '!document.querySelector("[data-share-link]")', 'phone: the drawer did not close')
@@ -362,14 +379,13 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
   await click(page, '[data-group=share]')
   await waitFor(page, '!!document.querySelector("[data-shoot=ctx-share-link]")', 'the variant menu has no Share link… row')
   await click(page, '[data-shoot=ctx-share-link]')
-  await waitFor(page, '!!document.querySelector("[data-link-what=variant]")', 'variant menu: no New link view')
-  assert(await page.run('[...document.querySelectorAll("input[data-link-variant]:checked")].map(e=>e.dataset.linkVariant).join()==="share-link/A"'), 'variant menu: Share link… does not preselect that variant')
-  await click(page, '[data-link-tab=mine]')
-  await waitFor(page, `!!document.querySelector('[data-link-row="${id}"] [data-link-remove]')`, 'remove: no Remove')
-  await click(page, `[data-link-row="${id}"] [data-link-remove]`)
-  await waitFor(page, `/\\b3\\b/.test(document.querySelector('[data-link-row="${id}"] [data-link-remove]')?.textContent||'')`, 'remove: it does not ask once, naming the comment count')
-  await click(page, `[data-link-row="${id}"] [data-link-remove]`)
-  await waitFor(page, `!document.querySelector('[data-link-row="${id}"]')`, 'remove: the row is still listed', 60_000)
+  await waitFor(page, `!!document.querySelector('[data-pop-here="${id}"] [data-pop-more]')`, 'variant menu: Share link… does not open on that variant\'s link')
+  await click(page, '[data-pop-here] [data-pop-more]')
+  await waitFor(page, '!!document.querySelector("[data-pop-actions] [data-link-remove]")', 'delete: not in the link\'s menu')
+  await click(page, '[data-pop-actions] [data-link-remove]')
+  await waitFor(page, `/\\b3\\b/.test(document.querySelector('[data-link-confirm]')?.textContent||'')`, 'delete: it does not ask once, naming the comment count')
+  await click(page, '[data-link-remove-yes]')
+  await waitFor(page, '!document.querySelector("[data-pop-here]") && !!document.querySelector("[data-link-create]")', 'delete: the link is still there', 60_000)
   assert((await fetch(link)).status === 410, 'remove: the link still answers')
   page.close(); pages.splice(pages.indexOf(page), 1)
 

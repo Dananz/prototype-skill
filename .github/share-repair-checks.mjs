@@ -50,33 +50,42 @@ export async function shareRepairChecks({ proto, app, local, openPage, fail, kee
         if(window.__repairDelay&&String(u).endsWith('/comments'))return real(u,o).then(async r=>{await new Promise(resolve=>{window.__releaseRepair=resolve});return r});
         return real(u,o)
       };window.dispatchEvent(new Event('focus'))})()`)
-      const container = opts.phone ? '[data-link-row="repair123"]' : '[data-pop-here="repair123"]'
+      const container = '[data-pop-here="repair123"]', menu = '[data-pop-actions]'
+      const options = async of => { await click(page, `${of} [data-pop-more]`); await wait(page, `!!document.querySelector('${menu}')`, `${name}: link options missing`) }
+      const away = () => wait(page, `!document.querySelector('${menu}')`, `${name}: link options did not close`)
       // The phone opens the Share sheet from its pill menu.
       if (opts.phone) {
         await click(page, '[data-pill-menu]')
         await wait(page, `!!document.querySelector('[data-card] [data-act="share-link"]')`, 'phone: no Share menu item')
         await click(page, '[data-card] [data-act="share-link"]')
-        await wait(page, `!!document.querySelector('[data-link-tab=mine]')`, 'phone: Share sheet missing')
-        await click(page, '[data-link-tab=mine]')
       } else {
         await click(page, '[data-share-btn]')
-        await wait(page, `!!document.querySelector('[data-pop-here="repair123"]')`, `${name}: link missing from Share`)
-        await click(page, '[data-pop-here="repair123"] [data-pop-more]')
       }
-      await wait(page, `!!document.querySelector('${container} [data-link-disable]')`, `${name}: link options missing`)
+      await wait(page, `!!document.querySelector('${container}')`, `${name}: link missing from Share`)
+      await options(container)
       await shot(page, `${name}-options`)
       if (before) continue
 
-      assert(await page.run(`!!document.querySelector('${container} [data-link-repair]')`), `${name}: no Fix prototype action`)
+      assert(await page.run(`!!document.querySelector('${menu} [data-link-repair]')`), `${name}: no way to ask for a fix`)
       if (!opts.phone) {
-        await click(page, '[data-pop-elsewhere] [data-pop-more]')
-        assert(await page.run(`!document.querySelector('[data-pop-elsewhere] [data-link-repair]')`), 'another project incorrectly offers repair here')
+        await page.key('Escape'); await away()
+        await click(page, '[data-share-all]')
+        await wait(page, `!!document.querySelector('[data-pop-elsewhere] [data-link-row-open]')`, 'another project\'s link is not listed')
+        await click(page, '[data-pop-elsewhere] [data-link-row-open]')
+        await wait(page, `!!document.querySelector('[data-pop-elsewhere] [data-pop-more]')`, 'another project\'s link does not open')
+        await options('[data-pop-elsewhere]')
+        assert(await page.run(`!document.querySelector('${menu} [data-link-repair]')`), 'another project incorrectly offers repair here')
+        await page.key('Escape'); await away()
+        await click(page, '[data-pop-back]')
+        await options(container)
       }
-      await click(page, `${container} [data-link-repair]`)
+      await click(page, `${menu} [data-link-repair]`)
       await wait(page, `!!document.querySelector('[data-link-repair-cancel]')`, 'repair did not open')
       await click(page, '[data-link-repair-cancel]')
-      await wait(page, `document.activeElement===document.querySelector('${container} [data-link-repair]')`, 'Cancel did not restore keyboard focus')
-      await click(page, `${container} [data-link-repair]`)
+      await wait(page, `document.activeElement===document.querySelector('${container} [data-pop-more]')`, 'Cancel did not restore keyboard focus')
+      await away()
+      await options(container)
+      await click(page, `${menu} [data-link-repair]`)
       await wait(page, `document.activeElement===document.querySelector('[data-link-repair-note]')`, 'repair does not focus the optional description')
       assert(await page.run(`!document.querySelector('[data-link-repair-send]').disabled && !document.querySelector('[data-link-repair-note]').required`), 'a blank description cannot be sent')
       if (opts.phone) await type(page, 'המסכים לא מתחלפים והטעינה איטית')
@@ -99,14 +108,7 @@ export async function shareRepairChecks({ proto, app, local, openPage, fail, kee
         await page.key('Escape')
         await wait(page, `document.querySelector('[data-share-pop]')?.hidden===true`, 'Share did not close during a pending send')
         await click(page, '[data-share-btn]')
-        await wait(page, `!!document.querySelector('[data-pop-here] [data-pop-more]')`, 'Share did not reopen')
-        await click(page, '[data-pop-here] [data-pop-more]')
-        await wait(page, `!!document.querySelector('[data-pop-actions]')`, 'link options did not reopen')
-      } else {
-        await click(page, '[data-link-tab=new]')
-        await wait(page, `!document.querySelector('[data-link-row]')`, 'phone: changing tabs did not unmount Your links')
-        await click(page, '[data-link-tab=mine]')
-        await wait(page, `!!document.querySelector('[data-link-row]')`, 'phone: Your links did not reopen')
+        await wait(page, `!!document.querySelector('[data-pop-here] [data-link-repair-send]')`, 'Share did not reopen on the request')
       }
       assert(await page.run(`document.querySelector('[data-link-repair-send]')?.disabled===true`), 'reopening Share loses the pending request and permits duplicate sends')
       await shot(page, `${name}-sending`)
