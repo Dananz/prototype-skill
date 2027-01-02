@@ -6,7 +6,9 @@ When changing something that already exists (a screen, tab, or component), varia
 
 ## 1. Check the project's design kit first
 
-Run `proto kit` (`proto up` also prints a line per kit). A kit stores matched `src/theme.css`, shared chrome (`parts`), extra packages, phone screen size and saved Currents. What to know about the product is in its DESIGN.md: read `references/design-system.md` and run `proto system`.
+Use the saved screens printed by `proto up`. Run `proto kit` only for missing details. A kit stores matched `src/theme.css`, shared chrome (`parts`), extra packages, phone screen size and saved Currents. Read `references/design-system.md` and run `proto system` for the product's DESIGN.md.
+
+For the same screen in a new prototype, reuse Current before rebuilding. Prefer an up-to-date local match. `--current <screen>` finds the default kit or a unique named kit. For duplicates, specify `--kit=<name>`. If another linked Git worktree has the match, use the exact `--kit=<name> --current <screen> --from-worktree` flags printed for it. This copies into a new prototype and leaves the original alone. The CLI checks the tracked files again at add time. If they changed, match locally. For edits to an existing prototype keep its Current in place.
 
 If a kit exists, add the prototype on it:
 
@@ -14,7 +16,7 @@ If a kit exists, add the prototype on it:
 proto add <slug> --title "…" --variants "A:Current,B:…" --kit [--current <screen>]
 ```
 
-- **Up to date:** Steps 2–5 below are done. With `--current <screen>`, shoot once against its reference (command printed) and move straight to the other variants. For a new screen, capture its reference and match Current on the kit's theme/parts.
+- **Up to date:** Steps 2–5 below are done. With `--current <screen>`, shoot once against its reference (command printed). Check the same state, size and theme. If it matches, go straight to the other variants without rewriting or re-saving Current. If it differs or lacks a reference, capture the real screen and correct the mismatch first. For a new screen, capture its reference and match Current on the kit's theme/parts.
 - **Out of date** (names changed files): update `theme.css`/parts for those files only, capture a fresh screenshot, re-match Current, and re-save the kit.
 - **Commits since save, tracked files unchanged:** kit holds; compare a fresh screenshot against the saved reference.
 

@@ -67,7 +67,7 @@ Clear `settled` when offering new alternatives.
 | **Quick inline sketch requested in chat** (only if host renders inline HTML and no `proto up` session is active for this topic) | Read `references/inline.md` (skip `proto up` & `proto shoot`) | `references/inline.md` |
 | **Anything in a project that already has UI** (alongside the row that fits) | Choose the creativity levels before `proto add`. Import matches from `proto system find <element>` and declare reusable new exports with `proto component` | `references/creativity.md`, `references/design-system.md` |
 | **New prototype (from scratch)** | **New Prototype Flow** below | Selected design guide (and `references/direction.md` for subagents; `references/intake.md` if vague) |
-| **Redesign existing screen (Current first)** | Check `proto kit` first, then match `A:Current` (<2% error) | `references/current-match.md` |
+| **Redesign existing screen (Current first)** | Reuse a matching Current from `proto up` or `proto kit`, then verify `A:Current` (<2% error) | `references/current-match.md` |
 | **Specific features (only when needed)** | — | `references/rtl.md` (Hebrew/Arabic/Persian/Urdu), `references/images.md` (photo-led images), `references/tweaks.md` (`useTweaks`), `references/copy.md` (`useCopy`), `references/hints.md` (`useHints`), `references/motion.md` (`useMotion`), `references/designs.md` (`proto design`), `references/variants.md` (slots/`--from`/subagent table), `references/workflow.md` (picks/history/lifecycle), `references/build.md` (ship winner/snapshots), `references/shell-ui.md` (shell UI questions) |
 
 Use `proto skill <id>` for a skill explicitly named for the task. Read its resolved entry once and its references as needed. The interaction guides below have task-based triggers. Other optional skills require an explicit name or their dedicated action. Generic polish and cleanup follow normal edits. For a named polish skill, a request to run the project's polish skill, or the dedicated page action, read `references/polish.md`. For a `sketch` request (a layout the user rearranged in the page), read `references/sketch.md`.
@@ -105,7 +105,7 @@ Handle a comment batch as **one job in the main session** (measured: 1 pass over
 
 ## Current and Design Kits (Flow D)
 
-Check `proto kit` and follow `references/current-match.md` through matching Current, saving the kit, and verifying alternatives within that kit. Load a design guide only for genuinely new directions after Current. In that case, select it below and apply the new-direction plan and critic to those alternatives.
+Read the saved Currents printed by `proto up` once. Reuse the matching screen, including from a linked worktree, before writing any code for Current. Run `proto kit` only if you need more detail or missed that output. Follow `references/current-match.md` to verify Current, save new matches and check alternatives. Load a design guide only for genuinely new directions after Current. In that case, select it below and apply the new-direction plan and critic to those alternatives.
 
 ## New Prototype Flow (Flows A, C, E — Target: 5 Turns Total)
 
