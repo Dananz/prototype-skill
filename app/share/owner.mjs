@@ -11,7 +11,7 @@ import { createServer } from 'node:http'
 import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { ShareError } from './scope.mjs'
-import { fromComment, trayRow } from './viewer-text.mjs'
+import { GOOGLE, fromComment, trayRow } from './viewer-text.mjs'
 
 const readJson = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf8')) } catch { return fallback } }
 // Written whole: into a scratch name beside it, then renamed over it.
@@ -534,9 +534,13 @@ export function trayView(dir) {
   // The link's version as this Mac has it: an update doesn't touch the comments, so the host sends
   // no new row for them and the row's own share version stays the one it was fetched at.
   const versions = new Map(readShares(dir).map(e => [e.id, e.version]))
+  // A comment is fetched once, so each person goes by the name and picture of their newest row; one
+  // kept before Google accounts were marked is marked here.
+  const faces = new Map(Object.values(tray.items).sort((a, b) => a.updated_at - b.updated_at).map(c => [c.author.login, c.author]))
+  const who = a => ({ ...a, ...faces.get(a.login), ...(GOOGLE.test(a.login) ? { provider: 'google' } : {}) })
   const comments = Object.values(tray.items).filter(c => versions.has(c.share?.id))
     .sort((a, b) => b.created_at - a.created_at)
-    .map(c => ({ ...c, dismissed: !!c.dismissed, changed: c.version < Math.max(c.share.version, versions.get(c.share.id) || 0), gone: !variantHere(dir, c.variant) }))
+    .map(c => ({ ...c, author: who(c.author), dismissed: !!c.dismissed, changed: c.version < Math.max(c.share.version, versions.get(c.share.id) || 0), gone: !variantHere(dir, c.variant) }))
   return {
     comments,
     new: comments.filter(c => c.status === 'new' && !c.dismissed).length,
