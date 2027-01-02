@@ -151,7 +151,7 @@ const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= l
 // Where GitHub and Google serve profile pictures.
 const AVATAR = /^https:\/\/(?:avatars\.githubusercontent|lh3\.googleusercontent)\.com\//
 // The host's handle for a Google account: GitHub allows no double hyphen in a login.
-const GOOGLE = /^google--\d+$/
+export const GOOGLE = /^google--\d+$/
 
 /**
  * A comment from the host, checked before anything on this Mac keeps or prints it: the host is

@@ -342,6 +342,21 @@ test('an outbox older than two minutes is flushed once, without tripping over it
   assert.equal(host.state.calls.filter(c => c.startsWith('PATCH')).length, 1)
 })
 
+test('a stored comment shows its Google author by the newest name and picture', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'proto-tray-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, '.proto', 'shares'), { recursive: true })
+  writeShares(dir, [{ id: 'k3x9p2abcd', host: 'local', version: 1, scope: { protos: [] } }])
+  const share = { id: 'k3x9p2abcd', title: 'Pricing', version: 1 }, avatar = 'https://lh3.googleusercontent.com/a/x'
+  const by = (name, picture) => ({ gh_id: null, login: 'google--3', name, avatar: picture })
+  mergeTray(dir, 'local', [row({ share, version: 1, updated_at: 1, author: by('Dana', null) }), row({ id: 'aaaaaaaa-1111-4111-8111-111111111111', share, version: 1, updated_at: 2, author: by('Dana Levi', avatar) })], 100)
+  // As an earlier version kept them: no mark.
+  const file = join(dir, '.proto', 'shares', 'tray.json'), kept = JSON.parse(readFileSync(file, 'utf8'))
+  for (const c of Object.values(kept.items)) delete c.author.provider
+  writeFileSync(file, JSON.stringify(kept))
+  assert.deepEqual(trayView(dir).comments.map(c => c.author), Array(2).fill({ gh_id: null, login: 'google--3', name: 'Dana Levi', avatar, provider: 'google' }))
+})
+
 test('trayRow keeps only a well-formed host comment, with only its fields', () => {
   const g = trayRow(row({ author: { gh_id: null, login: 'google--3', name: 'Dana Levi', avatar: 'https://lh3.googleusercontent.com/a/x=s96-c' } }))
   assert.deepEqual(g.author, { provider: 'google', gh_id: null, login: 'google--3', name: 'Dana Levi', avatar: 'https://lh3.googleusercontent.com/a/x=s96-c' })
