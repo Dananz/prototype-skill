@@ -66,3 +66,63 @@ for (const kind of ['pick', 'tag', 'time']) {
   assert.equal(list(), store.get(), 'only the element composer filters the draft')
 }
 console.log('Comment store checks passed')
+
+// Each port has a different localStorage and module instance, but the cookie belongs
+// to the host. Keep both projects open to catch stale writes on return.
+const nudgeSource = readFileSync(new URL('../app/shell/comments/live-nudge.ts', import.meta.url), 'utf8')
+const nudgeCode = stripTypeScriptTypes(nudgeSource).replace("import { useSyncExternalStore } from 'react'", '')
+let cookie = '', attributes = ''
+globalThis.document = {
+  get cookie() { return 'another=1; ' + cookie },
+  set cookie(value) {
+    cookie = value.split(';')[0]
+    attributes = value.slice(cookie.length)
+  },
+}
+const project = async port => {
+  const { liveNudge } = await import(`data:text/javascript;base64,${Buffer.from(nudgeCode).toString('base64')}#${port}`)
+  const local = new Map()
+  return () => {
+    globalThis.localStorage.getItem = key => local.get(key)
+    globalThis.localStorage.setItem = (key, value) => local.set(key, value)
+    return liveNudge
+  }
+}
+const a = await project(5180), b = await project(5181)
+assert.equal(a().refresh(), false)
+assert.equal(b().refresh(), false)
+a().sent(1)
+assert.match(attributes, /; Path=\/; Max-Age=[1-9]\d*;/)
+assert.doesNotMatch(attributes, /domain=/i)
+b().sent(2)
+a().sent(1)
+a().sent(1)
+assert.equal(a().isOpen(), false, 'a batch resets the streak across projects')
+b().sent(1)
+assert.equal(b().isOpen(), true, 'three single sends across two ports')
+b().decline()
+for (let i = 0; i < 9; i++) a().sent(1)
+assert.equal(a().isOpen(), false, 'Not now applies to the other project')
+b().sent(1)
+assert.equal(b().isOpen(), true, 'offer once more after ten')
+b().decline()
+for (let i = 0; i < 12; i++) a().sent(1)
+assert.equal(a().isOpen(), false, 'a second dismissal is final across projects')
+b().setLive(true)
+assert.equal(a().refresh(), true, 'a returning tab adopts automatic sending')
+a().setLive(false)
+assert.equal(b().refresh(), false, 'global off wins over an old local on')
+for (let i = 0; i < 3; i++) b().sent(1)
+assert.equal(b().isOpen(), false, 'turning off does not start the offers again')
+
+cookie = ''
+const old = await project(5182), fresh = await project(5183)
+fresh().sent(1)
+old()
+localStorage.setItem('proto-comments-live', '1')
+assert.equal(old().refresh(), true)
+assert.equal(fresh().refresh(), true, 'a previous opt-in survives migration across ports')
+Object.defineProperty(document, 'cookie', { get() { throw Error('blocked') }, set() { throw Error('blocked') } })
+old().setLive(false)
+assert.equal(old().refresh(), false, 'a blocked cookie still allows local changes')
+console.log('Cross-project comment sending checks passed')

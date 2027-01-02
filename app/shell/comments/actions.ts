@@ -320,7 +320,7 @@ export function createActions(store: Store, host: Host) {
       opening++
       set(s => ({ items: s.items.map(x => x.id === id ? { ...x, ...d } : x), ...((s.mode.kind === 'compose' || s.mode.kind === 'tag' || s.mode.kind === 'time') && s.mode.id === id ? { mode: { kind: 'idle' as const }, active: null } : {}) }))
     },
-    setLive(on: boolean) { set({ live: on }) },
+    setLive(on: boolean) { liveNudge.setLive(on); set({ live: on }) },
     /** The variants side by side on the stage (null: one variant, or none). Those left out stay out while they are still chosen. */
     setChosen(list: Chosen[] | null) {
       const was = get().chosen

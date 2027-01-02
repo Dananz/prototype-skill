@@ -7,11 +7,8 @@ import type { Inbox } from '../shell'
 import type { CState, Held, Item, State } from './types'
 
 type Saved = { items: Item[]; held: Held | null }
-// Send as I add is the reviewer's way of working, not one session's: kept per browser.
-const LIVE_KEY = 'proto-comments-live'
-const readLive = () => { try { return localStorage.getItem(LIVE_KEY) === '1' } catch { return false } }
 
-export function createStore(sessionId: string) {
+export function createStore(sessionId: string, live = false) {
   const key = `proto-comments-${sessionId}`
   const read = (): Saved => {
     try {
@@ -20,7 +17,7 @@ export function createStore(sessionId: string) {
     } catch { return { items: [], held: null } }
   }
   const saved = read()
-  let state: State = { items: saved.items, held: saved.held, card: null, replies: {}, mode: { kind: 'idle' }, active: null, nudge: 0, pendingTag: null, place: null, scope: null, sheet: false, island: false, sending: false, wholeFocus: false, focusAsk: false, wholeTag: false, inspected: false, tagOwner: null, wholePicked: null, chosen: null, chosenOff: [], live: readLive(), error: '' }
+  let state: State = { items: saved.items, held: saved.held, card: null, replies: {}, mode: { kind: 'idle' }, active: null, nudge: 0, pendingTag: null, place: null, scope: null, sheet: false, island: false, sending: false, wholeFocus: false, focusAsk: false, wholeTag: false, inspected: false, tagOwner: null, wholePicked: null, chosen: null, chosenOff: [], live, error: '' }
   const listeners = new Set<() => void>()
   let timer = 0
   const persist = () => {
@@ -46,7 +43,6 @@ export function createStore(sessionId: string) {
       if (state.mode.kind !== 'compose') list = state
       else if (next.held === undefined || Object.keys(next).length !== 1) list = { ...state, held: null }
       if (keep) persist()
-      if (next.live !== undefined) try { localStorage.setItem(LIVE_KEY, next.live ? '1' : '0') } catch { /* private window: on for this page only */ }
       listeners.forEach(l => l())
     },
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l) } },
