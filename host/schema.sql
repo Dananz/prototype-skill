@@ -38,8 +38,8 @@ CREATE TABLE IF NOT EXISTS links    (id TEXT PRIMARY KEY, share_id TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS comments (id TEXT NOT NULL,               -- the viewer's own UUID (format checked): retries are idempotent
                        share_id TEXT NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
                        link_id TEXT NOT NULL,          -- '' for the open link (person links come in phase 2)
-                       viewer TEXT NOT NULL,           -- gh:<GitHub id>
-                       verified INTEGER NOT NULL,      -- 1: every commenter signs in with GitHub (decision 20)
+                       viewer TEXT NOT NULL,           -- gh:<viewer id> (legacy key)
+                       verified INTEGER NOT NULL,      -- 1: every commenter signs in
                        version INTEGER NOT NULL,       -- the share version the viewer saw
                        route TEXT NOT NULL,            -- the same as variant
                        body TEXT NOT NULL,             -- the viewer's words, plain text, at most 4000 characters; '' once deleted
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS comments (id TEXT NOT NULL,               -- the view
                        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
                        PRIMARY KEY (share_id, id));
 CREATE INDEX IF NOT EXISTS comments_owner_poll ON comments (share_id, updated_at);
-CREATE TABLE IF NOT EXISTS viewers  (gh_id INTEGER PRIMARY KEY,   -- GitHub's user id; the access token is never kept
+CREATE TABLE IF NOT EXISTS viewers  (gh_id INTEGER PRIMARY KEY,   -- positive GitHub id or negative google_viewers.id
                        login TEXT NOT NULL, name TEXT, avatar TEXT, seen_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS caps     (what TEXT NOT NULL,            -- 'gh:<id>' (per hour) or 'share:<id>' (per day)
                        slot INTEGER NOT NULL,          -- the hour or day number since the epoch
@@ -104,3 +104,6 @@ CREATE TABLE IF NOT EXISTS offers   (origin_id TEXT NOT NULL,        -- the link
                        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
                        dismissed_at INTEGER,           -- waved away by the origin's owner; offered again, it comes back
                        PRIMARY KEY (origin_id, share_id));
+-- Negate this id for viewers.gh_id. GitHub ids are positive. Never reuse a
+-- number, even if a mapping is removed while its comments still exist.
+CREATE TABLE IF NOT EXISTS google_viewers (id INTEGER PRIMARY KEY AUTOINCREMENT, subject_hash TEXT NOT NULL UNIQUE);

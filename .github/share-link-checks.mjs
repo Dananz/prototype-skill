@@ -569,7 +569,7 @@ async function viewerChecks({ proto, app, openPage, fail, buildShare }) {
     } finally { page.close() }
   } finally { many.close() }
 
-  // Hebrew: the chrome reads right to left, the desk keeps its order.
+  // Hebrew: both chrome and desk read right to left.
   const sessionFile = join(app, 'session.json')
   const before = readFileSync(sessionFile, 'utf8')
   writeFileSync(sessionFile, JSON.stringify({ ...JSON.parse(before), lang: 'he' }, null, 2) + '\n')
@@ -577,13 +577,16 @@ async function viewerChecks({ proto, app, openPage, fail, buildShare }) {
   try { heHtml = await build({ protos: [{ id: 'share-link', variants: ['B', 'C'] }], start: 'share-link/B' }) } finally { writeFileSync(sessionFile, before) }
   const he = await host(heHtml)
   try {
-    const page = await openPage(he.url)
+    // A viewer follows their own browser or explicit choice, independently of the author's language.
+    const page = await openPage(he.url + '?lang=he')
     try {
       await until(async () => (await page.run('document.body.innerText'))?.includes('MARK-C'))
       const dirs = await page.run(`[document.querySelector('[data-viewer-header]')?.getAttribute('dir'), document.querySelector('[data-viewer-bar]')?.getAttribute('dir')].join(' ')`)
       assert(dirs === 'rtl rtl', `hebrew share is rtl: header and bar have dir ${JSON.stringify(dirs)}`)
+      const signIn = await page.run(`document.querySelector('[data-comment-signin]')?.href`)
+      assert(signIn && new URL(signIn).searchParams.get('lang') === 'he', 'sign-in lost the viewer language')
       const order = await page.run(`[...document.querySelectorAll('[data-board]')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(b => b.dataset.board).join(' ')`)
-      assert(order === 'share-link/B share-link/C', `hebrew share is rtl: the artboards read ${JSON.stringify(order)} from the left`)
+      assert(order === 'share-link/C share-link/B', `hebrew share is rtl: the artboards read ${JSON.stringify(order)} from the left`)
     } finally { page.close() }
   } finally { he.close() }
   console.log('share viewer: checks passed')

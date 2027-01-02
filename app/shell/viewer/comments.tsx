@@ -29,7 +29,7 @@ export type Note = {
   owner_reply: string | null; owner_reply_at: number | null
   /** A reply: the first comment of its thread (the host keeps threads flat). */
   re?: string | null
-  author: { login: string | null; name: string | null; avatar: string | null }
+  author: { provider?: 'google'; login: string | null; name: string | null; avatar: string | null }
   mine: boolean; created_at: number; updated_at: number; version: number; done_in: number | null
   /** Written here and not yet stored by the host. */
   pending?: boolean
@@ -61,7 +61,7 @@ function reason(code: unknown) {
   if (code === 'too_long') return t('A comment is at most 4,000 characters.')
   if (code === 'hour') return t("You've written 30 comments this hour. Try again in a while.")
   if (code === 'day') return t('This link has had 300 comments today. Try again tomorrow.')
-  if (code === 'signin') return t('Sign in with GitHub to comment.')
+  if (code === 'signin') return t('Sign in to comment.')
   if (code === 'comments_off') return t('Comments are off for this link.')
   return t("Couldn't send. Try again")
 }
@@ -157,7 +157,7 @@ export function useNotes(on: boolean, me: Me | null | undefined) {
     const now = Date.now()
     const note: Note = {
       id, variant, body, target, status: 'new', owner_reply: null, owner_reply_at: null, re,
-      author: { login: me?.login ?? null, name: me?.name ?? null, avatar: me?.avatar ?? null }, mine: true,
+      author: { provider: me?.provider, login: me?.login ?? null, name: me?.name ?? null, avatar: me?.avatar ?? null }, mine: true,
       created_at: now, updated_at: now, version: shareInfo?.version ?? 1, done_in: null, pending: true,
     }
     setNotes(l => (l.some(n => n.id === id) ? l.map(n => (n.id === id ? { ...n, pending: true, failed: false } : n)) : [...l, note]))
@@ -212,6 +212,7 @@ export type Talk = {
   hosted: boolean
   /** write: comments on and signed in; signin: on, signed out; off: not set up for this link. */
   can: 'write' | 'signin' | 'off'
+  google: boolean
   signIn: string | null
   owner: string
   /** The owner's GitHub picture, when the link knows it (api/state). */
@@ -262,14 +263,18 @@ export function ofDesign(notes: Note[], variant: string) {
 
 /* ---------------------------------------------------------------- small pieces */
 
-/** A commenter's GitHub picture, or the first letter of their login when there is none or it doesn't load. */
+function authorName(who: Note['author']) {
+  return (who.provider === 'google' && who.name) || who.login || who.name || '?'
+}
+
+/** A commenter's picture or initial. */
 export function Face({ who, size = 20, ring = false }: { who: Note['author'] | Me; size?: number; ring?: boolean }) {
   const cls = `inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-zinc-200 text-[10px] font-semibold text-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 ${ring ? 'ring-2 ring-white dark:ring-zinc-900' : ''}`
   const style = { width: size, height: size }
   const [broken, setBroken] = useState<string | null>(null)
   return who.avatar && broken !== who.avatar
     ? <img data-face src={who.avatar} alt="" referrerPolicy="no-referrer" style={style} className={cls} onError={() => setBroken(who.avatar)} />
-    : <span data-face aria-hidden="true" style={style} className={cls}>{((who.login || '?')[0] ?? '?').toUpperCase()}</span>
+    : <span data-face aria-hidden="true" style={style} className={cls}>{(authorName(who)[0] ?? '?').toUpperCase()}</span>
 }
 
 const TONE = {
@@ -305,7 +310,7 @@ export function CommentCard({ n, num, active, owner, ownerAvatar = null, lost, r
   replies?: Note[]; canReply?: boolean; onReply?: (body: string) => Promise<string | null>
   onShow: () => void; onDelete: () => void; onRetry: () => void; onDeleteReply?: (id: string) => void; onRetryReply?: (id: string) => void
 }) {
-  const name = n.author.login || n.author.name || '?'
+  const name = authorName(n.author)
   return (
     <article data-comment-card={n.id} onClick={onShow}
       className={`group/card cursor-default rounded-xl p-3 text-start transition-colors motion-reduce:transition-none ${active ? 'bg-sky-500/10 ring-1 ring-sky-500/40' : 'hover:bg-zinc-900/[.04] dark:hover:bg-white/[.04]'}`}>
@@ -314,7 +319,7 @@ export function CommentCard({ n, num, active, owner, ownerAvatar = null, lost, r
           <button onClick={e => { e.stopPropagation(); onShow() }} aria-label={t('Show pin {n} on the design', { n: num })} className="rounded-full"><PinNumber n={num} active={active} /></button>
         )}
         <Face who={n.author} />
-        <span dir="ltr" className="min-w-0 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{name}</span>
+        <span dir="auto" className="min-w-0 truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{name}</span>
         {n.mine && <span className="shrink-0 text-[12px] text-zinc-400">{t('(you)')}</span>}
         <span className="ms-auto shrink-0 text-[11px] text-zinc-400">{n.pending ? '' : ago(n.created_at)}</span>
       </div>
@@ -338,7 +343,7 @@ export function CommentCard({ n, num, active, owner, ownerAvatar = null, lost, r
         <div key={r.id} data-thread-reply={r.id} className="mt-2.5 border-s-2 border-zinc-200 ps-2.5 dark:border-white/10">
           <div className="flex items-center gap-2">
             <Face who={r.author} size={18} />
-            <span dir="ltr" className="min-w-0 truncate text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">{r.author.login || r.author.name || '?'}</span>
+            <span dir="auto" className="min-w-0 truncate text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">{authorName(r.author)}</span>
             {r.mine && <span className="shrink-0 text-[11.5px] text-zinc-400">{t('(you)')}</span>}
             <span className="ms-auto shrink-0 text-[11px] text-zinc-400">{r.pending ? '' : ago(r.created_at)}</span>
           </div>
@@ -530,7 +535,7 @@ export function Foot({ here, pins, onSent }: { here: Here; pins: boolean; onSent
         : talk.can === 'signin' && talk.signIn
         ? <a data-comment-signin href={talk.signIn}
             className="flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[18px] bg-zinc-900/[.05] px-4 text-[14px] text-zinc-600 transition-colors hover:bg-zinc-900/[.08] hover:text-zinc-900 motion-reduce:transition-none dark:bg-white/[.07] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-zinc-100">
-            <Icon name="github" className="size-4" /><span className="truncate">{t('Sign in with GitHub to comment')}</span>
+            <Icon name={talk.google ? 'userCircle' : 'github'} className="size-4" /><span className="truncate">{talk.google ? t('Sign in to comment') : t('Sign in with GitHub to comment')}</span>
           </a>
         : <div className="flex-1" />}
       {talk.can === 'write' && <PinReveal on={pins} />}

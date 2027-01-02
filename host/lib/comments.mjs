@@ -4,7 +4,7 @@
 // own words. Every error carries a stable `code` next to its English `error`, for the viewer to
 // put in its own words and language.
 import { json, fail, bodyOf } from './http.mjs'
-import { signinReady, signOutCookie, viewerOf } from './github.mjs'
+import { googleReady, signinReady, signOutCookie, viewerOf } from './github.mjs'
 import { viewerCookie } from './cookies.mjs'
 import { isId, newId } from './ids.mjs'
 import { room } from './budget.mjs'
@@ -28,10 +28,12 @@ const OWNED = OWNED_OF(['one'])
 
 const parse = s => { try { return s ? JSON.parse(s) : null } catch { return null } }
 
+const provider = id => id < 0 ? { provider: 'google' } : {}
+
 const viewerShape = (c, me) => ({
   id: c.id, variant: c.variant, body: c.body, target: parse(c.target), status: c.status,
   owner_reply: c.owner_reply, owner_reply_at: c.owner_reply_at, re: c.re || null,
-  author: { login: c.login, name: c.vname, avatar: c.avatar },
+  author: { ...provider(c.gh_id), login: c.login, name: c.vname, avatar: c.avatar },
   mine: !!me && me.gh_id === c.gh_id,
   created_at: c.created_at, updated_at: c.updated_at,
   version: c.version, done_in: c.done_in,
@@ -41,7 +43,7 @@ const ownerShape = c => ({
   id: c.id, share: { id: c.share_id, title: c.share_title, version: c.share_version },
   variant: c.variant, version: c.version, body: c.body, target: parse(c.target), status: c.status,
   owner_reply: c.owner_reply, owner_reply_at: c.owner_reply_at, re: c.re || null, hidden: !!c.hidden, deleted: !!c.deleted, withdrawn: !!c.withdrawn, done_in: c.done_in,
-  author: { gh_id: c.gh_id, login: c.login, name: c.vname, avatar: c.avatar },
+  author: { ...provider(c.gh_id), gh_id: c.gh_id < 0 ? null : c.gh_id, login: c.login, name: c.vname, avatar: c.avatar },
   created_at: c.created_at, updated_at: c.updated_at,
 })
 
@@ -105,13 +107,13 @@ export async function viewerApi(req, env, url, share, path, pathForm) {
   if (path === '/api/report') return m === 'POST' ? report(req, env, share, who) : only()
   if (path === '/api/state') return m === 'GET' ? json(stateOf(share)) : only()
   if (path === '/api/here') return m === 'POST' ? here(req, env, share, who) : only()
-  if (path === '/api/config') return m === 'GET' ? json({ comments: signinReady(env) && share.comments === 1, owner: share.owner_name }) : only()
+  if (path === '/api/config') return m === 'GET' ? json({ ...(googleReady(env) ? { google: true } : {}), comments: signinReady(env) && share.comments === 1, owner: share.owner_name }) : only()
   if (path === '/api/me') {
     if (m !== 'GET') return only()
     const me = await who()
     // mine: the viewer is the link's owner (the same GitHub account): the page offers its owner's tools.
     // Nothing on this origin acts as the owner; managing the link happens on the apex or the Mac.
-    return json(me ? { login: me.login, name: me.name, avatar: me.avatar, mine: share.owner_gh_id != null && Number(share.owner_gh_id) === Number(me.gh_id) } : null)
+    return json(me ? { ...provider(me.gh_id), login: me.login, name: me.name, avatar: me.avatar, mine: me.gh_id > 0 && share.owner_gh_id != null && Number(share.owner_gh_id) === Number(me.gh_id) } : null)
   }
   if (path === '/api/signout') return m === 'POST' ? json({ ok: true }, 200, { 'set-cookie': signOutCookie(url, share.id, pathForm) }) : only()
   if (path === '/api/comments') {
@@ -139,7 +141,7 @@ const ROUTE = /^[^\u0000-\u001f\u007f]{0,200}$/
 // once today's D1 writes are used up (204 either way: the page has nothing to show for it).
 async function here(req, env, share, who) {
   const me = await who()
-  if (!me) return fail(401, 'Sign in with GitHub first.', { code: 'signin' })
+  if (!me) return fail(401, 'Sign in first.', { code: 'signin' })
   const b = await bodyOf(req)
   if (b instanceof Response) return b
   if (!(b.route === undefined || b.route === null || (typeof b.route === 'string' && ROUTE.test(b.route)))) return fail(400, 'route must be text of at most 200 characters.', { code: 'invalid' })
@@ -173,7 +175,7 @@ async function listComments(req, env, url, share, who) {
 
 async function createComment(req, env, share, who) {
   const me = await who()
-  if (!me) return fail(401, 'Sign in with GitHub to comment.', { code: 'signin' })
+  if (!me) return fail(401, 'Sign in to comment.', { code: 'signin' })
   if (!(signinReady(env) && share.comments === 1)) return fail(403, 'Comments are off for this link.', { code: 'comments_off' })
   const b = await bodyOf(req)
   if (b instanceof Response) return b
@@ -221,7 +223,7 @@ async function createComment(req, env, share, who) {
     return atHourCap()
   }
   if (Math.random() < 1 / 50) await pruneCaps(env, now)
-  // The phase-0 columns are NOT NULL: the open link is '', every commenter is verified by GitHub,
+  // The phase-0 columns are NOT NULL: the open link is '', every commenter is verified by a provider,
   // and route is the variant.
   const ins = await env.DB.prepare(
     `INSERT INTO comments (id, share_id, link_id, viewer, verified, version, route, body, gh_id, variant, target, re, status, hidden, deleted, created_at, updated_at)
@@ -260,7 +262,7 @@ async function report(req, env, share, who) {
 // unhide leave alone), so the owner's batch still makes sense.
 async function deleteComment(req, env, share, raw, who) {
   const me = await who()
-  if (!me) return fail(401, 'Sign in with GitHub first.', { code: 'signin' })
+  if (!me) return fail(401, 'Sign in first.', { code: 'signin' })
   const id = raw.toLowerCase()
   const c = UUID.test(id) ? await env.DB.prepare('SELECT gh_id, deleted FROM comments WHERE share_id = ? AND id = ?').bind(share.id, id).first() : null
   if (!c || c.deleted) return fail(404, 'No such comment.', { code: 'no_comment' })

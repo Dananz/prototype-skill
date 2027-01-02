@@ -298,8 +298,16 @@ Mac's (`sent` means sent to Claude), so /me never changes it.
 
 ## Viewer comments
 
-Viewers sign in with GitHub to comment on a link. Their comments wait on the host until the owner
-acts on them; nothing reaches Claude by itself.
+Viewers choose **Sign in to comment** and continue with Google or GitHub when both are enabled.
+Older links may still say **Sign in with GitHub**. That button opens the same choice. A Google
+account can comment, even if its owner has no GitHub account. Publishing and managing shares
+still require GitHub. Comments wait on the host until the owner acts on them.
+
+To enable Google on a GitHub-enabled host, register a Google OAuth web client with the exact
+redirect URI `https://prtype.dev/auth/google/callback` (use the host's own domain). Apply D1
+migrations and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as Worker secrets. Without
+both, viewers go directly to GitHub. The host requests `openid profile` and keeps a hash of the
+Google subject and a display name. It discards tokens and never links providers by email.
 
 - **In the page**, the comments island's "From links" tray lists them. The session's server asks
   the host every 30 s while the session has a link and a page was open in the last 10 minutes, and

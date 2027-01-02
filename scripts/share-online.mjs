@@ -93,7 +93,8 @@ export function onlineConfig({ accountId, kvId, dbId, base, signin = false, lega
     ...(routed ? { routes: shareRoutes(base) } : {}),
     triggers: { crons: [CRON] },
     // Workers Logs carry each request's CPU time (Task 0 item 8); Free keeps 200,000 events a day.
-    observability: { enabled: true },
+    // OAuth callbacks and share tickets carry one-time codes in the query.
+    observability: { enabled: true, redact_query_string: true },
   }
 }
 
