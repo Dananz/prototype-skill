@@ -81,6 +81,7 @@ export async function commentReplyThreadChecks({ proto, app, openPage, fail, loc
       const quote = detail().querySelector('[data-shoot=comment-reply] [data-shoot=quote-message]')
       quote.click()
       if (document.activeElement !== box || !detail().querySelector('blockquote')?.textContent.includes('Opened up the padding everywhere')) return 'quoting did not put the reply in the focused composer'
+      if (getComputedStyle(detail().querySelector('blockquote')).direction !== 'ltr') return 'English quote did not start on the left'
       type(box, 'Keep this reply while folded')
       const original = window.fetch
       window.fetch = async (...args) => { if (args[0] !== '/__proto/comments') return original(...args); window.fetch = original; throw new TypeError('Reply connection failure') }
@@ -94,11 +95,17 @@ export async function commentReplyThreadChecks({ proto, app, openPage, fail, loc
     })()`)
     await capture('reopened-draft')
     if (collapsed !== 'ok') regressions.push(collapsed)
-    // Reset only through the real explicit Cancel action before the original exchange checks.
+    // Removing the quote and discarding a draft are separate actions, even after a failed send.
     const cancelled = await page.run(`(async () => {
       ${helpers}
       const row = rows()[0]
-      if (detail()?.querySelector('[contenteditable=true]')) detail().querySelector('[aria-label="Cancel"]').click()
+      const remove = detail()?.querySelector('[aria-label="Remove quote"]')
+      if (!remove || detail().querySelector('[aria-label="Cancel"]')) return 'expected only Remove quote while quoting'
+      remove.click()
+      const cancel = await until(() => detail()?.querySelector('[aria-label="Cancel"]'))
+      if (!cancel || detail().querySelector('blockquote') || document.activeElement !== detail().querySelector('[contenteditable=true]') ||
+          document.activeElement.textContent !== 'Keep this reply while folded' || !detail().querySelector('[role=alert]')) return 'removing the quote lost the draft, focus or send error'
+      cancel.click()
       ;(await until(() => row.querySelector('[data-shoot=comment-answer]'))).click()
       const box = await until(() => detail()?.querySelector('[contenteditable=true]'))
       let result = box.textContent || detail()?.querySelector('blockquote, [role=alert]') ? 'Cancel did not clear the reply text and error' : 'ok'

@@ -227,6 +227,7 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     await tap('[data-shoot=comment-answer-send]')
     assert(await untilPage(`JSON.parse(localStorage.getItem('${commentsKey(app)}') ?? '{}').items?.some(item => item.re && item.tags?.length === 1)`), 'the follow-up must save the element tag')
     assert(!await rect('[data-shoot=comment-answer-box] blockquote'), 'a sent quote must not carry over to the next reply')
+    assert(await untilPage("document.querySelector('.pt-thread .pt-mine blockquote:dir(rtl)')"), 'the sent Hebrew quote must stay on the right')
     const inbox = proto(['inbox'], { stdout: true })
     assert(inbox.includes('Please adjust this') && inbox.includes('Preview target') && inbox.includes('> Codex'), 'the follow-up and its tag must reach the agent')
     await tap('[data-shoot=thread-back]')
@@ -244,6 +245,8 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     await page.run("document.execCommand('insertText', false, 'Keep my draft')")
     await swipe(mine, -80)
     assert(await untilPage(`document.activeElement?.textContent === 'Keep my draft' && document.querySelector('.pt-composer blockquote')?.textContent.includes('אפשר לפתוח')`), 'swiping left must quote my message and preserve the draft')
+    await tap('.pt-composer blockquote button')
+    assert(await untilPage(`document.activeElement?.matches('${editor}') && document.activeElement.textContent === 'Keep my draft' && !document.querySelector('.pt-composer blockquote')`), 'removing the quote by touch must keep the focused draft')
   } finally { page.close() }
 }
 

@@ -64,11 +64,13 @@
 .pt-turn .pt-bubble { max-width: 86%; }
 .pt-divider { margin-bottom: 12px; gap: 10px; }
 .pt-divider::before, .pt-divider::after { content: ''; height: 1px; background: var(--pt-line); flex: 1; }
-.pt-quote { display: flex; gap: 4px; justify-content: space-between; padding-inline-start: 9px; border-inline-start: 2px solid; margin: 4px 4px 8px; font-size: 13px; white-space: pre-wrap; }
+.pt-quote { display: flex; text-align: start; gap: 4px; justify-content: space-between; padding-inline-start: 9px; border-inline-start: 2px solid; margin: 4px 4px 8px; font-size: 13px; white-space: pre-wrap; }
 .pt-quote > div { min-width: 0; }
 .pt-composer { position: relative; margin: 6px 10px 10px; padding: 6px; border-radius: 23px; background: var(--pt-surface); border: 1px solid var(--pt-line); }
 .pt-composer:focus-within { outline: 1.5px solid var(--proto-focus); }
-.pt-composer .pt-quote { margin: 5px 8px; max-height: min(14dvh, 100px); overflow: auto; }
+.pt-composer .pt-quote { margin: 5px 8px; align-items: center; color: var(--pt-muted); }
+.pt-composer .pt-quote > div { max-height: min(14dvh, 100px); overflow: auto; }
+.pt-composer .pt-quote strong { color: var(--pt-ink); }
 .pt-input { flex: 1; min-width: 0; min-height: 36px; max-height: min(18dvh, 120px); overflow: auto; padding: 7px 2px; white-space: pre-wrap; text-align: start; outline: none; cursor: text; }
 .pt-latest { position: absolute; inset-inline: 0; top: -42px; margin-inline: auto; width: 34px; height: 34px; background: var(--pt-surface); box-shadow: 0 2px 12px #0002; border: 1px solid var(--pt-line); }
 @media (hover: hover) and (pointer: fine) {

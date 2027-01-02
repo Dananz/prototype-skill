@@ -30,9 +30,10 @@ export function ThreadBack() {
 }
 
 export function QuoteBlock({ quote, remove }: { quote: Quote; remove?: () => void }) {
-  return <blockquote className="pt-quote">
-    <div><strong>{quote.author}</strong><div dir="auto" data-own-side><ChatText text={quote.text} /></div></div>
-    {remove && <button className="pt-action" aria-label={t('Remove quote')} onClick={remove}><Icon name="x" /></button>}
+  // Isolate the author so the quoted words determine the side of the whole block.
+  return <blockquote className="pt-quote" dir="auto" data-own-side>
+    <div><strong><bdi>{quote.author}</bdi></strong><div><ChatText text={quote.text} /></div></div>
+    {remove && <button className="pt-action" aria-label={t('Remove quote')} onMouseDown={e => e.preventDefault()} onClick={remove}><Icon name="x" /></button>}
   </blockquote>
 }
 
@@ -226,7 +227,7 @@ export function FocusThread({ r, onEdit, unread }: { r: Row; onEdit: (id: string
           onFocus={() => setPhoneReply?.(box.current)}
           onBlur={() => { field.props.onBlur(); setPhoneReply?.(current => current === box.current ? null : current) }}
           className={`pt-input empty:[direction:inherit] ${PLACEHOLDER}`} />
-        {(error || !field.empty) && <button className="pt-action" disabled={busy} onClick={cancel} aria-label={t('Cancel')} title={t('Cancel')}><Icon name="x" /></button>}
+        {!quote && (error || !field.empty) && <button className="pt-action" disabled={busy} onClick={cancel} aria-label={t('Cancel')} title={t('Cancel')}><Icon name="x" /></button>}
         <button data-shoot="comment-answer-send" onClick={() => void send()} disabled={field.empty || busy} title={sendKeyLabel()} className={`grid size-9 shrink-0 place-items-center rounded-full disabled:opacity-40 ${PRIMARY}`}>
           <Icon name={busy ? 'spinner' : 'up'} className="size-5" /><span className="sr-only">{busy ? t('Sending…') : t('Send')}</span>
         </button>

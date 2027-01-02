@@ -60,6 +60,12 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
         if (!button) return 'no Back button'
         const threadError = checkPair(document.querySelector('[data-shoot=focus-thread]'))
         if (threadError) return threadError + ' in the thread'
+        const thread = document.querySelector('[data-shoot=focus-thread]')
+        thread.querySelector('.pt-agent [data-shoot=quote-message]').click()
+        const quote = thread.querySelector('.pt-composer blockquote')
+        const author = quote.querySelector('strong').getBoundingClientRect()
+        if (getComputedStyle(quote).direction !== 'rtl' || author.right < quote.getBoundingClientRect().right - 16 ||
+            quote.querySelector('button').getBoundingClientRect().right > author.left) return 'Hebrew quote and author should start at the right edge'
         const direction = button.querySelector('path').getScreenCTM().a > 0 ? 'left' : 'right'
         button.click()
         if (!await until(() => !document.querySelector('[data-shoot=focus-thread]'))) return 'Back did not close the thread'
