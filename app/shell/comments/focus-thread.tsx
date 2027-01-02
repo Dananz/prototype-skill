@@ -4,11 +4,12 @@ import { t, tn } from '../i18n'
 import { useAgentName, useCtx } from './ctx'
 import { useStore, type Said } from './store'
 import { editable, noteSays, shotsOf, type Item, type Quote, type State } from './types'
-import { aboutOf, AgentMark, AGENT, Body, Icon, PictureStrip, plain, PRIMARY, ViewChip } from './ui'
+import { aboutOf, AgentMark, AGENT, Body, ChatText, Icon, PictureStrip, plain, PRIMARY, spanOf, ViewChip } from './ui'
 import { besideWords, InlineImage } from './inline-image'
 import { PLACEHOLDER, useTagField } from './tag-field'
 import { isSendKey, sendKeyLabel } from './enter-sends'
 import type { Row } from './list'
+import { useSwipeReply } from './swipe-reply'
 import './focus-thread.css'
 
 export const PhoneReplyBox = createContext<Dispatch<SetStateAction<HTMLDivElement | null>> | null>(null)
@@ -30,31 +31,41 @@ export function ThreadBack() {
 
 export function QuoteBlock({ quote, remove }: { quote: Quote; remove?: () => void }) {
   return <blockquote className="pt-quote">
-    <div><strong>{quote.author}</strong><div dir="auto">{quote.text}</div></div>
+    <div><strong>{quote.author}</strong><div dir="auto" data-own-side><ChatText text={quote.text} /></div></div>
     {remove && <button className="pt-action" aria-label={t('Remove quote')} onClick={remove}><Icon name="x" /></button>}
   </blockquote>
+}
+
+function CommentContent({ item }: { item: Item }) {
+  const pictures = besideWords(item.body, shotsOf(item))
+  return <>
+    {item.quote && <QuoteBlock quote={item.quote} />}
+    {item.action && <div dir="auto" className="font-semibold">{aboutOf(item)}</div>}
+    <Body chat c={item} className="block whitespace-pre-wrap" />
+    {item.time && <span className="mt-1 inline-flex items-center gap-1 rounded-md bg-black/15 px-1.5 py-0.5 text-xs font-medium tabular-nums">
+      <Icon name="clock" className="size-3.5" /><bdi dir="ltr">{spanOf(item.time)}</bdi>
+    </span>}
+    <ViewChip v={item.target?.view} />
+    {!!pictures.length && <PictureStrip>{pictures.map((shot, i) => <InlineImage key={i} shot={shot} n={i + 1} />)}</PictureStrip>}
+  </>
 }
 
 function Message({ item, reply, onQuote, edit }: { item: Item; reply?: Said; onQuote?: (quote: Quote) => void; edit?: () => void }) {
   const author = reply ? AGENT[reply.by] : t('You')
   const text = reply ? reply.text : plain(item) || aboutOf(item)
-  const pictures = !reply ? besideWords(item.body, shotsOf(item)) : []
+  const quote = onQuote && text && !edit ? () => onQuote({ author, text }) : undefined
+  const swipe = useSwipeReply(quote)
   return <div className={reply ? 'pt-message pt-agent' : 'pt-message pt-mine'} data-shoot={reply ? 'comment-reply' : undefined}>
-    <div className="pt-bubble">
+    <div className="pt-bubble" {...swipe}>
+      {quote && <span className="pt-swipe-mark" aria-hidden="true"><Icon name="reply-back" className="size-[18px]" /></span>}
       {reply ? <>
         <div className="pt-author"><AgentMark by={reply.by} />{author}<Time at={reply.at} /></div>
-        <div dir="auto" data-own-side>{text}</div>
-      </> : <>
-        {item.quote && <QuoteBlock quote={item.quote} />}
-        {item.action && <div dir="auto" className="font-semibold">{aboutOf(item)}</div>}
-        <Body c={item} className="block whitespace-pre-wrap" />
-        <ViewChip v={item.target?.view} />
-        {!!pictures.length && <PictureStrip>{pictures.map((shot, i) => <InlineImage key={i} shot={shot} n={i + 1} />)}</PictureStrip>}
-      </>}
+        <div dir="auto" data-own-side><ChatText text={text} /></div>
+      </> : <CommentContent item={item} />}
     </div>
     {edit ? <button className="pt-action" data-shoot="edit-sent" aria-label={t('Edit this comment')} onClick={edit}><Icon name="share-pencil" /></button>
-      : onQuote && text && <button className="pt-action pt-reply" data-shoot="quote-message" title={t('Quote this message')} aria-label={t('Quote this message')}
-        onClick={() => onQuote({ author, text })}><Icon name="reply-back" className="size-[18px]" /></button>}
+      : quote && <button className="pt-action pt-reply" data-shoot="quote-message" title={t('Quote this message')} aria-label={t('Quote this message')}
+        onClick={quote}><Icon name="reply-back" className="size-[18px]" /></button>}
   </div>
 }
 
@@ -88,12 +99,11 @@ export function Conversation({ r, active, open, unread, onShow, onEdit, children
   return <div data-comment={item.id} data-shoot="comment-row" className={`pt-conversation ${active ? 'bg-proto-primary-soft' : ''}`}>
     <div className="pt-pair">
       {canAnswer ? <Message item={item} onQuote={quote} /> :
-        <button type="button" className="block w-full text-start" onClick={editable(item, r.state) ? onEdit : onShow}>
-          {item.action && <span className="block font-semibold">{aboutOf(item)}</span>}
-          <Body c={item} className="block whitespace-pre-wrap" />
-          <ViewChip v={item.target?.view} />
-          {besideWords(item.body, shotsOf(item)).map((shot, i) => <InlineImage key={i} shot={shot} n={i + 1} />)}
-        </button>}
+        <div className="pt-pending pt-bubble">
+          <button type="button" className="absolute inset-0 rounded-[inherit]" aria-label={plain(item) || aboutOf(item)}
+            onClick={editable(item, r.state) ? onEdit : onShow} />
+          <CommentContent item={item} />
+        </div>}
       {reply && <Message item={item} reply={reply} onQuote={quote} />}
     </div>
     <div className="pt-tools">

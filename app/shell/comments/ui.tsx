@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AGENT, type Agent } from '../agent'
 import { useAgentName, useCtx } from './ctx'
-import { SIZE_PATHS, sizeIcon, sizeName, type ViewSize } from '../view/sizes'
+import { SIZE_PATHS, sizeIcon, SIZES, sizeText, type ViewSize } from '../view/sizes'
 import { ago, ALONG, ic } from '../ui'
 import { t, tn } from '../i18n'
 import { isImg, type Action, type CState, type Item, type Seg, type Shot, type Target } from './types'
@@ -106,7 +106,7 @@ export function Listening({ on, stalled = false, className = '' }: { on: boolean
 /** The layout a comment was written on, in a device view (view/): `Desktop · 1440 × 900`. */
 export const ViewChip = ({ v, className = '' }: { v?: ViewSize; className?: string }) => v ? (
   <span data-view-chip className={`inline-flex shrink-0 items-center gap-1 rounded-md bg-proto-primary-soft px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-proto-primary-soft-fg ${className}`}>
-    <Icon name={sizeIcon(v.size, v.size === 'tablet' && v.w > v.h)} className="size-3.5" />{sizeName(v)}
+    <Icon name={sizeIcon(v.size, v.size === 'tablet' && v.w > v.h)} className="size-3.5" /><span>{SIZES[v.size].name} · <bdi dir="ltr">{sizeText(v)}</bdi></span>
   </span>
 ) : null
 
@@ -162,15 +162,30 @@ export function Chip({ t: target, n }: { t?: Target; n: number }) {
   }
   // Its own dir keeps the chip's words out of the comment's direction: a Hebrew comment that opens
   // with "Comment 2" still reads right to left.
-  return <span dir="auto" role={linked ? 'link' : undefined} tabIndex={linked ? 0 : undefined}
+  return <span data-comment-tag dir="auto" role={linked ? 'link' : undefined} tabIndex={linked ? 0 : undefined}
     onClick={linked ? e => { e.stopPropagation(); open() } : undefined}
     onKeyDown={linked ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); open() } } : undefined}
     className={`mx-px inline-block max-w-[16rem] truncate rounded bg-proto-primary-soft px-1 align-bottom font-medium text-proto-primary-soft-fg ${linked ? 'cursor-pointer hover:underline' : ''}`}>{comment ? t('Comment {n}', { n: comment.n }) : whole ? protoChip(whole) : ref ? variantChip(ref) : target ? `@${target.source ? `${variantLabel(null, target.source.variant)}·` : ''}${elementName(target)}` : `@${n}`}</span>
 }
 
-export function Body({ c, className = '' }: { c: { body: Seg[]; tags: Target[]; shots?: Shot[] }; className?: string }): ReactNode {
+/** Keep URLs isolated from surrounding RTL prose and punctuation. Only HTTP(S)
+ * destinations become links, and only in chat, outside buttons and editors. */
+export function ChatText({ text }: { text: string }) {
+  const parts: ReactNode[] = []
+  let start = 0
+  for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"`]+/gi)) {
+    let url = match[0].replace(/[.,!?;:'…”’]+$/u, '')
+    if (url.endsWith(')') && !url.includes('(')) url = url.slice(0, -1)
+    if (!URL.canParse(url)) continue
+    parts.push(text.slice(start, match.index), <a key={match.index} dir="ltr" href={url} target="_blank" rel="noopener noreferrer">{url}</a>)
+    start = match.index + url.length
+  }
+  return start ? [...parts, text.slice(start)] : text
+}
+
+export function Body({ c, className = '', chat }: { chat?: boolean; c: { body: Seg[]; tags: Target[]; shots?: Shot[] }; className?: string }): ReactNode {
   let n = 0
-  return <span dir="auto" data-own-side className={className}>{c.body.map((s, i) => typeof s === 'string' ? <span key={i}>{s}</span> : isImg(s) ? (c.shots?.[s.img] ? <InlineImage key={i} shot={c.shots[s.img]} n={++n} /> : null) : <Chip key={i} t={c.tags[s.tag]} n={s.tag + 1} />)}</span>
+  return <span dir="auto" data-own-side className={className}>{c.body.map((s, i) => typeof s === 'string' ? <span key={i}>{chat ? <ChatText text={s} /> : s}</span> : isImg(s) ? (c.shots?.[s.img] ? <InlineImage key={i} shot={c.shots[s.img]} n={++n} /> : null) : <Chip key={i} t={c.tags[s.tag]} n={s.tag + 1} />)}</span>
 }
 
 /** A decision on a variant: what it says (to the agent, and as its line in the list) and its icon. */

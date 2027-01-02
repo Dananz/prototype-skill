@@ -10,6 +10,7 @@ export async function commentDrawerChecks({ proto, app, local, openPage, fail })
   proto(['add', 'drawerfx', '--title', 'Comment drawer', '--variants', 'A:Plain'])
   writeFileSync(join(app, 'src/protos/drawerfx/A.tsx'), 'export default function V() { return <main style={{position:"relative",height:"100%",padding:24}}><h1>Review this screen</h1><button data-shoot="reply-target">Preview target</button><button data-preview-footer style={{position:"absolute",bottom:8}}>Bottom control</button></main> }\n')
   await replyChecks({ proto, app, local, openPage, assert, wait })
+  await bubbleChecks({ app, local, openPage, assert, wait })
   for (const [lang, tree] of [['en', '0'], ['he', '1']]) {
     const page = await openPage(`${local}drawerfx/A?lang=${lang}&tree=${tree}&theme=dark`, { width: 390, height: 844, phone: true })
     try {
@@ -215,5 +216,82 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     assert(!await rect('[data-shoot=comment-answer-box] blockquote'), 'a sent quote must not carry over to the next reply')
     const inbox = proto(['inbox'], { stdout: true })
     assert(inbox.includes('Please adjust this') && inbox.includes('Preview target') && inbox.includes('> Codex'), 'the follow-up and its tag must reach the agent')
+    await tap('[data-shoot=thread-back]')
+    await wait(450)
+    // Both sides of the same conversation, first from the list, then inside
+    // a thread with an unsent draft. Touching a link or picture stays native.
+    const swipe = async (selector, dx, cancel = false) => {
+      const r = await rect(selector)
+      const x = r.left + r.width / 2, y = r.top + r.height / 2
+      await page.touch('touchStart', [[x, y]])
+      for (let i = 1; i <= 6; ++i) await page.touch('touchMove', [[x + dx * i / 6, y]])
+      await page.touch(cancel ? 'touchCancel' : 'touchEnd', [])
+      await wait(250)
+    }
+    const mine = '.pt-thread .pt-mine .pt-bubble'
+    const agent = '.pt-feed .pt-agent .pt-bubble'
+    await swipe(agent, 25)
+    await swipe(agent, -80, true)
+    assert(!await rect(editor), 'short and cancelled swipes must not open a thread')
+    await swipe(agent, 80)
+    assert(await untilPage(`document.activeElement?.matches('${editor}') && document.querySelector('.pt-composer blockquote')?.textContent.includes('הגדלתי את הרווח')`), 'swiping right must focus a quote of the agent')
+    await page.run("document.execCommand('insertText', false, 'Keep my draft')")
+    await swipe(mine, -80)
+    assert(await untilPage(`document.activeElement?.textContent === 'Keep my draft' && document.querySelector('.pt-composer blockquote')?.textContent.includes('אפשר לפתוח')`), 'swiping left must quote my message and preserve the draft')
+  } finally { page.close() }
+}
+
+// A saved, completed comment with a long tag, a link and a scrollable strip.
+// Sample the composited colors so translucent chips count against the bubble.
+async function bubbleChecks({ app, local, openPage, assert, wait }) {
+  const shots = Array.from({ length: 6 }, (_, i) => ({ name: 'Overview ' + i + '.png', pasted: true, src: 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=' }))
+  const item = {
+    id: 'rich', proto: 'drawerfx', variant: 'A', n: 1, at: Date.now(), sent: { batch: 'old', i: 1 },
+    body: ['ראו ', { tag: 0 }, ' ', { img: 0 }, ' (https://example.org/page?a=1).'], shots,
+    target: { whole: true, view: { size: 'desktop', w: 1440, h: 900 } },
+    tags: [{ protoRef: { proto: 'drawerfx', title: 'A long prototype name that must fit on a narrow phone', count: 1 } }],
+  }
+  const init = `localStorage.setItem('${commentsKey(app)}', ${JSON.stringify(JSON.stringify({ items: [item] }))})`
+  const page = await openPage(`${local}drawerfx/A?theme=light&lang=he`, { width: 320, height: 740, phone: true, init })
+  try {
+    await page.run("document.querySelector('[data-shoot=island-open][aria-expanded=false]')?.click()")
+    await wait(500)
+    await page.run("document.querySelector('[data-comment-drawer-handle]').click()")
+    await wait(500)
+    for (const theme of ['light', 'dark']) {
+      const result = await page.run(`(() => {
+        document.documentElement.classList.toggle('dark', '${theme}' === 'dark')
+        const bubble = document.querySelector('[data-comment=rich] .pt-bubble')
+        if (!bubble || bubble.scrollWidth > bubble.clientWidth + 1) return 'missing or overflowing bubble'
+        if (bubble.querySelector('a')?.href !== 'https://example.org/page?a=1') return 'incorrect URL'
+        const ctx = document.createElement('canvas').getContext('2d')
+        const luminance = color => {
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, 1, 1)
+          const [r,g,b] = [...ctx.getImageData(0,0,1,1).data].map(n => n / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)
+          return .05 + .2126 * r + .7152 * g + .0722 * b
+        }
+        const bg = getComputedStyle(bubble).backgroundColor
+        if (luminance(bg) !== luminance(getComputedStyle(bubble).getPropertyValue('--proto-primary'))) return 'wrong primary'
+        for (const selector of ['[data-view-chip]', '[data-comment-tag]', '[data-img]', 'a']) {
+          const el = bubble.querySelector(selector)
+          if (!el || el.scrollWidth > el.clientWidth + 1) return selector + ' missing or clipped'
+          const style = getComputedStyle(el)
+          luminance(bg)
+          const a = luminance(style.backgroundColor), b = luminance(style.color)
+          if (Math.max(a/b, b/a) < 4.5) return selector + ' has poor contrast'
+        }
+        return 'ok'
+      })()`)
+      assert(result === 'ok', theme + ' bubble: ' + result)
+    }
+    const strip = '[data-comment=rich] [data-shoot=comment-pictures]'
+    const box = await page.run(`document.querySelector('${strip}').getBoundingClientRect().toJSON()`)
+    const x = box.right - 12, y = box.bottom - 9
+    await page.touch('touchStart', [[x, y]])
+    for (let i = 1; i <= 8; ++i) await page.touch('touchMove', [[x - i * 14, y]])
+    await page.touch('touchEnd', [])
+    await wait(250)
+    assert(await page.run(`document.querySelector('${strip}').scrollLeft > 20 && !document.querySelector('.pt-thread')`), 'pictures must scroll without quoting')
   } finally { page.close() }
 }
