@@ -29,6 +29,7 @@ test('add ends with the direct link, and says to send it when the prototype is n
   const last = r => { ok(r); return r.stdout.trim().split('\n').slice(-2) }
   const [cue, link] = last(up('add', 'home', '--variants', 'A:One,B:Two', '--fonts'))
   assert.match(cue, /^SEND THIS LINK NOW\b.*send_to_user/)
+  assert.match(cue, /leave it out of your final answer/)
   assert.match(link, /^http:\/\/example\.test\/home\?c=\S+$/)
   const more = up('add', 'home', '--variants', 'C:Three')
   assert.equal(last(more)[1], link)

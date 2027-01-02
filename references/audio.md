@@ -13,7 +13,7 @@ proto up --name "Notifications" --lang en &&
 proto audio alerts /path/drop.wav /path/bell.mp3 --title "Notification sounds" --ask "Which is easier to hear?" --names '["Drop","Bell"]'
 ```
 
-Send the direct link immediately as for `proto add` and again first in the final answer. The files are copied into the project app and the variants are already built. Skip screen planning, extra directions, `proto done` and the visual design critic. Check the gallery with `proto shoot alerts` and an actual play button with `proto shoot alerts --click '[data-sound-card="alerts/A"] [data-audio-play]'`. Check the phone layout too. A screenshot alone cannot confirm audible output.
+Send the direct link immediately, as for `proto add` (SKILL.md, Setup step 5: once per turn). The files are copied into the project app and the variants are already built. Skip screen planning, extra directions, `proto done` and the visual design critic. Check the gallery with `proto shoot alerts` and an actual play button with `proto shoot alerts --click '[data-sound-card="alerts/A"] [data-audio-play]'`. Check the phone layout too. A screenshot alone cannot confirm audible output.
 
 Use `proto audio alerts /path/another.wav` to append another option. The existing choices keep their numbers. Use the usual `proto pick`, comments, recommendations and follow-ups. The gallery's play button and waveform stay on the page, the name opens the detail player, and the circle sends the pick. Use the original file for a requested implementation. Keep files local unless sharing is requested.
 

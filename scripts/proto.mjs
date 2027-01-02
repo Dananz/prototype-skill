@@ -932,7 +932,7 @@ function addFiles() {
   printRules(dir, Object.keys(added).length ? Object.keys(added).map(id => slug + '/' + id) : [slug])
   // Last, where a long chained output can't bury it: agents held the link back until the build was over.
   if (s.url) {
-    if (isNew) console.log('\nSEND THIS LINK NOW, before any other work, in a message the user sees mid-turn (T3 Code: send_to_user):')
+    if (isNew) console.log('\nSEND THIS LINK NOW, before any other work, in a message the user sees mid-turn (T3 Code: send_to_user). Once that tool delivers it, leave it out of your final answer:')
     console.log(linkFor(s.url, slug))
   }
   return slug
