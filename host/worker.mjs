@@ -4,7 +4,8 @@ import { namesOf, route } from './lib/routes.mjs'
 import { page, ogPage, ROBOTS, SHARE_CSP, siteRedirect } from './lib/pages.mjs'
 import { json, fail } from './lib/http.mjs'
 import { upgraded } from './lib/upgrade.mjs'
-import { approveSignin, authCallback, authStart, claimUrl, signinReady, startIn, ticketIn } from './lib/github.mjs'
+import { approveSignin, authCallback, authStart, claimUrl, googleReady, signinReady, startIn, ticketIn } from './lib/github.mjs'
+import { signInScript, withSignIn } from './lib/signin-sheet.mjs'
 import { commentInfo } from './lib/comment-info.mjs'
 import { ownerComments, viewerApi } from './lib/comments.mjs'
 import { claim, dropKey, metered, putClaimed, queueKey, reserveStore, room, today, usage } from './lib/budget.mjs'
@@ -420,6 +421,7 @@ async function share(req, env, url, r) {
     return viewerApi(req, env, url, row, r.path, false)
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } })
+  if (r.path === '/_in/signin.js') return new Response(signInScript(`${url.protocol}//${env.BASE}`), { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=300' } })
   const row = await getShare(env, r.shareId)
   if (r.path === '/_in/auth') return unavailable(row) || ticketIn(req, env, url, row)
   if (r.path === '/_in/start') return unavailable(row) || startIn(env, url, row)
@@ -437,7 +439,9 @@ async function share(req, env, url, r) {
   const pinned = url.searchParams.get('v') === String(row.version)
   // encodeBody: 'manual' is a Workers-only init option: the bytes are already gzip, so the runtime
   // must send them as they are with our content-encoding instead of compressing them again.
-  return new Response(bytes, {
+  // With a choice of provider, the page gets the host's sign-in drawer (not its frames: one design each).
+  const choice = googleReady(env) && !url.searchParams.has('frame')
+  return new Response(choice ? withSignIn(bytes) : bytes, {
     status: 200,
     encodeBody: 'manual',
     headers: {
