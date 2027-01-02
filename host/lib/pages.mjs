@@ -51,10 +51,16 @@ export const SHARE_CSP = [
   "frame-ancestors 'self'",
 ].join('; ')
 
-const STYLE = `:root{color-scheme:light dark;--bg:#fafaf9;--fg:#1c1917;--dim:#78716c}
-@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--fg:#f5f5f4;--dim:#a8a29e}}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
-main{padding:24px;max-width:28rem;text-align:center}h1{font-size:1.25rem;margin:0 0 .5rem}p{margin:0;color:var(--dim)}`
+/** Prototype's font on the host's own pages, from Google Fonts as a shared page may load it. */
+export const FONT = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400..700&amp;display=swap">'
+
+// The viewer's look (app/shell/viewer/ui.tsx): its dotted desk, and a card as its sign-in drawer.
+const STYLE = `:root{color-scheme:light dark;--bg:#f4f4f5;--dot:rgb(0 0 0/.08);--fg:#18181b;--dim:#71717a;--panel:#fff;--line:#e4e4e7;--fill:rgb(24 24 27/.05);--press:rgb(24 24 27/.09)}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--dot:rgb(255 255 255/.06);--fg:#f4f4f5;--dim:#a1a1aa;--panel:#18181b;--line:rgb(255 255 255/.1);--fill:rgb(255 255 255/.07);--press:rgb(255 255 255/.12)}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:16px;color:var(--fg);background:var(--bg) radial-gradient(circle,var(--dot) 1px,transparent 1.2px) 0 0/16px 16px;font:450 14px/1.45 'Google Sans',ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{width:100%;max-width:380px;padding:20px;border:1px solid var(--line);border-radius:24px;background:var(--panel);box-shadow:0 25px 50px -12px rgb(0 0 0/.15)}
+h1{font-size:17px;font-weight:600;line-height:1.4;margin:0 0 4px;text-wrap:balance;overflow-wrap:anywhere}p{margin:0;color:var(--dim)}`
 
 // Which page a response is, for siteRedirect: kept beside the response, never sent.
 const DRAWN = new WeakMap()
@@ -65,7 +71,7 @@ export function page(kind, { lang = 'en', title, login = '', card = '' } = {}) {
   const dir = lang === 'he' ? 'rtl' : 'ltr'
   const html = `<!doctype html><html lang="${lang === 'he' ? 'he' : 'en'}" dir="${dir}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>${esc(title || head)}</title><style>${STYLE}img{display:block;width:100%;height:auto;margin-block-start:1rem}</style></head>
+<title>${esc(title || head)}</title>${kind === 'isolation' ? '' : FONT}<style>${STYLE}img{display:block;width:100%;height:auto;margin-block-start:1rem}</style></head>
 <body><main><h1>${esc(head)}</h1><p>${esc(body)}</p>${card ? `<img src="${esc(card)}" alt="">` : ''}</main></body></html>`
   const headers = kind === 'isolation' ? { ...HEAD, 'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'" } : HEAD
   const res = new Response(html, { status: c.status, headers })
@@ -101,18 +107,19 @@ export function siteRedirect(req, env, res) {
 // The sign-in's last step (github.mjs confirmSignin): which device asked, as whom, and the code that
 // Mac shows, then Approve or Cancel. A plain form posted to the apex; the signed token rides in it.
 export function confirmPage({ device, login, words, form, action }) {
-  const btn = 'font:inherit;font-size:15px;padding:10px 18px;border-radius:10px;cursor:pointer'
   const html = `<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>Sign in on another device?</title><style>${STYLE}
-code{display:block;margin:1rem 0;font:600 1.75rem/1.2 ui-monospace,monospace;letter-spacing:.12em;color:var(--fg)}
-form{display:flex;gap:.75rem;justify-content:center;margin-top:1.25rem}</style></head>
+<title>Sign in on another device?</title>${FONT}<style>${STYLE}
+code{display:block;margin:16px 0;padding:12px;border-radius:18px;background:var(--fill);text-align:center;font:600 24px/1.2 'Google Sans',ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.12em;color:var(--fg)}
+form{display:flex;gap:8px}button{flex:1;height:48px;border:0;border-radius:18px;background:var(--fill);color:var(--fg);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+button:hover{background:var(--press)}button[value=approve]{background:var(--fg);color:var(--panel)}
+:focus-visible{outline:1.5px solid #0ea5e9;outline-offset:2px}</style></head>
 <body><main><h1>Sign in on another device as @${esc(login)}?</h1>
 <p>Approve only if you started this yourself on the device named "${esc(device)}" and it shows this same code. If someone sent you this link, cancel: approving lets them share under your GitHub name.</p>
 <code data-words>${esc(words)}</code>
 <form method="post" action="${esc(action)}"><input type="hidden" name="t" value="${esc(form)}">
-<button name="do" value="cancel" style="${btn};border:1px solid var(--dim);background:transparent;color:var(--fg)">Cancel</button>
-<button name="do" value="approve" style="${btn};border:0;background:var(--fg);color:var(--bg);font-weight:600">Approve</button></form>
+<button name="do" value="cancel">Cancel</button>
+<button name="do" value="approve">Approve</button></form>
 </main></body></html>`
   return new Response(html, { status: 200, headers: HEAD })
 }

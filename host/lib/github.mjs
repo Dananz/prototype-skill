@@ -48,6 +48,13 @@ function shareReturnOrigin(env, protocol, id) {
   return `${protocol}//${id}.${local ? names[0] : env.BASE}`
 }
 
+// A page's address with its sign-in drawer open (signin-sheet.mjs). why: '1', or 'failed' to say so.
+function askAgain(origin, back, why) {
+  const to = new URL(back, origin)
+  to.searchParams.set('signin', why)
+  return to.href
+}
+
 /**
  * GET <share origin>/_in/start?back=<path>: where old and new viewers start sign-in. It sets a nonce cookie
  * on the share's origin and sends the browser to the apex with the nonce, which rides in the signed
@@ -59,10 +66,8 @@ export function startIn(env, url, share) {
   const provider = url.searchParams.get('provider')
   const back = safeBack(url.origin, '/', url.searchParams.get('back'))
   if (!provider && googleReady(env)) {
-    // No provider chosen: back to the page, whose own drawer asks (signin-sheet.mjs).
-    const to = new URL(back, url.origin)
-    to.searchParams.set('signin', '1')
-    return redirect(to.href)
+    // No provider chosen: back to the page, whose own drawer asks.
+    return redirect(askAgain(url.origin, back, '1'))
   }
   if (provider && provider !== 'github' && !(provider === 'google' && googleReady(env))) return page('signin', { lang: share.lang })
   const nonce = random(16)
@@ -195,6 +200,8 @@ export async function authCallback(req, env, url) {
   if (!claim && !signin && !me) {
     const origin = shareReturnOrigin(env, url.protocol, st.share)
     if (!origin || st.origin !== origin || st.root !== '/' || safeBack(origin, '/', st.back) !== st.back) return bad()
+    // From here a failure goes back to the page, whose drawer says so and asks again.
+    if (googleReady(env)) bad = () => redirect(askAgain(origin, st.back, 'failed'), [clear])
   }
   // prtype.dev/me: declined or failed, back to its signed-out page, which offers the sign-in again.
   if (me) bad = () => redirect(`${url.origin}/me?failed=1`, [clear])
@@ -399,8 +406,8 @@ async function signedIn(env, code, user, admitted, now, clear) {
  * browser holding the ticket's nonce cookie, and only once.
  */
 export async function ticketIn(req, env, url, share) {
-  const bad = page('signin', { lang: share.lang })
-  if (url.origin !== shareReturnOrigin(env, url.protocol, share.id) || !env.VIEWER_KEY) return bad
+  if (url.origin !== shareReturnOrigin(env, url.protocol, share.id) || !env.VIEWER_KEY) return page('signin', { lang: share.lang })
+  const bad = googleReady(env) ? redirect(askAgain(url.origin, '/', 'failed')) : page('signin', { lang: share.lang })
   const t = await verify(env.VIEWER_KEY, 'ticket', url.searchParams.get('t'))
   if (!t || t.share !== share.id || !Number.isSafeInteger(t.gh) || typeof t.nn !== 'string') return bad
   const nc = nonceCookie(url, share.id, false)

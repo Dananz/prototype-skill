@@ -3,7 +3,7 @@
 // this session: changed since shared, Update link, Remove). A dialog on a wide screen, Base UI's
 // Drawer on a phone, like the shell's other sheets.
 //
-// Phase 1 has one open link per share, and commenting needs a GitHub sign-in on the link; passwords,
+// Phase 1 has one open link per share, and commenting needs a sign-in on the link; passwords,
 // people and expiry come in a later phase, as rows under "Who can open it".
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
@@ -287,7 +287,7 @@ export function Made({ link, title, message, review, on }: { link: string; title
         <span className="rounded-xl bg-white p-1.5 ring-1 ring-black/[.08] dark:ring-white/10"><canvas ref={qr} data-link-qr aria-label={t('QR code of the link')} role="img" className="block" /></span>
         <p className={`${SMALL} max-w-64`}>
           {message && <span data-link-made-message className="mb-1 block">{t('Viewers see your message first:')} <q dir="auto" className="text-zinc-800 dark:text-zinc-200">{message}</q></span>}
-          {t('Anyone with the link can view it. To comment, they sign in with GitHub; their comments come back to this page.')}
+          {t('Anyone with the link can view it. To comment, they sign in; their comments come back to this page.')}
           {showsCode(review) && <span data-link-made-code className="mt-1 block">{t('They can also read its code.')}</span>}
         </p>
       </div>
@@ -378,14 +378,13 @@ function Waiting({ owner }: { owner: Owner }) {
   )
 }
 
-/** Signed out of the share host: why a link needs GitHub, and the way to sign in (or, signed in, why it waits). */
+/** Signed out of the share host: why a link needs GitHub, and the way to sign in, drawn as the viewer's own drawer (host/lib/signin-sheet.mjs); or, signed in, why it waits. */
 export function Gate({ signin = true, owner }: { signin?: boolean; owner?: Owner }) {
   const s = useSignIn()
   const waiting = s.phase === 'wait'
   if (owner && mustWait(owner)) return <Waiting owner={owner} />
   return (
     <div data-link-gate className="space-y-4 px-1 py-1">
-      <span className="grid size-10 place-items-center rounded-xl bg-zinc-900/[.05] dark:bg-white/[.07]"><Icon name="github-fill" className="size-[22px]" /></span>
       <div>
         <p className="text-[15px] font-semibold">{t('Sign in to share')}</p>
         <p className={`mt-1 leading-5 ${SMALL}`}>{t('Links go out under your GitHub name, so viewers know who sent them, and only you can update or remove them.')}</p>
@@ -393,13 +392,13 @@ export function Gate({ signin = true, owner }: { signin?: boolean; owner?: Owner
       {signin ? (
         <>
           <button type="button" data-link-signin disabled={waiting} onClick={() => void s.go()}
-            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 text-[13px] font-semibold text-white hover:bg-zinc-700 disabled:opacity-70 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200">
+            className="inline-flex h-10 w-full items-center justify-center gap-2.5 rounded-xl bg-zinc-900/[.05] px-4 text-[13px] font-medium transition-colors hover:bg-zinc-900/[.09] disabled:opacity-70 max-sm:h-12 max-sm:rounded-[18px] max-sm:text-[15px] motion-reduce:transition-none dark:bg-white/[.07] dark:hover:bg-white/[.12]">
             {waiting ? <Spinner /> : <Icon name="github-fill" className="size-[18px]" />}{waiting ? t('Waiting for GitHub…') : t('Sign in with GitHub')}
           </button>
           {waiting && s.words && (
             <div data-link-signin-words className="rounded-xl bg-zinc-900/[.04] px-3 py-2.5 dark:bg-white/[.06]">
               <p className={`leading-5 ${SMALL}`}>{t('Approve on the sign-in page only if it shows this code:')}</p>
-              <p dir="ltr" className="mt-1 font-mono text-[17px] font-semibold tracking-[.12em]">{s.words}</p>
+              <p dir="ltr" className="mt-1 text-[17px] font-semibold tracking-[.12em]">{s.words}</p>
             </div>
           )}
           {waiting && s.url && (
@@ -774,7 +773,7 @@ function Sheet(p: LinkProps & { hold: (on: boolean) => void; phone: boolean; Tit
         <h3 className={SECTION}>{t('Who can open it')}</h3>
         <div className="flex items-start gap-3 rounded-xl bg-zinc-900/[.03] px-3 py-2.5 dark:bg-white/[.04]">
           <Icon name="link-simple" className="mt-0.5 size-4 text-zinc-500" />
-          <span className="min-w-0"><span className="block text-[13px] font-medium">{t('Anyone with the link')}</span><span className={`mt-0.5 block ${SMALL}`}>{t('They can view without signing in. To comment, they sign in with GitHub.')}</span></span>
+          <span className="min-w-0"><span className="block text-[13px] font-medium">{t('Anyone with the link')}</span><span className={`mt-0.5 block ${SMALL}`}>{t('They can view without signing in. To comment, they sign in.')}</span></span>
         </div>
       </section>
       <section>
