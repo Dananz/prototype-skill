@@ -720,15 +720,19 @@ function OptionsFooter({ spot, facet, big }: { spot: Spot; facet: Facet; big?: b
       <div id={noteId} data-option-more-box="" className={row(composing)} inert={!composing}>
         <div className="min-h-0 overflow-clip">
           <div className="flex flex-col gap-1.5 pt-0.5">
-            <textarea ref={box} data-option-more-note="" rows={2} value={note ?? ''} dir="auto" maxLength={1000} aria-label={prompt} placeholder={prompt}
-              onChange={e => setNote(e.target.value)}
-              onKeyDown={e => {
-                e.stopPropagation()
-                if (e.nativeEvent.isComposing) return
-                if (e.key === 'Escape') { e.preventDefault(); cancel() }
-                else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
-              }}
-              className={`w-full resize-none rounded-xl bg-zinc-900/[.05] px-3 py-2 text-zinc-900 outline-none placeholder:text-zinc-400 focus-visible:shadow-[inset_0_0_0_1.5px_var(--proto-focus)] dark:bg-white/[.07] dark:text-zinc-100 dark:placeholder:text-zinc-500 ${big ? 'text-[16px]' : 'text-[12px]'}`} />
+            {/* WebKit can paint a native RTL placeholder past the edge of the focused textarea. */}
+            <div className={`relative ${big ? 'text-[16px]' : 'text-[12px]'}`}>
+              <textarea ref={box} data-option-more-note="" rows={2} value={note ?? ''} dir={rtl && !note ? 'rtl' : 'auto'} maxLength={1000} aria-label={prompt}
+                onChange={e => setNote(e.target.value)}
+                onKeyDown={e => {
+                  e.stopPropagation()
+                  if (e.nativeEvent.isComposing) return
+                  if (e.key === 'Escape') { e.preventDefault(); cancel() }
+                  else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+                }}
+                className="block w-full resize-none rounded-xl bg-zinc-900/[.05] px-3 py-2 text-zinc-900 outline-none focus-visible:shadow-[inset_0_0_0_1.5px_var(--proto-focus)] dark:bg-white/[.07] dark:text-zinc-100" />
+              {!note && <span data-option-more-hint="" aria-hidden="true" className="pointer-events-none absolute inset-0 text-balance px-3 py-2 text-zinc-500 dark:text-zinc-400">{prompt}</span>}
+            </div>
             <div className="flex items-center justify-end gap-1">
               <button type="button" data-option-more-cancel="" onClick={cancel} className={`rounded-full px-3 font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10 ${h}`}>{t('Cancel')}</button>
               <button type="button" data-option-more-send="" disabled={sending} onClick={send} className={`${PRIMARY} flex items-center gap-1.5 rounded-full px-3.5 font-semibold disabled:opacity-40 ${h}`}>

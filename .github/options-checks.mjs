@@ -68,6 +68,18 @@ export default function Variant() {
   const dots = `[...document.querySelectorAll('[data-option-dot]')].map(d => d.dataset.optionDot).sort().join('|')`
   const click = async (page, sel) => { const b = await box(page, sel); assert(b, `nothing to click at ${sel}`); await page.hover(b.cx, b.cy); await page.press(b.cx, b.cy) }
 
+  const checkHint = async page => {
+    assert(await page.run(`(() => {
+      const field = document.activeElement, hint = document.querySelector('[data-option-more-hint]')
+      if (!hint || hint.textContent !== field.getAttribute('aria-label')) return false
+      const box = field.getBoundingClientRect(), range = document.createRange()
+      range.selectNodeContents(hint)
+      const text = range.getBoundingClientRect()
+      return text.width > 0 && text.left >= box.left + 10 && text.right <= box.right - 10 &&
+        text.top >= box.top && text.bottom <= box.bottom
+    })()`), 'the More options hint is missing or clipped')
+  }
+
   // A layout can replace its own marker. Switching the simulated state can hide it too.
   writeFileSync(join(app, 'src/protos/options-check', 'C.tsx'), `
 import { useState } from 'react'
@@ -331,7 +343,9 @@ export default function Conditional() {
     await until(page, `document.querySelector('[data-option-more-box]').offsetHeight === 0`, 'the footer did not finish collapsing the text box')
     await page.enter()
     await until(page, `document.activeElement?.matches?.('[data-options-pop] [data-option-more-note]') && document.querySelector('[data-option-more-box]').getAnimations().length === 0`, 'More options did not finish opening the text box with the keyboard')
+    await checkHint(page)
     await page.run(`(() => { const a = document.querySelector('[data-option-more-note]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(a, 'rounder, softer'); a.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    assert(await page.run(`!document.querySelector('[data-option-more-hint]')`), 'the More options hint overlaps the note')
     await click(page, '[data-options-pop] [data-option-more-send]')
     await until(page, `!!document.querySelector('[data-options-pop] [data-option-asking="more"]') && !!document.querySelector('[data-option-more-box][inert]')`, 'More options does not wait for the agent')
     let more
@@ -454,6 +468,7 @@ export default function Conditional() {
     })()`)
     await tap('[data-option-more]')
     await until(phone, `document.activeElement?.matches?.('${sheet} [data-option-more-note]') && document.querySelector('[data-option-more-box]').getAnimations().length === 0`, 'the phone text box did not open and receive focus')
+    await checkHint(phone)
     const expanded = await box(phone, sheet)
     assert(expanded.h > closed.h && Math.abs(expanded.y + expanded.h - closed.y - closed.h) < 1, 'the phone sheet did not grow up from its bottom edge')
     assert(await phone.run(`window.noteTransitions.includes('grid-template-rows') && window.noteTransitions.includes('opacity') && !!document.querySelector('[data-option-more]').closest('[inert]')`), 'the text box did not expand and fade in while replacing the buttons')
