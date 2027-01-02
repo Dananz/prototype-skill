@@ -9,7 +9,7 @@
 // through this one owner, in that order of precedence: drawing, then the original, then the pointed
 // option, then the choice. While anything is shown for now, a tweak's choice is kept here and put back
 // after, so nothing reads a value shown for now as the choice.
-import { copy } from './copy'
+import { copy, type CopyLine } from './copy'
 import { notify, shared } from './shared'
 import { t } from './i18n'
 import { tweaks, type Tweak } from './tweaks'
@@ -49,6 +49,33 @@ function tweakFacet(tw: Tweak, inspector = false): Facet | null {
   return { key: `tweak:${tw.id}`, id: tw.id, from: 'tweak', kind: tw.kind, settled: tw.settled, label: tw.label, options, today: options.findIndex(o => same(o.value, tw.defaultValue)) }
 }
 
+function copyFacet(line: CopyLine): Facet {
+  return { key: `copy:${line.id}`, id: line.id, from: 'copy', kind: 'words', label: line.label,
+    settled: line.settled, options: line.options.map(value => ({ name: value, value })), today: 0 }
+}
+
+// Keep existing control ids in the inspector. Escape a literal namespace prefix so even
+// a tweak named "copy:title" is distinct from a line named "title".
+const tweakId = (id: string) => /^(copy|tweak):/.test(id) ? `tweak:${id}` : id
+export const inspectorId = (f: Facet) => f.from === 'copy' ? f.key : tweakId(f.id)
+
+/** Copy lines use the same select UI without registering a second design control or
+ *  putting wording into the tweak values captured for comment replay. */
+export function inspectorFields(host: Element | null): Tweak[] {
+  if (!host) return []
+  const fields = tweaks.of(host).map(t => tweakId(t.id) === t.id ? t : { ...t, id: tweakId(t.id) })
+  for (const line of copy.of(host)) {
+    if (line.options.length < 2) continue
+    const choice = copy.choiceOf(host, line.id)
+    fields.push({
+      kind: 'select', id: `copy:${line.id}`, label: line.label, defaultValue: line.options[0],
+      value: choice?.text ?? line.options[0], options: choice?.own ? [...line.options, choice.text] : line.options,
+      set: text => copy.choose(host, line.id, { text, own: true }),
+    })
+  }
+  return fields
+}
+
 /** The ids an element carries: its line of copy, then its tweaks. */
 export function idsOf(el: HTMLElement) {
   return [...(el.dataset.copy ? [`copy:${el.dataset.copy}`] : []), ...(el.dataset.tweak ?? '').split(/\s+/).filter(Boolean).map(id => `tweak:${id}`)]
@@ -64,7 +91,7 @@ export function spotsOf(host: Element | null | undefined): Spot[] {
     if (facets.has(k)) return facets.get(k)!
     const id = k.slice(k.indexOf(':') + 1)
     let f: Facet | null = null
-    if (k.startsWith('copy:')) { const l = lines.get(id); f = l && l.options.length > 1 ? { key: k, id, from: 'copy', kind: 'words', label: l.label, options: l.options.map(o => ({ name: o, value: o })), today: 0 } : null }
+    if (k.startsWith('copy:')) { const l = lines.get(id); f = l && l.options.length > 1 ? copyFacet(l) : null }
     else { const x = tw.get(id); f = x ? tweakFacet(x) : null }
     facets.set(k, f)
     return f
@@ -99,6 +126,13 @@ const markedTweaks = new WeakMap<Element, Set<string>>()
 export function choiceSpotsOf(host: Element, inspector = false): Spot[] {
   const spots = spotsOf(host)
   const fields = tweaks.of(host)
+  // A line can still be changed in Tweaks while its element is on another screen.
+  const visibleLines = new Set(spots.flatMap(sp => sp.facets.filter(f => f.from === 'copy').map(f => f.id)))
+  for (const line of copy.of(host)) {
+    if (line.options.length < 2 || visibleLines.has(line.id)) continue
+    const f = copyFacet(line)
+    spots.push({ key: f.key, label: f.label, facets: [f], els: [] })
+  }
   if (!fields.length) return spots
   let known = markedTweaks.get(host)
   if (!known) markedTweaks.set(host, known = new Set())

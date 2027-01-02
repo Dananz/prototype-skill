@@ -471,7 +471,11 @@ export default function Conditional() {
     await checkHint(phone)
     const expanded = await box(phone, sheet)
     assert(expanded.h > closed.h && Math.abs(expanded.y + expanded.h - closed.y - closed.h) < 1, 'the phone sheet did not grow up from its bottom edge')
-    assert(await phone.run(`window.noteTransitions.includes('grid-template-rows') && window.noteTransitions.includes('opacity') && !!document.querySelector('[data-option-more]').closest('[inert]')`), 'the text box did not expand and fade in while replacing the buttons')
+    assert(await phone.run(`!!document.querySelector('[data-option-more]').closest('[inert]') && (
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? window.noteTransitions.length === 0
+        : window.noteTransitions.includes('grid-template-rows') && window.noteTransitions.includes('opacity')
+    )`), 'the text box did not replace the buttons with the expected motion preference')
     await tap('[data-option-more-cancel]')
     await until(phone, `document.activeElement?.matches?.('${sheet} [data-option-more]') && document.querySelector('[data-option-more-box]').offsetHeight === 0`, 'Cancel did not restore the phone buttons')
     const t2 = await box(phone, '[data-options-sheet] [data-option-tile="2"]')
@@ -525,6 +529,60 @@ export default function Conditional() {
     await tap('[data-option-facet-prev]')
     await until(phone, `document.querySelector('${sheet} [data-option-facet-stepper]')?.textContent.includes('1 מתוך 2')`, 'the phone previous button did not return to the first property')
   } finally { phone.close() }
+  // A copy-only design has no useTweaks controls. The line still belongs in Tweaks,
+  // including after the agent makes the chosen words the default in a new tab.
+  proto(['add', 'wording', '--title', 'Wording', '--variants', 'A:Words'])
+  writeFileSync(join(app, 'src/protos/wording/A.tsx'), `
+import { useCopy } from '../../copy'
+export default function Words() {
+  const text = useCopy([
+    { id: 'title', label: 'Title', options: ['News', 'Updates', 'Activity'] },
+    { id: 'done', label: 'Action', options: ['Start', 'Go'], settled: true },
+  ])
+  return <main data-round="off" className="p-12"><h1 data-copy="title">{text.title}</h1>
+    <button className="mt-8" data-copy="done">{text.done}</button></main>
+}`)
+  await registered('wording/A')
+  for (const mobile of [false, true]) {
+    const words = await openPage(`${local}wording/A`, mobile ? { phone: true, width: 390, height: 844 } : {})
+    try {
+      const dot = '[data-option-dot="copy:title"]'
+      const panel = mobile ? '[data-options-sheet]' : '[data-options-pop]'
+      const inspector = mobile ? '[data-tweaks-drawer]' : '[data-tweaks-pop]:not([hidden])'
+      const eye = `${inspector} [data-tweak-marker="copy:title"]`
+      const title = `window.__protoDesign()?.querySelector('[data-copy=title]')?.textContent`
+      await until(words, `${dots} === 'copy:title'`, 'a settled line should stay quiet and a new one should be marked')
+      await click(words, dot)
+      await until(words, `!!document.querySelector('${panel} [data-option-tile="1"]:enabled')`, 'no wording tiles')
+      await wait(350)
+      await click(words, `${panel} [data-option-tile="1"]`)
+      await until(words, `${title} === 'Updates' && !document.querySelector('${dot}')`, 'the words changed but their dot stayed')
+      if (mobile) await click(words, '[data-options-keep]')
+      else await words.key('Escape')
+      await until(words, `!document.querySelector('${panel}')`, 'wording panel remained open')
+      await words.run('location.reload()')
+      await until(words, `${title} === 'Updates' && !!document.querySelector('[data-shoot=tweaks]') && !document.querySelector('${dot}')`, 'reloading lost the pick or its review')
+      await click(words, mobile ? '[data-act=tweaks]' : '[data-bar] [data-act="open:tweaks"]')
+      await until(words, `!!document.querySelector('${eye}') && !!document.querySelector('${inspector} [data-tweak-marker="copy:done"]')`, 'copy-only eyes missing')
+      await wait(450)
+      await click(words, eye)
+      await until(words, `!!document.querySelector('${dot}')`, 'the eye did not restore a wording dot')
+      await click(words, `${inspector} [data-tweak-option="Activity"]`)
+      await until(words, `${title} === 'Activity' && !document.querySelector('${dot}') && document.querySelector('${inspector} [data-tweak-option="Activity"]')?.getAttribute('aria-pressed') === 'true'`, 'a second choice did not refresh Tweaks or hide the restored dot')
+      await click(words, `${inspector} [data-tweak-reset="copy:title"]`)
+      await until(words, `${title} === 'News' && !document.querySelector('${dot}')`, 'reset did not restore the original words quietly')
+      if (!mobile) {
+        await click(words, `${inspector} [data-tweak-option="Go"]`)
+        const send = `${inspector} [data-tweak-send="copy:done"]`
+        await until(words, `!!document.querySelector('${send}:enabled')`, 'no way to send a settled line from Tweaks')
+        await click(words, send)
+        await until(words, `!!document.querySelector('${send}:disabled') && !document.querySelector('[data-option-dot="copy:done"]')`, 'sending a line restored its dot')
+        const inbox = proto(['inbox'], { stdout: true })
+        assert(inbox.includes('Action (done): “Go”, option 2 of 2') && inbox.includes('action: copy'), 'Tweaks sent the wording as a design value')
+      }
+    } finally { words.close() }
+  }
+
   proto(['add', 'quiet-chart', '--title', 'Chart', '--variants', 'A:Scrollable'])
   const chartPath = join(app, 'src/protos/quiet-chart', 'A.tsx')
   const chartDesign = `

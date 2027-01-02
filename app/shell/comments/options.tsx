@@ -15,7 +15,7 @@ import { Drawer } from '@base-ui/react/drawer'
 import { rtl, t, tn } from '../i18n'
 import { copy } from '../copy'
 import { tweaks, type Tweak } from '../tweaks'
-import { options, spotsOf, choiceSpotsOf, chosen, isChanged, nameOf, choiceOf, idsOf, MARKED, type Facet, type Spot } from '../options'
+import { options, spotsOf, choiceSpotsOf, inspectorId, chosen, isChanged, nameOf, choiceOf, idsOf, MARKED, type Facet, type Spot } from '../options'
 import { listen } from '../quiet'
 import { dismissPreviewDrawer, revealDrawerTarget } from '../preview-drawers'
 import { useAgentName, useCtx, type Host } from './ctx'
@@ -126,14 +126,15 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
       const markers = new Map<string, boolean>()
       for (const spot of act.spots()) {
         const shown = act.visible(spot, quiet)
-        for (const facet of spot.facets) if (facet.from === 'tweak') {
-          markers.set(facet.id, shown || markers.get(facet.id) === true)
+        for (const facet of spot.facets) {
+          const id = inspectorId(facet)
+          markers.set(id, shown || markers.get(id) === true)
         }
       }
       return markers
     },
     setTweakMarker(id: string, shown: boolean) {
-      const spots = act.spots().filter(sp => sp.facets.some(f => f.from === 'tweak' && f.id === id))
+      const spots = act.spots().filter(sp => sp.facets.some(f => inspectorId(f) === id))
       if (!spots.length) return
       if (!shown && spots.some(sp => sp.key === get().open)) act.close()
       os.keep(r => {
@@ -142,11 +143,21 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
         return { ...r, markers }
       })
     },
-    review(spot: Spot) {
-      if (!spot.facets.some(f => f.from === 'tweak')) return
+    review(spot: Spot, pickedWords = false) {
       const signature = alternativesOf(spot)
-      if (get().rec.reviewed?.[spot.key] !== signature) {
-        os.keep(r => ({ ...r, reviewed: { ...r.reviewed, [spot.key]: signature } }))
+      const r = get().rec
+      const hideAgain = pickedWords && act.markerOverride(spot) === true
+      if (!hideAgain && r.reviewed?.[spot.key] === signature && !r.fresh.includes(spot.key)) return
+      os.keep(r => {
+        const markers = { ...r.markers }
+        if (hideAgain) delete markers[spot.key]
+        return { ...r, markers, fresh: r.fresh.filter(k => k !== spot.key), reviewed: { ...r.reviewed, [spot.key]: signature } }
+      })
+    },
+    reviewCopy(st: Element, id: string) {
+      if (st !== stage()) return
+      for (const spot of act.spots()) {
+        if (spot.facets.some(f => f.from === 'copy' && f.id === id)) act.review(spot, true)
       }
     },
     /** Close a phone's sheet with the current choices for that area. */
@@ -198,7 +209,8 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
       return choiceSpotsOf(st, inspector).flatMap(spot => spot.facets.filter(f => isChanged(st, f)).map(facet => {
         const last = phase !== 'idle' ? sent?.items.find(i => i.facet === facet.key) : undefined
         const was = last?.choice ?? prior?.[facet.key]
-        return { spot, facet, sent: was === nameOf(st, facet) }
+        const sentAs = facet.from === 'copy' ? copy.sentOf(get().route)?.texts[facet.id] ?? was : was
+        return { spot, facet, sent: sentAs === nameOf(st, facet) }
       }))
     },
     pending() { return act.changes().filter(c => !c.sent) },
@@ -216,7 +228,7 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
       // Re-read on click. A repaint, a preview or another control must never change the
       // value the reviewer agreed to send. One field can have more than one spot.
       const list = only ? act.changes(true).filter(({ facet, sent }) =>
-        !sent && facet.from === 'tweak' && facet.id === only.id && choiceOf(st, facet) === only.value
+        !sent && inspectorId(facet) === only.id && choiceOf(st, facet) === only.value
       ).slice(0, 1) : act.pending()
       if (!list.length) return
       const items: SentItem[] = []
@@ -226,7 +238,7 @@ export function createOptionsActions(os: OptStore, host: Host, comments: Store) 
         items.push({ key: spot.key, facet: f.key, label: spot.facets.length < 2 || f.label.toLowerCase().startsWith(spot.label.toLowerCase()) ? (spot.facets.length < 2 ? spot.label : f.label) : `${spot.label}, ${f.kind === 'words' ? 'words' : f.label}`, choice: name, from: f.options[f.today]?.name ?? '', target, action: f.from === 'copy' ? 'copy' : 'option' })
         if (f.from === 'copy') {
           words[f.id] = name
-          const which = i === 0 ? `back to today's words (option 1 of ${n})` : `option ${i + 1} of ${n}`
+          const which = i < 0 ? 'my own words' : i === 0 ? `back to today's words (option 1 of ${n})` : `option ${i + 1} of ${n}`
           return { text: `${f.label} (${f.id}): “${name}”, ${which}`, action: 'copy' as const, ...(target ? { target } : {}) }
         }
         const v = choiceOf(st, f)
@@ -642,7 +654,8 @@ export function OptionsBody({ spot, big }: { spot: Spot; big?: boolean }) {
   const pick = (i: number) => () => {
     options.choose(st, f, i)
     options.preview(st, null)
-    optAct.review(spot)
+    if (f.from === 'copy') optAct.reviewCopy(st, f.id)
+    else optAct.review(spot)
   }
   const k = fitOf(pics, big ? 84 : 70, big ? 68 : 58)
   const tiles = f.options.map((_, i) => (
@@ -1126,7 +1139,11 @@ function Dot({ spot, at, open, hover, fresh, phone, onHover }: { spot: Spot; at:
   const comparing = options.comparing() === st
   const hit = phone ? 34 : 22
   const big = open || hover
-  const step = (by: number) => { const f = spot.facets.find(x => x.kind !== 'words') ?? spot.facets[0]; options.step(st, f, by) }
+  const step = (by: number) => {
+    const f = spot.facets.find(x => x.kind !== 'words') ?? spot.facets[0]
+    options.step(st, f, by)
+    if (f.from === 'copy') optAct.reviewCopy(st, f.id)
+  }
   return (
     <button type="button" data-option-dot={spot.key} aria-expanded={open} aria-haspopup="dialog"
       aria-label={changed ? tn(spot.facets.reduce((n, f) => n + f.options.length, 0), '{label}: {n} option, changed', '{label}: {n} options, changed', { label: spot.label }) : tn(spot.facets.reduce((n, f) => n + f.options.length, 0), '{label}: {n} option', '{label}: {n} options', { label: spot.label })}

@@ -31,10 +31,10 @@ export function createComments(host: Host, sessionId: string) {
   const act = createActions(store, host)
   // The copy picker and commenting both act on the design, so only one of them is on at a time.
   const copyStore = createCopyStore()
-  const copyAct = createCopyActions(copyStore, host, store, () => act.stop())
   // Options in place (options.tsx): the dots on the design, their panel, and the changes in the island.
   const optStore = createOptionsStore(sessionId)
   const optAct = createOptionsActions(optStore, host, store)
+  const copyAct = createCopyActions(copyStore, host, store, () => act.stop(), optAct.reviewCopy)
   // A round of decisions (round.tsx) walks the same options one by one.
   const roundAct = createRoundActions(optStore, optAct, () => store.get().mode.kind === 'idle' && !copyStore.get().on)
   // Sketch mode (sketch/) acts on the design too: it turns commenting and the copy picker off, and they turn it off.

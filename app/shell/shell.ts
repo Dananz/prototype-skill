@@ -23,6 +23,7 @@ import { hints, fillField, type Hint } from './hints'
 import { tweaks, isChanged, differsFromDefault, type Tweak } from './tweaks'
 import { createTweakControls, createTweaksDrawer, stepOption, stepped } from './tweaks-ui'
 import { copy } from './copy'
+import { inspectorFields, inspectorId } from './options'
 import { createSheet, createMenuSheet, createStatesSheet, createTrySheet, createPanelSheet } from './sheet'
 import { createSpotlight, showable, showIcon, whereIs } from './spotlight'
 import { describe as describeComment } from './comments/dom'
@@ -3262,14 +3263,22 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   // and motion come in effects, a moment after it mounts): the stage's copy has declared the same.
   const countHost = () => { const t = toolHost(); return t && (hints.of(t).length || copy.of(t).length || motion.of(t) || tweaks.of(t).length) ? t : hintHost() ?? t }
   const hintList = () => framed || catalogId() || q.get('hints') === '0' ? [] : hints.of(countHost())
-  const tweakList = () => framed || q.get('hints') === '0' || !hintHost() ? [] : tweaks.of(toolHost())
+  const tweakList = () => framed || q.get('hints') === '0' || !hintHost() ? [] : inspectorFields(toolHost())
+  const changeField = (host: Element, id: string, value: string | boolean) => {
+    if (!id.startsWith('copy:')) return tweaks.change(host, id.replace(/^tweak:/, ''), value)
+    const line = inspectorFields(host).find(f => f.id === id)
+    if (line?.kind !== 'select' || typeof value !== 'string' || !line.options.includes(value)) return false
+    comments.options.reviewCopy(host, id.slice(5))
+    line.set(value)
+    return true
+  }
   let tweaksOpen = false, tweaksUp = false, tweakActive = ''
   // While the tweaks are open, the arrows step a select's options instead of the variants: the
   // one used last, else the first with previous and next, else the first.
   const stepTweak = (by: number) => {
     const host = toolHost(), fields = tweakList().filter(f => f.kind === 'select' && f.options.length > 1)
     const field = fields.find(f => f.id === tweakActive) ?? fields.find(stepped) ?? fields[0]
-    return !!host && field?.kind === 'select' && tweaks.change(host, field.id, stepOption(field, by))
+    return !!host && field?.kind === 'select' && changeField(host, field.id, stepOption(field, by))
   }
   const tweaksBtn = () => !tweakList().length || st.focus ? '' : `<button data-act="open:tweaks" data-shoot="tweaks" aria-label="${t('Tweaks')}" aria-haspopup="dialog" aria-expanded="${st.open === 'tweaks'}" class="${IB} relative hidden sm:inline-flex ${st.open === 'tweaks' ? ON : ''}">${ic('tweaks')}<span class="hidden xl:inline">${t('Tweaks')}</span>${tweakList().some(isChanged) ? `<span class="absolute -end-0.5 -top-0.5 grid min-w-3.5 place-items-center rounded-full bg-sky-500 px-1 text-[9px] font-semibold text-white">${tweakList().filter(isChanged).length}</span>` : tweaksDot}</button>`
   const valueOf = (h: Extract<Hint, { kind: 'value' }>) => { try { return String(typeof h.value === 'function' ? h.value() : h.value) } catch { return '' } }
@@ -3883,8 +3892,11 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     if (!c.lines || st.focus) return ''
     return `<button data-act="copymode" data-shoot="copy-mode" aria-pressed="${c.on}" aria-label="${t('Copy options')}" title="${copySay(c)}" class="relative hidden h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg text-xs font-medium sm:inline-flex ${c.on ? 'bg-proto-primary px-2.5 text-proto-primary-fg hover:bg-proto-primary-hover' : 'text-zinc-600 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white'}">${ic('text')}${c.on ? '<kbd class="rounded bg-white/20 px-1 font-sans text-[11px]">Esc</kbd>' : ''}${copyCount(c, 'ring-white dark:ring-zinc-950')}</button>`
   }
-  const copyKeyOf = () => JSON.stringify(copyCounts())
-  // A preview changes the words on every pointer move; the chrome only shows the counts.
+  // Ignore transient previews, but repaint Tweaks when moving between two non-default words.
+  const copyKeyOf = () => {
+    const host = copyHost()
+    return JSON.stringify([copyCounts(), copy.of(host), copy.changed(host).map(c => [c.line.id, c.choice.text])])
+  }
   const repaintCopy = () => { const k = copyKeyOf(); if (k !== copyKey) { copyKey = k; render() } }
   copy.subscribe(repaintCopy)
   comments.copy.store.subscribe(repaintCopy)
@@ -4390,14 +4402,20 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
       },
       delivery: active ? {
         agent: agentName(session.agent), busy: sending, error,
-        sent: new Map(option.changes(true).filter(c => c.facet.from === 'tweak').map(c => [c.facet.id, c.sent] as const)),
+        sent: new Map(option.changes(true).map(c => [inspectorId(c.facet), c.sent] as const)),
         send: (field: Tweak) => {
           if (host === toolHost() && host === option.store.get().stage) void option.send(field)
         },
       } : undefined,
       fields,
-      onChange: (id: string, value: string | boolean) => { if (host && host === toolHost()) tweaks.change(host, id, value) },
-      onReset: (id?: string) => { if (host && host === toolHost()) tweaks.reset(host, id) },
+      onChange: (id: string, value: string | boolean) => { if (host && host === toolHost()) changeField(host, id, value) },
+      onReset: (id?: string) => {
+        if (!host || host !== toolHost()) return
+        if (!id?.startsWith('copy:')) tweaks.reset(host, id?.replace(/^tweak:/, ''))
+        for (const { line } of copy.changed(host)) {
+          if (!id || id === `copy:${line.id}`) copy.choose(host, line.id, null)
+        }
+      },
       onActive: (id: string) => { tweakActive = id },
     }
     drawTweaks(props)

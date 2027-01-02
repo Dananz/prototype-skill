@@ -31,4 +31,9 @@ const copy = useCopy([
   its headline, a part in `parts.tsx` its button), and the page counts them all as the design's.
   A part used more than once with different words (a card per plan) needs an id per use
   (`plan-${id}-title`): one id is one line, with one set of options.
+- Choosing words hides the dot immediately. The line stays in Tweaks, where the eye brings
+  the dot back and Send submits that line alone. Copy mode still accepts custom wording.
+- On `action: copy`, put the chosen words first, preserve line breaks, the other choices and
+  the same `data-copy` ID, and set `settled: true` on the line. This keeps it quiet in new
+  tabs and out of later decision rounds. Clear `settled` for a new set of alternatives.
 - Vue: `const copy = useCopy([...])` in `<script setup>`, then `{{ copy.headline }}`.

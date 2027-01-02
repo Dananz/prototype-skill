@@ -62,7 +62,7 @@ export function createRoundActions(os: OptStore, act: OptActions, idle: RoundVie
   const decide = (step: Step, d: Decided) => {
     keep(r => ({ ...r, decided: { ...r.decided, [step.f.key]: d } }))
     if (step.sp.facets.every(f => f.settled || rec().decided[f.key] === 'picked' || rec().decided[f.key] === 'kept')) {
-      act.review(step.sp)
+      act.review(step.sp, step.f.from === 'copy')
     }
   }
   const steps = () => stepsOf(stage())
