@@ -224,11 +224,18 @@ async function replyChecks({ proto, app, local, openPage, assert, wait }) {
     await swipe('.pt-thread .pt-agent .pt-bubble', -80)
     assert(await untilPage(`document.querySelector('[data-shoot=comment-answer-box] blockquote')?.textContent.includes('הגדלתי את הרווח')`), 'quoting the agent must keep its words beside the tagged draft')
     await wait(350)
+    const twoLines = selector => page.run(`(() => {
+      const text = document.querySelector('${selector} .pt-quote-text')
+      return text && text.scrollHeight > text.clientHeight && Math.abs(text.clientHeight - 2 * parseFloat(getComputedStyle(text).lineHeight)) <= 1
+    })()`)
+    assert(await twoLines('.pt-composer'), 'long quote preview should show two lines below the author')
     await tap('[data-shoot=comment-answer-send]')
     assert(await untilPage(`JSON.parse(localStorage.getItem('${commentsKey(app)}') ?? '{}').items?.some(item => item.re && item.tags?.length === 1)`), 'the follow-up must save the element tag')
     assert(!await rect('[data-shoot=comment-answer-box] blockquote'), 'a sent quote must not carry over to the next reply')
     assert(await untilPage("document.querySelector('.pt-thread .pt-mine blockquote:dir(rtl)')"), 'the sent Hebrew quote must stay on the right')
+    assert(await twoLines('.pt-thread .pt-mine'), 'long sent quote should also show two lines')
     const inbox = proto(['inbox'], { stdout: true })
+    assert(/^\s*> הגדלתי את הרווח.*הכותרת צריכה מרווח נוסף\.$/m.test(inbox), 'the end of the quoted message must reach the agent')
     assert(inbox.includes('Please adjust this') && inbox.includes('Preview target') && inbox.includes('> Codex'), 'the follow-up and its tag must reach the agent')
     await tap('[data-shoot=thread-back]')
     await wait(450)
