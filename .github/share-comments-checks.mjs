@@ -318,6 +318,14 @@ export async function shareCommentsChecks({ app, openPage, fail, buildShare, too
       await phone.run(`document.querySelector('[data-comment-card="${saved.id}"] [data-quote]').click()`)
       await enter('reply with a quote')
       await sleep(550)
+      assert(await phone.run(`(() => {
+        const q = document.querySelector('.discussion-input .discussion-quote')
+        if (!q) return false
+        const box = q.getBoundingClientRect(), field = q.parentElement.getBoundingClientRect()
+        const rule = getComputedStyle(q.firstElementChild)
+        return box.top - field.top >= 8 && getComputedStyle(q).borderInlineStartWidth === '0px' &&
+          parseFloat(rule.borderInlineStartWidth) > 0 && rule.borderRadius === '0px'
+      })()`), 'reply: quote needs a top inset and a straight inner rule')
       await phone.press(...await at('[data-reply-send]'))
       assert(await until(async () => (await owned()).some(c => c.re === saved.id && c.quote === saved.id), 5000), 'reply: missing thread or quote')
       await capture(phone, 'phone-thread')

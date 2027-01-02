@@ -115,8 +115,9 @@
 .discussion-bubble:dir(rtl) time { right: auto; left: 12px; }
 .discussion-bubble:not([data-swipe]) { transition: transform .2s ease-out; }
 .discussion-bubble[data-ready-reply] { box-shadow: 0 0 0 2px var(--token); }
-.discussion-quote { display: flex; gap: 6px; align-items: center; padding: 7px 10px; background: #0001; font-size: 13px; border-radius: 9px; border-inline-start: 3px solid currentColor; }
-.discussion-input .discussion-quote { color: var(--token); margin: 0 10px; }
+.discussion-quote { display: flex; gap: 6px; align-items: center; padding: 7px 10px; background: #0001; font-size: 13px; border-radius: 9px; }
+.discussion-quote > span { border-inline-start: 2px solid currentColor; padding-inline-start: 9px; }
+.discussion-input .discussion-quote { color: var(--token); margin: 10px 10px 0; }
 .discussion-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; }
 .discussion-message[data-mine] .discussion-actions { justify-content: right; }
 .discussion-actions button { max-width: 50%; min-height: 30px; display: inline-flex; gap: 4px; align-items: center; padding: 0 6px; border-radius: 8px; }
