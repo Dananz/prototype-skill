@@ -83,7 +83,7 @@ import { commentPickInputChecks } from './comment-pick-input-checks.mjs'
 import { islandTreeChecks } from './island-tree-checks.mjs'
 import { tagDragChecks } from './tag-drag-checks.mjs'
 import { headerChecks } from './header-checks.mjs'
-import { phoneFrameChecks, phoneTurnChecks } from './phone-frame-checks.mjs'
+import { phoneFrameChecks, phoneTurnChecks, tabletTouchChecks } from './phone-frame-checks.mjs'
 import { phoneOneDesignChecks } from './phone-one-design-checks.mjs'
 import { brokenGlobalChecks } from './broken-global-checks.mjs'
 import { pageLoadChecks } from './page-load-checks.mjs'
@@ -362,6 +362,13 @@ if (process.argv.includes('--comment-drawer-only')) {
   proto(['rm', '--all'])
   rmSync(scratch, { recursive: true, force: true })
   console.log('OK: focused comment drawer checks')
+  process.exit(0)
+}
+if (process.argv.includes('--tablet-touch-only')) {
+  await tabletTouchChecks({ proto, app, local, openPage, fail })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  console.log('OK: tablet touch checks')
   process.exit(0)
 }
 if (process.argv.includes('--phone-frame-only')) {
@@ -738,6 +745,7 @@ await commentDrawerChecks({ proto, app, local, openPage, fail })
 await commentPickInputChecks({ proto, app, local, openPage, fail })
 await islandTreeChecks({ proto, app, local, openPage, fail })
 await headerChecks({ proto, app, local, openPage, fail })
+await tabletTouchChecks({ proto, app, local, openPage, fail })
 await phoneFrameChecks({ proto, app, local, openPage, fail })
 await phoneTurnChecks({ proto, app, local, openPage, fail })
 await phoneOneDesignChecks({ proto, app, local, openPage, fail })

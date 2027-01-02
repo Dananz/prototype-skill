@@ -307,7 +307,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
   )
 
   const listBody = (fold?: ReactNode) => (<>
-    <div data-island-grip {...(phone ? drawer.grip : {})} className={`relative flex shrink-0 cursor-grab items-center gap-2 px-3.5 pb-1 ${phone ? 'touch-none select-none pt-6 active:cursor-grabbing' : 'pt-3'}`}>
+    <div data-island-grip {...(phone ? drawer.grip : {})} className={`relative flex shrink-0 cursor-grab touch-none select-none items-center gap-2 px-3.5 pb-1 ${phone ? 'pt-6 active:cursor-grabbing' : 'pt-3'}`}>
       {phone && <button type="button" data-comment-drawer-handle aria-label={drawer.full ? t('Half the screen') : t('Full screen')} onClick={drawer.toggle}
         className="absolute inset-x-12 top-0 flex h-6 items-center justify-center rounded-full">
         <span aria-hidden className="h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-600" />
@@ -350,8 +350,9 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const lift = phone && focus && !replyPicking
   const rest1 = phone && !focus && !empty && !tapSelected
   const phoneFold = (gone: boolean, w: number) => ({ width: gone ? 0 : w, marginInlineStart: gone ? -8 : 0, opacity: gone ? 0 : 1, transition: `width .42s ${SOFT}, margin .42s ${SOFT}, opacity .25s ease-out` })
+  const handle = !phone && !docked && !side
   const row = (
-    <div className={`relative flex shrink-0 items-end ${phone ? 'gap-2 p-2' : 'gap-1.5 p-1.5'}`}>
+    <div className={`relative flex shrink-0 items-end ${handle ? 'touch-none' : ''} ${phone ? 'gap-2 p-2' : 'gap-1.5 p-1.5'}`}>
       {!onCard && <div inert={lift} className="shrink-0 overflow-hidden" style={phone ? phoneFold(lift, 40) : undefined}><button type="button" data-act="comment:toggle" data-shoot="comment" aria-pressed={picking} aria-label={t('Select an element to comment on')}
         title={picking ? t('Stop selecting · Esc') : `${t('Select an element to comment on')} · C`}
         className={`grid shrink-0 place-items-center rounded-full transition-colors ${phone ? 'size-10' : 'size-8'} ${picking ? 'bg-proto-primary text-proto-primary-fg' : 'bg-zinc-900/[.05] text-zinc-600 hover:bg-zinc-900/10 hover:text-zinc-900 dark:bg-white/[.08] dark:text-zinc-300 dark:hover:bg-white/15 dark:hover:text-white'}`}>
@@ -362,7 +363,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
           aria-label={wholeLabel} aria-placeholder={placeholder}
           onFocus={() => { setFocus(true); act.wholeFocus(true) }} onBlur={() => { field.props.onBlur(); setFocus(false); act.wholeFocus(false) }}
           style={phone ? { transition: `max-height .42s ${SOFT}` } : undefined}
-          className={`${lift ? 'max-h-[264px]' : rest1 ? 'max-h-10 !overflow-hidden line-clamp-1 [mask-image:linear-gradient(#000_32px,transparent_32px)]' : 'max-h-[116px]'} w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} ${phone ? '' : 'bg-zinc-900/[.05] focus:ring-2 focus:ring-proto-primary-ring dark:bg-white/[.08]'} ${tapSelected ? 'opacity-0' : ''}`} />
+          className={`${handle && !focus ? 'touch-none' : ''} ${lift ? 'max-h-[264px]' : rest1 ? 'max-h-10 !overflow-hidden line-clamp-1 [mask-image:linear-gradient(#000_32px,transparent_32px)]' : 'max-h-[116px]'} w-full overflow-y-auto whitespace-pre-wrap break-words outline-none ${phone ? 'min-h-10 rounded-[20px] px-4 py-2 text-base leading-6' : 'min-h-8 rounded-2xl px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'} ${phone ? '' : 'bg-zinc-900/[.05] focus:ring-2 focus:ring-proto-primary-ring dark:bg-white/[.08]'} ${tapSelected ? 'opacity-0' : ''}`} />
         {empty && !tapSelected && <span aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 truncate text-start text-zinc-400 ${phone ? 'px-4 py-2 text-base leading-6' : 'px-3 py-1.5 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'}`}>{placeholder}</span>}
         {tapSelected && <button type="button" data-shoot="pick-input" onClick={() => act.confirmInspect()}
           className={`absolute inset-0 flex w-full items-center bg-proto-primary-soft text-start text-proto-primary-soft-fg ring-1 ring-inset ring-proto-primary-ring/40 transition-colors active:bg-proto-primary/[.14] ${phone ? 'rounded-[20px] px-4 text-base leading-6' : 'rounded-2xl px-3 text-[13px] leading-5 [@media(pointer:coarse)]:text-base'}`}>
@@ -531,7 +532,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
           // The tab and the rail are one set of buttons, placed from the foot: under the pointer the
           // card grows upward, the count settles a little lower and the rest rise out from behind it,
           // nearest first; leaving, they sink back into it together.
-          : <div className="relative size-full" onPointerEnter={e => { if (e.pointerType === 'mouse') setRail(true) }} onPointerLeave={() => setRail(false)}>
+          : <div className="relative size-full touch-none" onPointerEnter={e => { if (e.pointerType === 'mouse') setRail(true) }} onPointerLeave={() => setRail(false)}>
               <Rise open={rail} at={131} order={4}><span className="grid h-4 place-items-center text-zinc-300 dark:text-zinc-600"><Icon name="grip-v" className="size-3.5 rotate-90" /></span></Rise>
               <Rise open={rail} at={93} order={3}>
                 <button type="button" data-act="comment:toggle" data-shoot="comment" aria-pressed={picking} aria-label={t('Select an element to comment on')} title={picking ? t('Stop selecting · Esc') : `${t('Select an element to comment on')} · C`}
