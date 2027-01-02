@@ -149,6 +149,7 @@ import { inputs as audioInputs, inlineAudio, writeSounds } from './audio.mjs'
 import { idOf, letterOf, numberOf, VARIANT_EXTENSIONS } from '../app/numbers.mjs'
 import { linksIn } from '../app/links.mjs'
 import { designFile, designIds, designOf, designText, entryOf, freeId, readDesign } from './design.mjs'
+import { feedbackTargets } from '../app/working.mjs'
 import { snapshot, versionLabel, versionsOf } from '../app/history.mjs'
 import { PROJECT, phases, changeRule, checkScope, ruleFile, ruleLines, rulesFor, scopeLabel } from '../app/rules.mjs'
 import { writeBrief } from '../app/brief.mjs'
@@ -1434,9 +1435,11 @@ function ask() {
   const key = `${t.proto}/${t.variant}`, at = new Date().toISOString()
   own(dir, t.proto)
   keepVersion(dir, t, texts, at)
-  patchSession(dir, now => ({ asks: { ...now.asks, [key]: [...(now.asks?.[key] || []), ...texts.map(text => ({ at, text }))] } }))
+  patchSession(dir, now => ({ asks: { ...now.asks, [key]: [...(now.asks?.[key] || []), ...texts.map(text => ({ at, text, chat: true }))] } }))
   const n = versionsOf(dir, t.proto, t.variant).length
   printRules(dir, [key])
+  const link = linkFor(s.url || s.localUrl, key)
+  if (link) console.log(`Link for your final answer: ${link}`)
   console.log(`${key}: ${(s.asks?.[key]?.length || 0) + texts.length} asks${n ? ` · ${n} earlier version${n === 1 ? '' : 's'} kept (proto history ${key})` : ''}`)
 }
 
@@ -2767,7 +2770,9 @@ function printBatch(dir, b, shown) {
   console.log(`\nReply to all at once: proto reply ${b.id} 1 "…" 2 "…" … --done   (or ${b.id}/<n> "…" for one, ${b.id} "…" for the batch). Each reply: one line, at most 10 words, no values unless asked.\n`)
   // The prototype the owner's comments are on, or the app when they are on several. Intake answers are on none.
   const s = readSession(dir), slugs = new Set(live.filter(c => !c.from && c.action !== 'intake').map(c => c.catalog ? c.route : String(c.route).split('/')[0]))
-  const link = linkFor(s?.url || s?.localUrl, slugs.size === 1 ? [...slugs][0] : '')
+  const slug = slugs.size === 1 ? [...slugs][0] : ''
+  const variant = slug && feedbackTargets(live).get(slug)
+  const link = linkFor(s?.url || s?.localUrl, variant ? `${slug}/${variant}` : slug)
   if (slugs.size && link) console.log(`Link for your final answer: ${link}\n`)
 }
 

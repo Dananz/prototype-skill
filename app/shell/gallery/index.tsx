@@ -11,6 +11,8 @@ export type GalleryInput = {
   safe?: string
   /** The exploration whose card is open: the one the address points at (/slug), or ''. */
   open?: string
+  /** Letter to resume in the open drawer only. */
+  working?: string
   /** Each prototype's count of file edits (`slug:n`, space-separated): a card's still is taken again when it moves. */
   stamps?: string
   /** What protos holds (shell.ts scope): 'all', 'favs' or 'conv:<conversation>'; me: this conversation. */

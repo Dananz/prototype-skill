@@ -95,7 +95,7 @@ const FWD = rtl ? 'ArrowLeft' : 'ArrowRight', BACK = rtl ? 'ArrowRight' : 'Arrow
 const isC = (e: KeyboardEvent) => e.key === 'c' || e.key === 'C' || (!/^[a-z]$/i.test(e.key) && e.code === 'KeyC')
 // The Tweaks button says the design has tweaks before any changed: a dot where the count goes.
 const tweaksDot = '<span data-tweaks-dot aria-hidden="true" class="pointer-events-none absolute end-1.5 top-1.5 size-1.5 rounded-full bg-sky-500 dark:bg-sky-400"></span>'
-export type Session = { agent?: Agent; id: string; conversation?: string; name: string; lang?: string; path: string; createdAt: string; url?: string; localUrl?: string; work?: (Ref & { at?: string }) | null; works?: Record<string, (Ref & { at?: string; before?: Ref[] }) | null>; before?: Ref[]; asks?: Record<string, { at: string; text: string }[]>; building?: Record<string, string> }
+export type Session = { agent?: Agent; id: string; conversation?: string; name: string; lang?: string; path: string; createdAt: string; url?: string; localUrl?: string; work?: (Ref & { at?: string }) | null; works?: Record<string, (Ref & { at?: string; before?: Ref[] }) | null>; before?: Ref[]; asks?: Record<string, { at: string; text: string; chat?: boolean }[]>; building?: Record<string, string> }
 type Mount = (el: HTMLElement, component: any) => () => void
 // A variant can be shown in one of its states, or through a tool: all its states at once
 // (all), playing through them (play), or next to one of its own earlier versions (history).
@@ -105,6 +105,7 @@ type Place = { view: 'session' } | { view: 'proto'; proto: string } | { view: 'v
 type Layer = { component?: HTMLElement; el: HTMLElement; refs: unknown[]; ready: Promise<unknown>; dispose: () => void; player?: { toggle: () => void; jump: (i: number) => void }; remount?: () => Promise<unknown>; refresh?: () => void }
 // Comments sent from the page to the agent running the session (`proto inbox`), and what came back.
 export type Inbox = {
+  feedback?: Record<string, { at: string; variant: string }>
   polish?: { id: string; key: string; label: string; warning?: string }
   /** Questions the agent asked before building (proto intake set), while they wait or were just answered. */
   intake?: Intake | null
@@ -831,6 +832,19 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const p = s.work ? byId(s.work.proto) : undefined
     return p && (p.owner ?? p.session ?? me) === me ? s.work! : null
   }
+  // Presentation only. Never turn activity into a pick or move the conversation's work strip.
+  function galleryWork(id: string) {
+    const p = byId(id)
+    if (!p || p.picked) return ''
+    const work = myWork()
+    if (work?.proto === id) return work.variant
+    let latest = st.status?.inbox?.feedback?.[id]
+    for (const v of p.variants) {
+      const ask = session.asks?.[id + '/' + v.id]?.at(-1)
+      if (ask?.chat && (!latest || ask.at > latest.at)) latest = { at: ask.at, variant: v.id }
+    }
+    return latest?.variant || ''
+  }
   const keepMe = () => { if (!framed && (me || !tied)) try { sessionStorage.setItem(meKey, tied ? me : '*') } catch { /* private window */ } }
   keepMe()
   /** Takes in a new session.json or prototype list; true when this tab's conversation changed. */
@@ -990,7 +1004,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     layers.style.opacity = show ? '0' : ''
     layers.style.pointerEvents = show ? 'none' : ''
     if (!show && !galleryMounted) return
-    const next: GalleryInput = { protos: scopedProtos(), scope: scopeNow(), me, convs: convsOf(), agent: agentName(session.agent), hidden: !show, stamps: [...editsOf].map(([k, n]) => `${k}:${n}`).join(' '), open: proto, safe }
+    const next: GalleryInput = { working: proto ? galleryWork(proto) : '', protos: scopedProtos(), scope: scopeNow(), me, convs: convsOf(), agent: agentName(session.agent), hidden: !show, stamps: [...editsOf].map(([k, n]) => `${k}:${n}`).join(' '), open: proto, safe }
     if (gallerySnap && (Object.keys(next) as (keyof GalleryInput)[]).every(k => next[k] === gallerySnap![k])) return
     gallerySnap = next
     if (!galleryMounted && show) { galleryMounted = true; void import('./gallery/index').then(m => m.mountGallery(galleryHost, galleryApi)) }

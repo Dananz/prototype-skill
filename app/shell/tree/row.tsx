@@ -14,6 +14,7 @@ import checkFill from '@phosphor-icons/core/assets/fill/check-circle-fill.svg?ra
 import circleFill from '@phosphor-icons/core/assets/fill/circle-fill.svg?raw'
 import hourglass from '@phosphor-icons/core/assets/fill/hourglass-fill.svg?raw'
 import warning from '@phosphor-icons/core/assets/fill/warning-fill.svg?raw'
+import pushPin from '@phosphor-icons/core/assets/fill/push-pin-fill.svg?raw'
 import sparkle from '@phosphor-icons/core/assets/fill/sparkle-fill.svg?raw'
 import sidebar from '@phosphor-icons/core/assets/regular/sidebar-simple.svg?raw'
 import archive from '@phosphor-icons/core/assets/regular/archive.svg?raw'
@@ -49,7 +50,7 @@ import type { ExpState } from './model'
 import { selection } from './selection'
 import { armTagDrag } from '../tag-drag'
 
-const ICONS = { cube, info, copyIcon, treeStructure, gear, checkSimple, browser, shuffle, caretDown, caretRight, checkFill, circleFill, hourglass, warning, sparkle, sidebar, archive, magnifyingGlass, squaresFour, path, circle, x, dots, starFill, plus, minus, foldIn, spreadOut, chatCircle, eye, eyeSlash, mapPin, gitBranch, rows, tray, foldAll, openAll, linkSimple, hash, star, check }
+const ICONS = { cube, info, copyIcon, treeStructure, gear, checkSimple, browser, shuffle, caretDown, caretRight, checkFill, circleFill, hourglass, warning, sparkle, pushPin, sidebar, archive, magnifyingGlass, squaresFour, path, circle, x, dots, starFill, plus, minus, foldIn, spreadOut, chatCircle, eye, eyeSlash, mapPin, gitBranch, rows, tray, foldAll, openAll, linkSimple, hash, star, check }
 export type PhName = keyof typeof ICONS
 /** A Phosphor icon, drawn from @phosphor-icons/core like the rest of the shell's (ui.ts ic()). */
 export function Ph({ name, className = 'size-4' }: { name: PhName; className?: string }) {

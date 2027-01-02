@@ -13,6 +13,7 @@ import { realpathSync, cpSync, createReadStream, existsSync, mkdirSync, readFile
 import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assignmentNeeded, buildUpNeeded, isCurrent } from './assignment.mjs'
+import { feedbackTargets } from './working.mjs'
 import { snapshot } from './history.mjs'
 import { selectSkill } from './skills.mjs'
 import { VARIANT_EXTENSIONS } from './numbers.mjs'
@@ -378,14 +379,21 @@ export function inboxStatus() {
   try { waiters = readdirSync(join(inbox, 'waiters')).filter(f => f.endsWith('.json')).map(f => readJson(join(inbox, 'waiters', f), null)) } catch { /* none */ }
   const waiter = [readJson(join(inbox, 'waiter.json'), null), ...waiters].find(w => w && alive(w.pid)) ?? null
   const agent = readJson(join(inbox, 'agent.json'), null)
+  // Keep the latest signal per exploration before trimming the visible inbox to 20 sends.
+  const feedback = new Map()
   const batches = [...list('new').map(id => [id, 'new']), ...list('taken').map(id => [id, 'taken'])].map(([id, where]) => {
     const b = readJson(join(inbox, where, id, 'batch.json'), null)
+    if (b?.at) for (const [slug, variant] of feedbackTargets(b.comments)) {
+      const prev = feedback.get(slug)
+      if (!prev || b.at > prev.at) feedback.set(slug, { at: b.at, variant })
+      else if (b.at === prev.at && prev.variant !== variant) prev.variant = ''
+    }
     return b && {
       id, at: b.at, state: b.done ? 'done' : where === 'new' ? 'sent' : b.takenBy?.pid && !alive(b.takenBy.pid) ? 'lost' : 'seen', reply: b.reply ?? null,
       comments: b.comments.map(c => ({ n: c.n, route: c.route, action: c.action, done: !!c.done, ...(c.withdrawn ? { withdrawn: true } : {}), ...(c.action && partOf(c) ? { scoped: true } : {}), ...(c.polishLabel ? { polishLabel: c.polishLabel } : {}), ...(c.slot ? { slot: c.slot } : {}), reply: c.reply ?? null })),
     }
   }).filter(Boolean).sort((a, b) => a.at < b.at ? 1 : -1)
-  return { polish: polishChoice(dir), intake: intakeView(), new: list('new').length, listening: listenerSids(dir).some(sid => listenerStatus(dir, sid).listening) || !!waiter && alive(waiter.pid), agent: agent?.pid ? (alive(agent.pid) ? 'alive' : 'gone') : null, batches: batches.filter((b, i) => i < 20 || b.comments.some(c => LASTING.has(c.action) && !c.done && !c.withdrawn)) }
+  return { feedback: Object.fromEntries(feedback), polish: polishChoice(dir), intake: intakeView(), new: list('new').length, listening: listenerSids(dir).some(sid => listenerStatus(dir, sid).listening) || !!waiter && alive(waiter.pid), agent: agent?.pid ? (alive(agent.pid) ? 'alive' : 'gone') : null, batches: batches.filter((b, i) => i < 20 || b.comments.some(c => LASTING.has(c.action) && !c.done && !c.withdrawn)) }
 }
 
 const box = r => r && typeof r === 'object' ? { x: Math.round(+r.x || 0), y: Math.round(+r.y || 0), w: Math.round(+r.w || 0), h: Math.round(+r.h || 0) } : undefined
@@ -1154,7 +1162,7 @@ export function prototypeServer(session) {
       mkdirSync(intakeDir, { recursive: true })
       const listener = commentListener(dir)
       server.httpServer?.once('close', () => listener.close())
-      const stateKey = s => JSON.stringify([s.listening, s.agent, s.polish, s.batches.map(b => b.state)])
+      const stateKey = s => JSON.stringify([s.listening, s.agent, s.polish, s.feedback, s.batches.map(b => b.state)])
       let pending, seen
       const inboxForPages = () => {
         if (server.ws.clients?.size !== 0) return inboxStatus()

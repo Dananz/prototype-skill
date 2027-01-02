@@ -457,6 +457,14 @@ if (process.argv.includes('--tree-only')) {
   console.log('OK: focused project tree checks')
   process.exit(0)
 }
+if (process.argv.includes('--working-only')) {
+  const { workingChecks } = await import('./working-checks.mjs')
+  await workingChecks({ proto, app, local, openPage, postJson, shots: process.env.PROTO_WORKING_SHOTS, before: process.argv.includes('--before') })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
+
 if (process.argv.includes('--recommend-only')) {
   await recommendChecks({ proto, app, local, openPage, fail })
   proto(['rm', '--all'])
