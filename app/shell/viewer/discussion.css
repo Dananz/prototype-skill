@@ -91,7 +91,7 @@
 .target-tools button:hover { background: #ffffff20; }
 [data-viewer-bar] [data-comments] { max-height: min(440px, var(--available) * .52); }
 [data-viewer-bar][data-expanded] [data-comments] { max-height: min(410px, var(--available) * .44); }
-[data-comment-card] { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+[data-comment-card] { padding: 6px 4px; }
 [data-comment-card][data-active] { background: color-mix(in srgb, var(--accent) 6%, transparent); border-radius: 16px; }
 .discussion-message { display: grid; font-size: 14px; line-height: 1.5; grid-template-columns: minmax(0,1fr); gap: 3px; }
 .discussion-bubble {
