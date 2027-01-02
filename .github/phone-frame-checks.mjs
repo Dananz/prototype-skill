@@ -6,12 +6,14 @@ export async function phoneFrameChecks({ proto, app, local, openPage, fail }) {
   writeFileSync(join(app, 'src/protos/phoneframe/A.tsx'), `import { useState } from 'react'
 export default function A() {
   const [n, setN] = useState(0)
-  return <main className="h-[1800px] bg-slate-100">
+  return <main style={{ height: 1800 }} className="bg-slate-100">
     <button data-shoot="phone-fixed" onClick={() => setN(n + 1)} className="fixed bottom-6 left-6 h-10 w-32 bg-slate-900 text-white">Clicked {n}</button>
   </main>
 }`)
   proto(['done', 'phoneframe'])
-  const page = await openPage(`${local}phoneframe/A?theme=light`, { width: 1440, height: 1100 })
+  // Leave enough room for Fit to stay at 100%. Fractional CSS zoom rounds the bezel
+  // before getComputedStyle reports the inner screen dimensions.
+  const page = await openPage(`${local}phoneframe/A?theme=light`, { width: 1440, height: 1300 })
   const mount = '[data-layers] > :not([inert]) [data-phone] [data-mount]'
   const wait = ms => new Promise(r => setTimeout(r, ms))
   const until = async expression => {
@@ -81,4 +83,70 @@ export async function phoneTurnChecks({ proto, app, local, openPage, fail }) {
   }
   proto(['archive', 'phoneturn'])
   console.log('OK: a sideways phone prototype opens on its side with the island on the left, and turns both ways')
+}
+
+// The wide phone stage is not the iframe used to preview a web design at another size.
+export async function tabletTouchChecks({ proto, app, local, openPage, fail }) {
+  proto(['add', 'tabletpan', '--title', 'Kestrel', '--kind', 'phone', '--screen', '440x956', '--variants', 'A:Overview'])
+  writeFileSync(join(app, 'src/protos/tabletpan/A.tsx'), `export default function A() {
+    return <main style={{ height: 1800, padding: 100 }}><button style={{ width: 180, height: 80 }} data-test-tap onClick={e => e.currentTarget.textContent = 'Tapped'}>Tap</button></main>
+  }`)
+  proto(['done', 'tabletpan'])
+  const tablet = await openPage(`${local}tabletpan/A?theme=light&tree=1&lang=he`, { width: 1366, height: 960, phone: true })
+  try { await tabletTouch(tablet, fail) } finally { tablet.close() }
+  proto(['archive', 'tabletpan'])
+}
+
+async function tabletTouch(page, fail) {
+  const wait = ms => new Promise(r => setTimeout(r, ms))
+  const ready = "!!document.querySelector('[data-test-tap]') && !!document.querySelector('[data-island]')"
+  for (let i = 0; i < 100 && !await page.run(ready); i++) await wait(50)
+  if (!await page.run(ready)) fail('tablet touch: missing phone or comments')
+  await wait(500)
+  const rect = sel => page.run(`document.querySelector('${sel}').getBoundingClientRect().toJSON()`)
+  const center = r => [r.x + r.width / 2, r.y + r.height / 2]
+  const phone = '[data-layers] > :not([inert]) [data-phone]', count = '[data-island] [data-shoot=island-open]'
+  const near = (x, y) => Math.abs(x - y) < 4
+  const move = async (points, dx, dy, scale = 1) => {
+    await page.touch('touchStart', points)
+    for (let i = 1; i <= 10; i++) {
+      const t = i / 10
+      await page.touch('touchMove', points.map(([x, y], j) => [x + dx * t, y + (dy + (j ? 50 : -50) * (scale - 1)) * t]))
+      await wait(22)
+    }
+    await page.touch('touchEnd', [])
+    await wait(400)
+  }
+  const check = (ok, why) => { if (!ok) fail('tablet touch: ' + why) }
+  const start = await rect(phone), bar = center(await rect(count))
+  await move([bar], 110, 0)
+  const end = center(await rect(count))
+  check(near(end[0] - bar[0], 110), `comments moved ${end[0] - bar[0]}px for 110px`)
+  check(!await page.run(`document.querySelector('[data-island]').hasAttribute('data-open')`), 'drag opened comments')
+  const [x, y] = center(start)
+  await move([[x, y - 50], [x, y + 50]], -100, -30)
+  const p = await rect(phone)
+  check(near(p.x - start.x, -100) && near(p.y - start.y, -30) && near(p.width, start.width), 'two fingers did not move the phone at Fit')
+  await move([[p.right + 75, y]], 80, 25)
+  const q = await rect(phone)
+  check(near(q.x - p.x, 80) && near(q.y - p.y, 25), 'one finger beside the phone did not move it')
+  const [u, v] = center(q)
+  await move([[u, v - 50], [u, v + 50]], -45, 20, 0.7)
+  const z = await rect(phone)
+  check(near(z.width, q.width * .7) && near(center(z)[0], u - 45) && near(center(z)[1], v + 20), 'pinch lost its moving centre')
+  await page.touch('touchStart', [center(await rect('[data-test-tap]'))])
+  await page.touch('touchEnd', [])
+  await wait(150)
+  check(await page.run("document.querySelector('[data-test-tap]').textContent === 'Tapped'"), 'tap missed the moved design')
+  await move([[u, v]], 0, -90)
+  check(await page.run(`document.querySelector('${phone} [data-mount]').scrollTop > 0`) && near((await rect(phone)).y, z.y), 'one finger inside should scroll the design')
+  await page.run(`document.querySelector('[data-zoom-toggle]').click()
+    document.querySelector('[data-zoom-more] [data-act="scale:0"]').click()`)
+  await wait(500)
+  const home = await rect(phone)
+  check(near(home.x, start.x) && near(home.y, start.y) && near(home.width, start.width), 'Fit did not restore the phone')
+  await page.touch('touchStart', [end])
+  await page.touch('touchEnd', [])
+  await wait(400)
+  check(await page.run(`document.querySelector('[data-island]').hasAttribute('data-open')`), 'tap after a drag did not open comments')
 }

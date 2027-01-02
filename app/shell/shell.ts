@@ -62,6 +62,7 @@ import * as transport from './transport'
 import { framed, frameClicks, frameMenus, offerTheme, openFrame, frameUrl, type Frame } from './view/frame'
 import { MAX as ZOOM_MAX, MIN as ZOOM_MIN } from './view/gestures'
 import { createRoot, type Root } from 'react-dom/client'
+import { phonePan } from './view/phone-pan'
 import { Placard } from './view/placard'
 import { deviceAt, deviceById, DEVICES, dims, FILL_MIN_W, nativeOf, ORDER, SIZES, sizeIcon, wearDevice, wornDevice, type Size, type ViewSize } from './view/sizes'
 
@@ -1194,6 +1195,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   function setScale(v: number) {
     // Fit chosen here also puts a device that was dragged away back in the middle.
     if (frameOn()) return patchView(v ? { zoom: v } : { zoom: 0, home: st.view.home + 1 })
+    if (!v) panPhone.reset()
     st.scale = v; scaleChosen = true; render(); fit()
   }
   function resetViewKey(e: KeyboardEvent) {
@@ -1327,7 +1329,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
         el.innerHTML = playView(proto, v)
         ;({ player, quit } = autoplay(proto, v))
       } else {
-        el.innerHTML = `<div class="h-full overflow-auto [[data-preview-drawer-open]_&]:overscroll-y-contain">${frameOf(proto, true)}</div>`
+        el.innerHTML = `<div ${proto.kind === 'phone' ? 'data-phone-stage' : ''} class="h-full overflow-auto [[data-preview-drawer-open]_&]:overscroll-y-contain">${frameOf(proto, true)}</div>`
         mountAll([{ v, s }], false)
         // The motion dock mounts the design again to record its entrance (motion/).
         const host = el.querySelector<HTMLElement>('[data-mount]')!
@@ -1604,6 +1606,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
   }
   /** The phone prototype on screen takes the device in place, so the design keeps its state. */
   function pickPhoneDevice(id: string | null) {
+    panPhone.reset()
     phoneChoice = id
     remember('proto-phone-device', id ?? '')
     const proto = cur()
@@ -3408,6 +3411,17 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const phone = (t as Element | null)?.closest?.<HTMLElement>('[data-phone]') ?? layer?.el.querySelector<HTMLElement>('[data-phone]')
     return phone ? Math.round(Number(phone.style.zoom || 1) * 100) : 50
   }
+  const panPhone = phonePan(layers, () => phoneScaleOn() && !zone.hasAttribute('data-picking'), to => {
+    const v = Math.round(Math.min(SCALE_MAX, Math.max(SCALE_MIN, to)))
+    if (v !== scaleShown(null)) applyPhoneScale(v)
+  })
+  function applyPhoneScale(v: number) {
+    st.scale = v; scaleChosen = true
+    fit()
+    syncZoom()
+    clearTimeout(scaleSettle)
+    scaleSettle = window.setTimeout(render, 200)
+  }
   function scaleAt(to: number, x: number, y: number, t: EventTarget | null) {
     const v = Math.round(Math.min(SCALE_MAX, Math.max(SCALE_MIN, to))), was = scaleShown(t)
     if (v === was && st.scale) return
@@ -3418,16 +3432,12 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const r = sc?.getBoundingClientRect(), k = v / was
     const rtl = !!sc && getComputedStyle(sc).direction === 'rtl'
     const left = sc ? sc.scrollLeft + (rtl ? sc.scrollWidth - sc.clientWidth : 0) : 0
-    st.scale = v; scaleChosen = true
-    fit()
+    applyPhoneScale(v)
     if (sc && r) {
       const px = x - r.left, py = y - r.top
       sc.scrollLeft = (left + px) * k - px - (rtl ? sc.scrollWidth - sc.clientWidth : 0)
       sc.scrollTop = (sc.scrollTop + py) * k - py
     }
-    syncZoom()
-    clearTimeout(scaleSettle)
-    scaleSettle = window.setTimeout(render, 200)
   }
   listen(layers, 'wheel', e => {
     const we = e as WheelEvent
@@ -3444,7 +3454,8 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     const g = e as Event & { scale: number; clientX: number; clientY: number }
     if (!gFrom || !phoneScaleOn()) return
     e.preventDefault()
-    if (g.scale === gScale) return
+    // Safari reports the same pinch through both TouchEvent and GestureEvent.
+    if (panPhone.pinching() || g.scale === gScale) return
     gScale = g.scale
     scaleAt(gFrom * g.scale, g.clientX, g.clientY, e.target)
   }, { capture: true, passive: false })
@@ -3869,6 +3880,7 @@ export function createShell(root: HTMLElement, opts: { mount: Mount; protos: Pro
     // A scale chosen at one width (a pinch on a wide iPad) is wrong at the other: a phone-width window
     // fits its phone to the room again, a wide one fits at Fit, or the phone overruns the bar at the foot.
     unzoom()
+    panPhone.reset()
     scaleChosen = false
     st.scale = phoneMq.matches ? 50 : 0
     if (st.place.view === 'proto' && st.view.size && cur()?.kind !== 'phone') { show(false); render() }

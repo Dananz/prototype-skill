@@ -214,7 +214,7 @@ export function useEdgeDrag(o: {
     const down = (ev: PointerEvent) => {
       const at = ev.target as Element, box = at.closest('[data-shoot=whole-input]')
       // The open list's header is a handle too (the rest of the list scrolls and selects).
-      if (ev.button !== 0 || at.closest('input, [data-island-resize]') || (at.closest('[data-island-list]') && !at.closest('[data-island-grip]')) || (box && document.activeElement === box)) return
+      if ((ev.pointerType === 'touch' && !ev.isPrimary) || ev.button !== 0 || at.closest('input, [data-island-resize]') || (at.closest('[data-island-list]') && !at.closest('[data-island-grip]')) || (box && document.activeElement === box)) return
       const r = el.getBoundingClientRect()
       drag = { x: ev.clientX, y: ev.clientY, fx: (rtl ? r.right - ev.clientX : ev.clientX - r.left) / r.width, fy: (ev.clientY - r.top) / r.height, moved: false, id: ev.pointerId, samples: [] }
     }
@@ -287,7 +287,10 @@ export function useEdgeDrag(o: {
     listen(window, 'pointercancel', up)
     // Its hold on the pointer lost, or the window left mid-drag: let go where it is.
     const letGo = () => { if (drag) up(new PointerEvent('pointerup', { pointerId: drag.id })) }
-    el.addEventListener('lostpointercapture', letGo)
+    // A touch starts with implicit capture on the button under the finger. Its loss bubbles
+    // when the card takes over. Only losing the card's own capture ends this drag.
+    const lost = (ev: PointerEvent) => { if (ev.target === el) up(ev) }
+    el.addEventListener('lostpointercapture', lost)
     listen(window, 'blur', letGo)
     el.addEventListener('transitionrun', follow)
     el.addEventListener('transitionend', follow)
@@ -328,7 +331,7 @@ export function useEdgeDrag(o: {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', up)
-      el.removeEventListener('lostpointercapture', letGo)
+      el.removeEventListener('lostpointercapture', lost)
       window.removeEventListener('blur', letGo)
       api.current = null
     }
