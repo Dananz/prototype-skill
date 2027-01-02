@@ -11,8 +11,10 @@ export function googleAuthorize(env, params) {
 }
 
 export async function googleViewer(env, code, verifier, redirectUri) {
+  // Workers accepts manual and follow. Keep redirects manual on both requests:
+  // a 3xx fails the ok check without forwarding credentials to its Location.
   const token = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST', redirect: 'error',
+    method: 'POST', redirect: 'manual',
     body: new URLSearchParams({
       client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
       grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri,
@@ -22,7 +24,7 @@ export async function googleViewer(env, code, verifier, redirectUri) {
   const { access_token: access } = await token.json()
   if (!access || typeof access !== 'string') return null
   const info = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-    headers: { authorization: `Bearer ${access}` }, redirect: 'error',
+    headers: { authorization: `Bearer ${access}` }, redirect: 'manual',
   })
   if (!info.ok) return null
   const { sub, name } = await info.json()

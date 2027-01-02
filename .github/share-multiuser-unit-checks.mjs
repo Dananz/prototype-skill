@@ -667,6 +667,8 @@ test('Google round trip binds provider, PKCE, browser, share and author. Only Gi
   }
   const cookie = await login()
   const [[, exchange], [endpoint, info]] = requests
+  assert.equal(exchange.redirect, 'manual')
+  assert.equal(info.redirect, 'manual')
   assert.equal(exchange.body.get('client_secret'), 'test-secret')
   assert.equal(exchange.body.get('redirect_uri'), 'https://prtype.dev/auth/google/callback')
   assert.equal(Buffer.from(await hex(exchange.body.get('code_verifier')), 'hex').toString('base64url'), challenge)
