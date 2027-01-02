@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 export async function commentPickInputChecks({ proto, app, local, openPage, fail }) {
   const wait = ms => new Promise(r => setTimeout(r, ms))
   const assert = (ok, why) => { if (!ok) fail(`comment pick input: ${why}`) }
-  proto(['add', 'pickinputfx', '--title', 'Pick input', '--variants', 'A:Plain'])
+  proto(['add', 'pickinputfx', '--title', 'Pick input', '--variants', 'A:Plain,B:Compact'])
   writeFileSync(
     join(app, 'src/protos/pickinputfx/A.tsx'),
     `export default function V() {
@@ -75,6 +75,41 @@ export async function commentPickInputChecks({ proto, app, local, openPage, fail
       assert(await page.run('document.activeElement === document.querySelector("[data-composer] [contenteditable]")'), `composer editor must be focused (${lang})`)
       assert(await page.run('!!document.querySelector("[data-inspect-ui] button[aria-label]")'), `Parent trail should carry into the composer (${lang})`)
       await page.screenshot(join(tmpdir(), 'comment-pick-input', `${lang}-composer.png`))
+
+      // Safari can pan as the keyboard opens. The @ menu gets the remaining space above
+      // the drawer, even if there is less than a full row of previews to spare.
+      const editor = '[data-composer] [contenteditable]'
+      const keyboard = async height => {
+        await page.run(`Object.defineProperties(visualViewport, {
+          height: { configurable: true, value: ${height} },
+          pageTop: { configurable: true, value: 80 }
+        }); visualViewport.dispatchEvent(new Event('resize'))`)
+        await wait(450)
+      }
+      await keyboard(448)
+      await page.run("document.execCommand('insertText', false, 'שים לב ')")
+      const before = await rect(editor)
+      await page.key('@')
+      await until('!!document.querySelector("[data-shelf-card]")', 'typing @ opened no variants')
+      await wait(350)
+      const menu = await rect('[data-tag-menu]')
+      assert(menu.bottom <= (await rect('[data-shoot=composer-sheet]')).top && menu.height > 100, `mentions must open above the drawer (${lang})`)
+      assert(Math.abs((await rect(editor)).top - before.top) < 1, `opening mentions moved the editor (${lang})`)
+      await keyboard(320)
+      const short = await rect('[data-tag-menu]')
+      assert(short.top >= 80 && short.height > 80 && short.bottom <= (await rect('[data-shoot=composer-sheet]')).top, `mentions must fit above the drawer with a tall keyboard (${lang})`)
+      const x = short.left + short.width / 2
+      await page.touch('touchStart', [[x, short.bottom - 16]])
+      for (let i = 1; i <= 6; i++) { await page.touch('touchMove', [[x, short.bottom - 16 - i * 12]]); await wait(20) }
+      await page.touch('touchEnd', [])
+      await until('document.querySelector("[data-tag-menu]")?.scrollTop > 0', 'a short menu must scroll to show the variant names')
+      await wait(300)
+      await tap('[data-shelf-card]')
+      assert(await page.run(`document.activeElement === document.querySelector('${editor}') && document.activeElement.innerText.includes('שים לב @Compact')`), `a tap must insert the tag and keep focus (${lang})`)
+      await page.key('Escape')
+      await until('!document.querySelector("[data-tag-menu]")', 'Escape did not close mentions')
+      await page.run("delete visualViewport.height; delete visualViewport.pageTop; visualViewport.dispatchEvent(new Event('resize'))")
+      await wait(450)
 
       await tap('[data-cta]')
       assert(await page.run('!!document.querySelector("[data-shoot=composer-sheet]")'), `a tap on the preview should keep the composer open (${lang})`)

@@ -156,6 +156,9 @@ export function MentionShelf({ shelf, open, opts, place, count }: { shelf: Shelf
   })
   const Back = <button type="button" aria-label={t('Earlier')} onMouseDown={keep} onClick={() => scroll(-((W + PAD * 2 + 2) * 3))} className="grid size-8 shrink-0 place-items-center rounded-full text-zinc-500 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/5"><Icon name="left" className="size-4 rtl:-scale-x-100" /></button>
   const On = <button type="button" aria-label={t('Later')} onMouseDown={keep} onClick={() => scroll((W + PAD * 2 + 2) * 3)} className="grid size-8 shrink-0 place-items-center rounded-full text-zinc-500 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/5"><Icon name="right" className="size-4 rtl:-scale-x-100" /></button>
+  // A short viewport can shrink the phone shelf. Keep its first row at the top and let
+  // the rest scroll, without pushing the drawer up or hiding the tabs.
+  const railStyle = !place ? { top: HEAD } : full ? undefined : { maxWidth: Math.min(900, room - 2), minWidth: Math.min(560, room - 2) }
   const body: ReactNode = <>
     <div className="absolute inset-x-0 top-0 z-10 flex items-center gap-1 px-3 pt-3 pb-2" style={{ height: HEAD }}>
       {searching
@@ -164,11 +167,11 @@ export function MentionShelf({ shelf, open, opts, place, count }: { shelf: Shelf
       {opts.onElement && <button type="button" data-tag-pick onMouseDown={keep} onClick={opts.onElement} className="ms-auto flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/5"><Icon name="target" className="size-3.5" />{t('Tag an element')}</button>}
       {!phone && <span className={`flex shrink-0 ${opts.onElement ? '' : 'ms-auto'}`}>{Back}{On}</span>}
     </div>
-    <div ref={setInner} className={`absolute bottom-0 pb-3 ${full ? 'inset-x-0' : 'start-1/2 w-max max-w-[900px] min-w-[560px] -translate-x-1/2 rtl:translate-x-1/2'}`} style={full ? undefined : { maxWidth: Math.min(900, room - 2), minWidth: Math.min(560, room - 2) }}>
+    <div ref={setInner} className={`absolute pb-3 ${place ? 'bottom-0' : ''} ${full ? 'inset-x-0' : 'start-1/2 w-max max-w-[900px] min-w-[560px] -translate-x-1/2 rtl:translate-x-1/2'}`} style={railStyle}>
       <div ref={ghostHost} className={`pointer-events-none absolute top-0 z-[1] ${full ? 'inset-x-0' : 'start-1/2 -translate-x-1/2 rtl:translate-x-1/2'}`} />
       {!count
         ? <p className="px-4 py-7 text-center text-[13px] text-zinc-500 dark:text-zinc-400">{t('Nothing else in this project yet.')}</p>
-        : <div key={searching ? 'search' : tab} ref={rail} data-shelf-rail className={`${swapped ? 'proto-shelf-rail-in' : ''} flex snap-x scroll-px-3 overflow-x-auto overscroll-contain px-1.5 [scrollbar-width:none] relative`} style={{ gap: 2 }}>
+        : <div key={searching ? 'search' : tab} ref={rail} data-shelf-rail className={`${swapped ? 'proto-shelf-rail-in' : ''} flex snap-x scroll-px-3 overflow-x-auto ${place ? 'overscroll-contain' : 'overscroll-x-contain'} px-1.5 [scrollbar-width:none] relative`} style={{ gap: 2 }}>
           <span ref={glow} aria-hidden className="pointer-events-none absolute top-0 left-0 rounded-2xl bg-proto-primary opacity-0" />
           {cards.map((c, i) => {
             const r = c.variantRef!, on = has.has(keyOf(c))
@@ -189,7 +192,7 @@ export function MentionShelf({ shelf, open, opts, place, count }: { shelf: Shelf
     </div>
   </>
   return <div data-tag-menu role="listbox" aria-label={t('Mention a variant')} data-comment-ui="" style={style}
-    className={`proto-shelf ${open ? 'proto-shelf-in pointer-events-auto' : 'proto-shelf-out pointer-events-none'} ${settled ? 'proto-shelf-sized' : ''} ${place?.above === false ? 'origin-top' : 'origin-bottom'} ${place ? '' : 'relative my-2'} box-border overflow-hidden rounded-2xl border border-black/10 bg-white text-zinc-900 shadow-2xl dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100`}>
+    className={`proto-shelf ${open ? 'proto-shelf-in pointer-events-auto' : 'proto-shelf-out pointer-events-none'} ${settled ? 'proto-shelf-sized' : ''} ${place?.above === false ? 'origin-top' : 'origin-bottom'} ${place ? 'overflow-hidden' : 'relative z-10 m-2 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain'} box-border rounded-2xl border border-black/10 bg-white text-zinc-900 shadow-2xl dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-100`}>
     {body}
   </div>
 }
