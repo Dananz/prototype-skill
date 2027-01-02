@@ -159,6 +159,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
   const [replyBox, setReplyBox] = useState<HTMLDivElement | null>(null)
   // Keep the reply mounted while the phone's picker has the stage.
   const replyPicking = phone && s.wholeTag && s.tagOwner?.startsWith(REPLY_TAG_OWNER)
+  const [linkDock, setLinkDock] = useState<HTMLDivElement | null>(null)
   const open = (s.island && !replyPicking) || docked
   // Typing on a phone, the bar rides the keyboard and the pill row under it steps aside (shell.ts).
   const { top: keyboardTop, bottom: kb } = useKeyboardInsets(phone && (focus || (open && !!replyBox)))
@@ -322,7 +323,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
         the tags over the box). */}
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="pt-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
-        <PhoneReplyBox.Provider value={phone ? setReplyBox : null}><CommentList /></PhoneReplyBox.Provider>
+        <PhoneReplyBox.Provider value={phone ? setReplyBox : null}><CommentList linkDock={linkDock} /></PhoneReplyBox.Provider>
       </div>
       <span hidden={!!s.threadId} aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-5 bg-gradient-to-t from-white to-transparent dark:from-zinc-900" />
     </div>
@@ -414,7 +415,7 @@ export function Island({ dock }: { dock: HTMLElement }) {
     </div>
   )
 
-  const bar = phone ? (
+  const mainBar = phone ? (
     <div className="flex shrink-0 flex-col">
       <div inert={!lift} className="grid" style={{ gridTemplateRows: lift ? '1fr' : '0fr', opacity: lift ? 1 : 0, transition: `grid-template-rows .42s ${SOFT}, opacity .3s ease-out` }}>
         <div className="min-h-0 overflow-hidden">
@@ -432,12 +433,18 @@ export function Island({ dock }: { dock: HTMLElement }) {
     </div>
   ) : row
 
+  // Keep the local draft mounted while replying publicly or sending a selection.
+  const bar = <>
+    {open && <div ref={setLinkDock} className="pt-link-dock" />}
+    <div className="pt-default-bar">{mainBar}</div>
+  </>
+
   // Docked, the panel's Comments tab: the list, what needs saying, and the same bar at its foot. The
   // panel's tab already names it, so no title; who is listening goes under the bar.
   if (docked) return createPortal(
     <div data-island data-comment-ui="" data-docked data-shoot="comments" className="flex h-full min-h-0 flex-col">
       {s.threadId && <ThreadBack />}
-      <div className="pt-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 pt-3"><CommentList /></div>
+      <div className="pt-scroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 pt-3"><CommentList linkDock={linkDock} /></div>
       <div className="shrink-0 space-y-2 px-2 pb-2 empty:hidden"><Notices /></div>
       <div hidden={!!s.threadId} className="shrink-0 border-t border-black/[.07] dark:border-white/10">
         <RoundTray /><OptionsTray />

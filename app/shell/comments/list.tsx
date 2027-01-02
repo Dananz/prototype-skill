@@ -15,6 +15,7 @@ import type { CState, Item, Quote } from './types'
 import { editable, inScope, noteSays, shotsOf } from './types'
 import { variantRef } from '../variants'
 import { LinksTray } from './links'
+import { FeedActions, FeedHeading } from './feed'
 import { aboutOf, ACTION, PinDot, PRIMARY, Reply, since, Working, Body, Icon, Listening, spanOf, SrcTag, ViewChip, PictureStrip } from './ui'
 import { besideWords, InlineImage } from './inline-image'
 
@@ -37,28 +38,34 @@ export function useRows(view: 'list' | 'editor' = 'list') {
 }
 export type Row = ReturnType<typeof useRows>['rows'][number]
 
-const Head = ({ title, n, tone = 'text-zinc-500', children }: { title: string; n: number; tone?: string; children?: ReactNode }) => (
-  <h3 className={`flex items-center gap-2 px-1 pb-1.5 pt-4 text-xs font-semibold first:pt-1 ${tone}`}>{title}<span className="rounded-full bg-zinc-900/[.06] px-1.5 text-[11px] font-medium tabular-nums dark:bg-white/10">{n}</span>{children}</h3>
-)
+function Group({ title, n, tone = 'text-zinc-500', action, children }: {
+  title: string; n: number; tone?: string; action?: ReactNode; children: ReactNode
+}) {
+  const [expanded, setExpanded] = useState(true)
+  return <section aria-label={title}>
+    <FeedHeading label={title} count={n} tone={tone} expanded={expanded} toggle={() => setExpanded(!expanded)}>{action}</FeedHeading>
+    <div hidden={!expanded}>{children}</div>
+  </section>
+}
 /**
  * Clears a whole section from the list. It asks once (the button turns into "Clear n?"), since
  * comments still with Claude are taken back from it, and it stops asking after a few seconds.
  */
 function ClearAll({ ids, what }: { ids: string[]; what: string }) {
-  const agent = useAgentName()
   const { act } = useCtx()
   const [sure, setSure] = useState(false)
   useEffect(() => { if (!sure) return; const tId = window.setTimeout(() => setSure(false), 4000); return () => clearTimeout(tId) }, [sure])
   return (
-    <button data-shoot={`clear-${what}`} onClick={() => { if (!sure) return setSure(true); setSure(false); act.removeAll(ids) }}
-      className={`ms-auto inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium ${sure ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400' : 'text-zinc-400 hover:bg-zinc-900/5 hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200'}`}>
-      <Icon name="trash" className="size-3" />{sure ? t('Clear {n}?', { n: ids.length }) : t('Clear')}
+    <button data-shoot={`clear-${what}`} data-confirm={sure || undefined} title={t('Clear')} aria-label={sure ? t('Clear {n}?', { n: ids.length }) : t('Clear')}
+      onBlur={() => setSure(false)} onKeyDown={e => { if (e.key === 'Escape') setSure(false) }} onClick={() => { if (!sure) return setSure(true); setSure(false); act.removeAll(ids) }}
+      className={`inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-1.5 text-[11px] font-medium ${sure ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400' : 'text-zinc-400 hover:bg-zinc-900/5 hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200'}`}>
+      <Icon name="trash" className="size-3.5" />{sure && t('Clear {n}?', { n: ids.length })}
     </button>
   )
 }
 const ITEM = 'flex h-9 items-center gap-2.5 rounded-lg px-2 outline-none data-[highlighted]:bg-zinc-900/[.05] dark:data-[highlighted]:bg-white/[.07]'
 /**
- * A comment's own menu, behind one ellipsis that is always there: Edit while the comment can still
+ * A comment's own menu, behind the ellipsis: Edit while the comment can still
  * be changed, and Delete, whatever became of it (a sent one is taken back from Claude). One small
  * button at the corner leaves the comment's words the card's whole width.
  */
@@ -80,7 +87,7 @@ const More = ({ item, edit, show, size = 'size-8', className = '' }: { item: Ite
     </Menu.Root>
   )
 }
-const Where = ({ item, here }: { item: Item; here: boolean }) => { const { store } = useCtx(); return !item.variant || (here && !store.get().place?.compare) ? null : <span className="shrink-0 rounded bg-zinc-900/[.05] px-1 font-mono text-[10px] text-zinc-500 dark:bg-white/10">{variantRef(null, item.variant)}</span> }
+const Where = ({ item, here }: { item: Item; here: boolean }) => { const { store } = useCtx(); return !item.variant || (here && !store.get().place?.compare) ? null : <span className="shrink-0 rounded bg-zinc-900/[.05] px-1 text-[10px] text-zinc-500 dark:bg-white/10">{variantRef(null, item.variant)}</span> }
 // What a comment carries besides its words: its screenshot, how many it tags, where in the code it is.
 const Extras = ({ item }: { item: Item }) => (item.tags.length > 0 || besideWords(item.body, shotsOf(item)).length || item.target?.src) ? (
   <span className="mt-2 block min-w-0 text-[11px] text-zinc-400">
@@ -296,7 +303,7 @@ function DoneRow({ r, active, roomy, onShow }: { r: Row; active: boolean; roomy:
   )
 }
 
-export function CommentList({ roomy, onOpen }: { roomy?: boolean; onOpen?: (id: string) => void }) {
+export function CommentList({ roomy, onOpen, linkDock }: { linkDock?: HTMLDivElement | null; roomy?: boolean; onOpen?: (id: string) => void }) {
   const agent = useAgentName()
   const { act, store } = useCtx()
   const { s, rows, held: kept } = useRows()
@@ -348,17 +355,15 @@ export function CommentList({ roomy, onOpen }: { roomy?: boolean; onOpen?: (id: 
     </Conversation>
   }
   const DraftRow = classic ? ClassicDraft : Draft
-  const spacing = classic ? 'space-y-2' : 'divide-y divide-black/[.05] dark:divide-white/[.07]'
-  // The tray of viewers' comments from share links comes first: it waits on the owner.
+  const spacing = classic ? 'space-y-2' : undefined
   const fromLinks = !!s.links?.comments.length || !!s.links?.error
-  if (!rows.length && !held) return <>{fromLinks && <LinksTray />}{!fromLinks && <p className="px-3 py-6 text-center text-xs text-zinc-400">{matchMedia('(pointer: coarse), (max-width: 639px)').matches ? t('Nothing yet. Tap the hand, then anything in the design.') : t('Nothing yet. Press C, then click anything in the design.')}</p>}</>
+  if (!rows.length && !held && !fromLinks) return <p className="px-3 py-6 text-center text-xs text-zinc-400">{matchMedia('(pointer: coarse), (max-width: 639px)').matches ? t('Nothing yet. Tap the hand, then anything in the design.') : t('Nothing yet. Press C, then click anything in the design.')}</p>
   return (
     <>
+    <FeedActions>
     <div ref={root} inert={!!thread} className="pt-feed">
-      <LinksTray />
       {(drafts.length > 0 || held) && (
-        <section aria-label={t('Ready to send')}>
-          <Head title={t('Ready to send')} n={drafts.length + (held ? 1 : 0)} />
+        <Group title={t('Ready to send')} n={drafts.length + (held ? 1 : 0)}>
           <div className={spacing}>
             {held && (
               <div className="rounded-2xl border border-dashed border-proto-primary-ring/60 bg-proto-primary-soft/50 p-3">
@@ -369,21 +374,21 @@ export function CommentList({ roomy, onOpen }: { roomy?: boolean; onOpen?: (id: 
             )}
             {drafts.map(r => <DraftRow roomy={!!roomy} key={r.item.id} r={r} active={on(r.item.id)} onOpen={() => open(r.item.id)} />)}
           </div>
-        </section>
+        </Group>
       )}
       {wait.length > 0 && (
-        <section aria-label={t('With {agent}', { agent })}>
-          <Head title={t('With {agent}', { agent })} n={wait.length} tone="text-proto-primary-soft-fg"><ClearAll what="sent" ids={wait.map(r => r.item.id)} /></Head>
+        <Group title={t('With {agent}', { agent })} n={wait.length} tone="text-proto-primary-soft-fg" action={<ClearAll what="sent" ids={wait.map(r => r.item.id)} />}>
           <div className={spacing}>{wait.map(conversation)}</div>
-        </section>
+        </Group>
       )}
       {done.length > 0 && (
-        <section aria-label={t('Done')}>
-          <Head title={t('Done')} n={done.length} tone="text-emerald-700 dark:text-emerald-400"><ClearAll what="done" ids={done.map(r => r.item.id)} /></Head>
-          <div className="divide-y divide-black/[.05] dark:divide-white/[.07]">{done.map(conversation)}</div>
-        </section>
+        <Group title={t('Done')} n={done.length} tone="text-emerald-700 dark:text-emerald-400" action={<ClearAll what="done" ids={done.map(r => r.item.id)} />}>
+          <div className={spacing}>{done.map(conversation)}</div>
+        </Group>
       )}
+      <LinksTray dock={linkDock} />
     </div>
+    </FeedActions>
     {thread && <FocusThread key={thread.item.id} r={thread} onEdit={edit} unread={!!s.unreadThreads?.has(thread.item.id)} />}
     </>
   )

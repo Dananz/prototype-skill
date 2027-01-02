@@ -10,6 +10,7 @@ import { PLACEHOLDER, useTagField } from './tag-field'
 import { isSendKey, sendKeyLabel } from './enter-sends'
 import type { Row } from './list'
 import { useSwipeReply } from './swipe-reply'
+import { HoverActions, useFeedActions } from './feed'
 import './focus-thread.css'
 
 export const PhoneReplyBox = createContext<Dispatch<SetStateAction<HTMLDivElement | null>> | null>(null)
@@ -51,22 +52,26 @@ function CommentContent({ item }: { item: Item }) {
   </>
 }
 
-function Message({ item, reply, onQuote, edit }: { item: Item; reply?: Said; onQuote?: (quote: Quote) => void; edit?: () => void }) {
+function Message({ item, reply, onQuote, edit, tools, badge, detail }: {
+  tools?: ReactNode; badge?: ReactNode; detail?: ReactNode; item: Item; reply?: Said; onQuote?: (quote: Quote) => void; edit?: () => void }) {
   const author = reply ? AGENT[reply.by] : t('You')
   const text = reply ? reply.text : plain(item) || aboutOf(item)
   const quote = onQuote && text && !edit ? () => onQuote({ author, text }) : undefined
   const swipe = useSwipeReply(quote)
+  const arrow = quote && <button className="pt-action pt-reply" data-shoot="quote-message" title={t('Quote this message')} aria-label={t('Quote this message')}
+    onClick={quote}><Icon name="reply-back" className="size-[18px]" /></button>
   return <div className={reply ? 'pt-message pt-agent' : 'pt-message pt-mine'} data-shoot={reply ? 'comment-reply' : undefined}>
     <div className="pt-bubble" {...swipe}>
       {quote && <span className="pt-swipe-mark" aria-hidden="true"><Icon name="reply-back" className="size-[18px]" /></span>}
       {reply ? <>
-        <div className="pt-author"><AgentMark by={reply.by} />{author}<Time at={reply.at} /></div>
+        <div className="pt-author" dir="ltr"><AgentMark by={reply.by} />{author}<Time at={reply.at} /></div>
         <div dir="auto" data-own-side><ChatText text={text} /></div>
       </> : <CommentContent item={item} />}
     </div>
-    {edit ? <button className="pt-action" data-shoot="edit-sent" aria-label={t('Edit this comment')} onClick={edit}><Icon name="share-pencil" /></button>
-      : quote && <button className="pt-action pt-reply" data-shoot="quote-message" title={t('Quote this message')} aria-label={t('Quote this message')}
-        onClick={quote}><Icon name="reply-back" className="size-[18px]" /></button>}
+    {badge}
+    {detail}
+    {tools ? <HoverActions beside>{arrow}{tools}</HoverActions> : edit ? <button className="pt-action" data-shoot="edit-sent" aria-label={t('Edit this comment')} onClick={edit}><Icon name="share-pencil" /></button>
+      : arrow}
   </div>
 }
 
@@ -94,30 +99,44 @@ export function Conversation({ r, active, open, unread, onShow, onEdit, children
   const s = useStore(store)
   const { item, reply } = r
   const count = replyCount(r)
-  const canAnswer = !!reply || r.state === 'done' || r.turns.length > 1
-  const quote = canAnswer ? (q: Quote) => open(item.id, q) : undefined
+  const tools = useFeedActions()
+  const agent = useAgentName()
+  const working = r.state === 'seen' && !r.stopped
+  const queued = r.state === 'sent' && !r.stopped
+  const quote = (q: Quote) => open(item.id, q)
   const draft = s.replies[item.id]
-  return <div data-comment={item.id} data-shoot="comment-row" className={`pt-conversation ${active ? 'bg-proto-primary-soft' : ''}`}>
+  const hasDraft = draft && noteSays(draft.note)
+  const activity = working || queued ? (
+    <span className={`pt-float ${working ? 'pt-thinking' : 'pt-queue'}`} dir="ltr" role="status">
+      <span className="sr-only">{working ? t('{agent} is on it', { agent }) : t('In queue')}</span>
+      {working ? <>
+        <AgentMark by={agent === AGENT.claude ? 'claude' : agent === AGENT.codex ? 'codex' : 'agent'} className="size-[18px]" />
+        <span aria-hidden="true" className="pt-dots"><i /><i /><i /></span>
+      </> : <Icon name="clock" />}
+    </span>
+  ) : null
+  const answer = <button type="button" data-shoot="comment-answer" className="pt-count pt-float pt-answer" dir="ltr"
+    aria-expanded={s.threadId === item.id} onClick={() => open(item.id)}>
+    {r.state === 'done' && reply ? <Progress r={r} unread={unread} /> : <Icon name="chat-circle" />}
+    <bdi>{count ? replyLabel(count) : t('Reply')}</bdi>
+    {unread && <span className="size-1.5 rounded-full bg-sky-500" title={t('New reply')}><span className="sr-only">{t('New reply')}</span></span>}
+    {hasDraft && <small>{t('Draft')}</small>}
+  </button>
+  const toolbar = <>
+    {!queued && !reply && !count && <button className="pt-action" data-shoot="comment-answer" onClick={() => open(item.id)} aria-label={t('Reply')} title={t('Reply')}><Icon name="reply-back" /></button>}
+    {editable(item, r.turns[0].state) && <button className="pt-action" onClick={onEdit} aria-label={t('Edit this comment')} title={t('Edit')}><Icon name="share-pencil" /></button>}
+    {(item.target || item.time) && <button className="pt-action" data-shoot="locate-comment" onClick={onShow} title={t('Show on design')} aria-label={t('Show on design')}><Icon name="target" /></button>}
+    {children}
+  </>
+  return <div {...tools} data-comment={item.id} data-shoot="comment-row" className={`pt-conversation pt-local ${active ? 'bg-proto-primary-soft' : ''}`}>
     <div className="pt-pair">
-      {canAnswer ? <Message item={item} onQuote={quote} /> :
-        <div className="pt-pending pt-bubble">
-          <button type="button" className="absolute inset-0 rounded-[inherit]" aria-label={plain(item) || aboutOf(item)}
-            onClick={editable(item, r.state) ? onEdit : onShow} />
-          <CommentContent item={item} />
-        </div>}
-      {reply && <Message item={item} reply={reply} onQuote={quote} />}
+      <Message item={item} onQuote={reply || count ? quote : undefined} tools={toolbar} badge={activity} />
+      {reply && <Message item={item} reply={reply} onQuote={quote} detail={answer} />}
     </div>
-    <div className="pt-tools">
-      <Progress r={r} unread={unread} />
-      {(item.target || item.time) && <button className="pt-action" data-shoot="locate-comment" onClick={onShow} title={t('Show on design')} aria-label={t('Show on design')}><Icon name="target" /></button>}
-      {editable(item, r.turns[0].state) && <button className="pt-action" onClick={onEdit} aria-label={t('Edit this comment')}><Icon name="share-pencil" /></button>}
-      {canAnswer && <button data-shoot="comment-answer" className="pt-count" aria-expanded={s.threadId === item.id} onClick={() => open(item.id)}>
-        <Icon name="chat-circle" />{count ? replyLabel(count) : t('Reply')}
-        {unread && <span className="size-2 rounded-full bg-sky-500" title={t('New reply')}><span className="sr-only">{t('New reply')}</span></span>}
-        {draft && noteSays(draft.note) && <small>{t('Draft')}</small>}
-      </button>}
-      {children}
-      <Time at={item.at} />
+    <div className="pt-tools" dir="ltr">
+      {(!reply && count > 0) && answer}
+      {(r.stopped || (!reply && r.state === 'done')) && <Progress r={r} />}
+      {working ? <span role="tooltip" className="pt-float pt-timestamp"><Time at={item.at} /></span> : <Time at={item.at} />}
     </div>
   </div>
 }

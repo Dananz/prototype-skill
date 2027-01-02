@@ -68,7 +68,7 @@ export async function commentReplyThreadChecks({ proto, app, openPage, fail, loc
       ${helpers}
       const row = await until(() => rows()[0]?.closest('section')?.getAttribute('aria-label') === 'Done' && rows()[0])
       if (!row) return 'thread never finished'
-      if (row.querySelector('button[aria-expanded]').getAttribute('aria-expanded') !== 'true') row.querySelector('button[aria-expanded]').click()
+      if (row.querySelector('[data-shoot=comment-answer]').getAttribute('aria-expanded') !== 'true') row.querySelector('[data-shoot=comment-answer]').click()
       return await until(() => detail()?.querySelector('[contenteditable=true]')?.textContent === 'Keep this reply while finishing', 1000) ? 'ok' : 'finishing lost the open reply draft'
     })()`)
     await capture('done-draft')
@@ -89,7 +89,7 @@ export async function commentReplyThreadChecks({ proto, app, openPage, fail, loc
       if (!await until(() => detail()?.querySelector('[role=alert]')?.textContent.includes('Reply connection failure'))) return 'failed reply offered no error'
       back()
       await until(() => !detail()?.querySelector('[contenteditable=true]'))
-      row.querySelector('button[aria-expanded]').click()
+      row.querySelector('[data-shoot=comment-answer]').click()
       if (!await until(() => detail()?.querySelector('blockquote')?.textContent.includes('Opened up the padding everywhere'))) return 'collapse lost the quote'
       return await until(() => detail()?.querySelector('[contenteditable=true]')?.textContent === 'Keep this reply while folded', 1000) ? (detail()?.querySelector('[role=alert]')?.textContent.includes('Reply connection failure') ? 'ok' : 'collapse lost the reply error') : 'collapse lost the open reply draft'
     })()`)
@@ -121,7 +121,7 @@ export async function commentReplyThreadChecks({ proto, app, openPage, fail, loc
     // Reply under the answer, in the Done row once it opens; the follow-up joins the thread.
     const answered = await page.run(`(async () => {
       ${helpers}
-      const row = await until(() => rows()[0]?.querySelector('button[aria-expanded]') && rows()[0])
+      const row = await until(() => rows()[0]?.querySelector('[data-shoot=comment-answer]') && rows()[0])
       if (!row) return 'the answered comment never showed as done'
       if (!await until(() => row.textContent.includes('Opened up the padding everywhere'))) return 'the done row does not show the reply'
       const reply = await until(() => row.querySelector('[data-shoot=comment-answer]'))
@@ -171,7 +171,7 @@ export async function commentReplyThreadChecks({ proto, app, openPage, fail, loc
       ${helpers}
       const row = await until(() => rows()[0]?.closest('section')?.getAttribute('aria-label') === 'Done' && rows()[0])
       if (!row) return 'the thread did not move to Done after the follow-up was answered'
-      if (!detail()?.querySelector('[data-shoot=comment-turn]')) row.querySelector('button[aria-expanded]').click()
+      if (!detail()?.querySelector('[data-shoot=comment-turn]')) row.querySelector('[data-shoot=comment-answer]').click()
       const turn = await until(() => detail()?.querySelector('[data-shoot=comment-turn]'))
       if (!turn || !await until(() => turn.textContent.includes('Gave the button 8 px more each side'))) return 'the reply to the follow-up is not in the thread'
       const drawer = detail().closest('[data-shoot=comments]').getBoundingClientRect()

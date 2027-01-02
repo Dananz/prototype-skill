@@ -532,6 +532,13 @@ await commentRtlChevronChecks({ proto, app, openPage, fail })
   rmSync(scratch, { recursive: true, force: true })
   process.exit(0)
 }
+if (process.argv.includes('--conversation-actions-only')) {
+  const { conversationActionsChecks } = await import('./conversation-actions-checks.mjs')
+  await conversationActionsChecks({ proto, app, local, openPage, fail })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
 if (process.argv.includes('--comment-thread-only')) {
   await commentReplyThreadChecks({ proto, app, local, openPage, fail, evidence: process.env.PROTO_IMAGE_EVIDENCE || '', phase: process.env.PROTO_IMAGE_EVIDENCE_PHASE || 'after' })
   proto(['rm', '--all'])
