@@ -306,6 +306,15 @@ a new upload of a share. A sign-in that fails comes back to the page with the dr
 account can comment, even if its owner has no GitHub account. Publishing and managing shares
 still require GitHub. Comments wait on the host until the owner acts on them.
 
+In a new or updated share, tapping the field expands the composer. The counter opens the discussion.
+Open a design and use the selector (or C on desktop) to choose an element, move up to its parent,
+go back, or switch to a point. A long press places a point. Drag to capture an area.
+Type @ or use the tag button to select a first element or reference more elements in the same draft.
+The camera opens the annotation editor. Viewers can attach up to six compressed pictures per comment.
+Pictures inherit comment visibility and load separately from the discussion.
+The owner can open them in From links. Forwarded feedback includes the element descriptions and
+the number of pictures. The pictures stay in From links.
+
 To enable Google on a GitHub-enabled host, register a Google OAuth web client with the exact
 redirect URI `https://prtype.dev/auth/google/callback` (use the host's own domain). Apply D1
 migrations and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as Worker secrets. Without

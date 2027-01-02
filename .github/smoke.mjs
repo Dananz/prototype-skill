@@ -643,6 +643,16 @@ if (process.argv.includes('--share-frames-only')) {
   console.log('OK: focused share frame checks')
   process.exit(0)
 }
+if (process.argv.includes('--share-comments-only')) {
+  const { shareCommentsChecks } = await import('./share-comments-checks.mjs')
+  const { buildShare } = await import('../app/share/build.mjs')
+  proto(['add', 'share-link', '--title', 'Share link', '--variants', 'A:One,B:Two,C:Three'])
+  for (const id of ['A','B','C']) writeFileSync(join(app, 'src/protos/share-link', id + '.tsx'), 'export default function Sample() { return <main><h1>MARK-' + id + '</h1></main> }')
+  await shareCommentsChecks({ app, openPage, fail, buildShare, tools: process.env.PROTO_SHARE_TOOLS || join(process.env.HOME, '.prototypes/share-tools') })
+  proto(['rm', '--all'])
+  rmSync(scratch, { recursive: true, force: true })
+  process.exit(0)
+}
 if (process.argv.includes('--share-link-only')) {
   await shareRepairChecks({ proto, app, local, openPage, fail, keepShots })
   await shareLinkChecks({ proto, app, local, openPage, fail })

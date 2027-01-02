@@ -114,13 +114,17 @@ export function metered(env) {
   let written = 0
   const add = r => { written += Number(r?.meta?.rows_written ?? 0); return r }
   const wrap = s => ({
+    statement: s,
     bind: (...a) => wrap(s.bind(...a)),
     first: (...a) => s.first(...a),
     all: async () => add(await s.all()),
     run: async () => add(await s.run()),
   })
   return {
-    env: { ...env, DB: { prepare: q => wrap(env.DB.prepare(q)) } },
+    env: { ...env, DB: {
+      prepare: q => wrap(env.DB.prepare(q)),
+      batch: async statements => (await env.DB.batch(statements.map(s => s.statement))).map(add),
+    } },
     async flush() {
       if (written > 0) await spend(env.DB, 'd1_write', written)
       written = 0

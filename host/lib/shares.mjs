@@ -81,6 +81,7 @@ export async function deleteShare(env, ids, id) {
   await queueKey(env, key)
   await env.DB.prepare('UPDATE shares SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?').bind(Date.now(), id).run()
   // Deleting a share deletes its comments (spec: Data and privacy); the row stays as a tombstone.
+  await env.DB.prepare('DELETE FROM comment_images WHERE share_id = ?').bind(id).run()
   await env.DB.prepare('DELETE FROM comments WHERE share_id = ?').bind(id).run()
   await env.DB.prepare('DELETE FROM presence WHERE share_id = ?').bind(id).run()
   if (await dropKey(env, key)) await env.DB.prepare('DELETE FROM kv_trash WHERE key = ?').bind(key).run()

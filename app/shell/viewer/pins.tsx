@@ -15,11 +15,10 @@
 // document) before the design does, on the design and on what it puts on the page's body (its menus
 // and dialogs), and stops what a press, a tap or a key would do there. A frame that can't be reached (a
 // share opened from disk) gets no pins and no pin mode.
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { Popover } from '@base-ui/react/popover'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../i18n'
-import { drafts, ofDesign, useTalk, uuid, type Note, type Placing, type Target } from './comments'
-import { Icon, card } from './ui'
+import { ofDesign, useTalk, type Note, type Placing, type Target } from './comments'
+import { Icon } from './ui'
 
 /** From the mount down, one `tag:nth-child(n)` per level. */
 export function pathOf(mount: Element, el: Element) {
@@ -59,6 +58,7 @@ export function targetOf(mount: Element, el: Element, cx: number, cy: number, vi
     ...(src && src.length <= 300 ? { src } : {}),
     ...(component && component.length <= 100 ? { component } : {}),
     ...(path && path.length <= 1000 ? { path } : {}),
+    kind: 'element', label: labelOf(el),
     x: round(((cx - r.left) / (r.width || 1)) * 100), y: round(((cy - r.top) / (r.height || 1)) * 100), view,
   }
 }
@@ -99,8 +99,8 @@ function cursorSheet(doc: Document) {
   doc.head.append(s)
 }
 
-type Pos = { left: number; top: number; lost?: boolean }
-type Box = Pos & { width: number; height: number }
+type Pos = { box?: Box; left: number; top: number; lost?: boolean }
+type Box = { left: number; top: number; width: number; height: number }
 
 /**
  * The pins of one design, over it. mount: its `[data-mount]` (in this page or the frame's).
@@ -115,6 +115,12 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
   pick?: { on: boolean; at: () => EventTarget | null; view: () => Target['view'] }
 }) {
   const talk = useTalk()
+  useLayoutEffect(() => {
+    if (!ready || !pick || kind === 'desk') return
+    const ref = talk.design
+    ref.current = { mount, where: kind, view: pick.view }
+    return () => { ref.current = null }
+  }, [ready, kind, mount, pick?.view])
   const layer = useRef<HTMLDivElement>(null)
   const { here, num } = ofDesign(talk.notes, variant)
   const pinned = here.filter(n => n.target)
@@ -141,16 +147,37 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
       const next: Record<string, Pos | null> = {}
       const all: [string, Target][] = now.current.pinned.map(n => [n.id, n.target!])
       if (now.current.placing) all.push(['placing', now.current.placing.target])
+      if (talk.preview && kind !== 'desk') all.push(['preview', talk.preview])
       let k = 0
       for (const [id, tg] of all) {
         if (!m) { next[id] = null; continue }
         const el = anchorOf(m, tg)
-        if (el) { next[id] = placeIn(l, el, tg.x, tg.y); continue }
+        if (el) {
+          const box = boxIn(l, el)
+          if (tg.kind === 'region' && tg.rect) {
+            const [x, y, w, h] = tg.rect
+            box.left += box.width * x / 100; box.top += box.height * y / 100
+            box.width *= w / 100; box.height *= h / 100
+          }
+          const element = tg.kind === 'element' || tg.kind === 'region'
+          const pos = element ? { left: box.left + box.width, top: box.top } : placeIn(l, el, tg.x, tg.y)
+          if (element) {
+            const gap = 31 * (scale || (kind === 'desk' ? deskPin() : 1))
+            pos.left = Math.max(gap / 2, Math.min(l.offsetWidth - gap / 2, pos.left))
+            const start = pos.left
+            for (let j = 0; j < all.length && Object.values(next).some(p => p && Math.abs(p.top - pos.top) < gap && Math.abs(p.left - pos.left) < gap); j++) {
+              pos.left += start > l.offsetWidth / 2 ? -gap : gap
+              if (pos.left < gap / 2 || pos.left > l.offsetWidth - gap / 2) { pos.left = start; pos.top += gap }
+            }
+          }
+          next[id] = { ...pos, box: element ? box : undefined }
+          continue
+        }
         const corner = placeIn(l, rootOf(m), 0, 0)
         next[id] = { left: Math.max(0, corner.left) + 20 + 34 * k++, top: Math.max(0, corner.top) + 8, lost: true }
       }
       setPos(was => (JSON.stringify(was) === JSON.stringify(next) ? was : next))
-      const lost = Object.entries(next).filter(([id, p]) => p?.lost && id !== 'placing').map(([id]) => id)
+      const lost = Object.entries(next).filter(([id, p]) => p?.lost && id !== 'placing' && id !== 'preview').map(([id]) => id)
       talkNow.current.setLost(layerKey, lost)
       const h = hovered.current
       setHover(h && h.isConnected ? boxIn(l, h) : null)
@@ -174,15 +201,13 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
     const waiting = bind() ? 0 : setInterval(() => { if (bind()) clearInterval(waiting) }, 200)
     window.addEventListener('resize', soon)
     return () => { cancelAnimationFrame(frame); clearInterval(every); clearInterval(waiting); off(); window.removeEventListener('resize', soon) }
-  }, [ready, mount, pinned.length, placing, talk.notes, layerKey])
+  }, [ready, mount, pinned.length, placing, talk.notes, layerKey, scale, talk.preview])
   // Gone, this layer's pins are lost to no one.
   useEffect(() => () => talkNow.current.setLost(layerKey, []), [layerKey])
 
   // Pin mode: the element under the pointer is outlined; a click or a tap places a pin there and
   // opens the composer. The design gets none of it: no press, tap, click or key (Esc still leaves),
   // and a tap doesn't put the focus in its fields. A click the keyboard made places nothing.
-  const composing = useRef(false)
-  composing.current = !!placing
   const pickNow = useRef(pick)
   pickNow.current = pick
   useEffect(() => {
@@ -200,21 +225,43 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
       const el = e.target as Element | null
       if (!el || typeof el.closest !== 'function' || el === m) return null
       if (m.contains(el)) return el
-      if (el === doc.body || !doc.body.contains(el)) return null
+      if (el === doc.body || el.closest('[data-shot-editor], [data-image-view]') || !doc.body.contains(el)) return null
       return kind === 'full' || !el.closest('[data-viewer]') ? el : null
     }
-    const move = (e: Event) => { const el = inside(e); if (el !== hovered.current) { hovered.current = el; const l = layer.current; setHover(el && l ? boxIn(l, el) : null) } }
+    let start: { x: number; y: number } | undefined
+    const move = (e: Event) => {
+      const el = inside(e)
+      if (start && layer.current && el) {
+        const { clientX, clientY } = e as MouseEvent
+        const a = rootOf(m).getBoundingClientRect()
+        const b = boxIn(layer.current, rootOf(m))
+        setHover({ left: b.left + (Math.min(start.x, clientX)-a.left) * b.width / a.width,
+          top: b.top + (Math.min(start.y, clientY)-a.top) * b.height / a.height,
+          width: Math.abs(clientX-start.x) * b.width / a.width, height: Math.abs(clientY-start.y) * b.height / a.height })
+        return
+      }
+      if (el !== hovered.current) { hovered.current = el; const l = layer.current; setHover(el && l ? boxIn(l, el) : null) }
+    }
     const leave = () => { hovered.current = null; setHover(null) }
-    let wasComposing = false
-    const place = (el: Element, x: number, y: number) => {
-      if (wasComposing) { wasComposing = false; talk.setPlacing(null); return }
-      talk.setPlacing({ id: uuid(), variant, target: targetOf(m, el, x, y, pickNow.current!.view()), where: kind })
+    const place = (el: Element, x: number, y: number, point = false) => {
+      const view = pickNow.current!.view()
+      let target = targetOf(m, el, x, y, view)
+      if (point) target.kind = 'point'
+      if (start && Math.abs(x - start.x) > 8 && Math.abs(y - start.y) > 8) {
+        const root = rootOf(m)
+        const a = targetOf(m, root, Math.min(start.x, x), Math.min(start.y, y), view)
+        const b = targetOf(m, root, Math.max(start.x, x), Math.max(start.y, y), view)
+        target = { ...a, kind: 'region', label: t('Area'), rect: [a.x, a.y, b.x - a.x, b.y - a.y] }
+      }
+      start = undefined
+      leave()
+      talkNow.current.setPlacing({ variant, target, where: kind, tag: talkNow.current.pickTag })
     }
     const stop = (e: Event) => {
       if (!inside(e)) return
       e.stopPropagation()
       if ((e as PointerEvent).pointerType !== 'touch') e.preventDefault()
-      if (e.type === 'pointerdown' || e.type === 'mousedown') wasComposing = composing.current
+      if (e.type === 'mousedown') start = { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY }
     }
     const click = (e: Event) => {
       const el = inside(e)
@@ -226,28 +273,35 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
     }
     // A tap: the scroll it may be stays the design's; a tap that didn't move pins, and its click and
     // focus never happen (the touchend is cancelled).
-    let touch: { x: number; y: number; el: Element; moved: boolean } | null = null
+    let touch: { time: number; x: number; y: number; el: Element; moved: boolean } | null = null
     const tStart = (e: TouchEvent) => {
       const el = inside(e)
       if (!el) return
       e.stopPropagation()
-      wasComposing = composing.current
-      touch = { x: e.touches[0].clientX, y: e.touches[0].clientY, el, moved: false }
+      start = undefined
+      touch = { time: Date.now(), x: e.touches[0].clientX, y: e.touches[0].clientY, el, moved: false }
     }
     const tMove = (e: TouchEvent) => {
       if (!touch) return
       e.stopPropagation()
+      if (e.touches.length !== 1) { touch = null; return }
       if (Math.hypot(e.touches[0].clientX - touch.x, e.touches[0].clientY - touch.y) > 10) touch.moved = true
+      if (touch.moved && Math.abs(e.touches[0].clientX - touch.x) > 10 && e.cancelable) e.preventDefault()
     }
     const tEnd = (e: TouchEvent) => {
       if (!touch) return
       e.stopPropagation()
       const t0 = touch
       touch = null
-      if (t0.moved) return
+      if (t0.moved) {
+        if (!e.cancelable || !e.changedTouches.length) return
+        const end = e.changedTouches[0]
+        if (Math.abs(end.clientX - t0.x) < 10 || Math.abs(end.clientY - t0.y) < 10) return
+        start = t0
+      }
       e.preventDefault()
       const c = e.changedTouches[0]
-      place(t0.el, c?.clientX ?? t0.x, c?.clientY ?? t0.y)
+      place(t0.el, c?.clientX ?? t0.x, c?.clientY ?? t0.y, Date.now() - t0.time > 450)
     }
     // Keys in the design are not the design's while pins are placed; Esc goes on (it leaves pin mode),
     // Tab still moves, and C leaves too.
@@ -293,7 +347,13 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
     if (el) bringIn(el)
   }, [talk.seek])
 
-  const pinRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const m = mount()
+    if (!talk.preview || kind === 'desk' || !m) return
+    const el = anchorOf(m, talk.preview)
+    if (el) bringIn(el)
+  }, [talk.preview])
+  const selected = placing ? pos.placing : talk.preview ? pos.preview : talk.open && talk.active ? pos[talk.active] : null
   const desk = kind === 'desk'
   // Pins on the desk and in a device are drawn at a zoom; --pin keeps them their size on screen.
   const sized = kind !== 'phone' || !!scale
@@ -301,18 +361,19 @@ export function Pins({ variant, mount, kind, pick, ready = true, scale }: {
     <div ref={layer} data-pins={kind} data-pin-mode={pick?.on ? '' : undefined}
       style={scale ? { ['--pin' as string]: String(Math.max(1, scale)) } : undefined}
       className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-      {hover && <div data-pin-outline className="absolute rounded-[3px] ring-2 ring-sky-500" style={hover} />}
+      {!placing && hover && <div data-pin-outline className="selection-outline" style={hover} />}
+      {selected?.box && <div data-pin-outline className="selection-outline" style={selected.box} />}
       {pinned.map(n => {
         const p = pos[n.id]
         if (!p) return null
         return <PinButton key={n.id} n={n} num={num.get(n.id)!} at={p} desk={desk} sized={sized} active={talk.active === n.id} onClick={() => talk.onPin(n)} />
       })}
-      {placing && pos.placing && (
-        <span ref={pinRef} data-pin-new className={`absolute grid size-7 -translate-x-1/2 -translate-y-full place-items-center rounded-full rounded-bl-none bg-sky-500 text-white shadow-lg ring-2 ring-white ${sized ? 'origin-bottom [scale:var(--pin,1)]' : ''}`} style={pos.placing}>
+      {placing && pos.placing && !pos.placing.box && (
+        <span data-pin-new className={`absolute grid size-7 -translate-x-1/2 -translate-y-full place-items-center rounded-full rounded-bl-none bg-sky-500 text-white shadow-lg ring-2 ring-white ${sized ? 'origin-bottom [scale:var(--pin,1)]' : ''}`} style={{ left: pos.placing.left, top: pos.placing.top }}>
           <Icon name="plus" className="size-3.5" />
         </span>
       )}
-      {placing && pos.placing && <Composer placing={placing} anchor={pinRef} />}
+      {placing && pos.placing && <TargetTools placing={placing} pos={pos.placing} layer={layer.current} />}
     </div>
   )
 }
@@ -332,57 +393,43 @@ function PinButton({ n, num, at, desk, sized, active, onClick }: { n: Note; num:
 /** How much a desk pin is scaled up to keep its size on screen (the desk's --pin). */
 const deskPin = () => Number(getComputedStyle(document.querySelector('[data-world]') ?? document.body).getPropertyValue('--pin')) || 1
 
-/** Writing the comment of a pin just placed: at the pin, Enter sends, Shift+Enter is a new line, Esc lets it go. */
-/** One placement is one comment: its id goes with every send of it (Send again after no answer is the same comment to the host). */
-function Composer({ placing, anchor }: { placing: Placing; anchor: RefObject<HTMLSpanElement | null> }) {
+export function labelOf(el: Element) {
+  return (el.getAttribute('aria-label') || el.getAttribute('data-label') || el.getAttribute('alt') || el.getAttribute('placeholder') ||
+    el.textContent?.trim().replace(/\s+/g, ' ') || el.getAttribute('data-proto-component') || el.localName).slice(0, 64)
+}
+
+/** Keep the toolbar at screen scale even inside the scaled phone frame. */
+export function TargetTools({ placing, pos, layer }: { placing: Placing; pos: Pos; layer: HTMLElement | null }) {
   const talk = useTalk()
-  const key = drafts.key(placing.variant, true)
-  const [text, setText] = useState(() => drafts.get(key))
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const area = useRef<HTMLTextAreaElement>(null)
-  // The id a send went out under, with its text: Send again with that text reuses it (the host stores it
-  // once); edited text is another comment, under a new id, and the unsent card it replaces leaves.
-  const tried = useRef<{ id: string; body: string } | null>(null)
-  const change = (v: string) => { setText(v); drafts.set(key, v); if (error) setError('') }
-  const send = async () => {
-    const body = text.trim()
-    if (!body || busy) return
-    setBusy(true)
-    const was = tried.current
-    const id = !was ? placing.id : was.body === body ? was.id : uuid()
-    if (was && id !== was.id && talk.notes.some(n => n.id === was.id && n.failed)) void talk.remove(was.id)
-    tried.current = { id, body }
-    const r = await talk.add(id, placing.variant, body, placing.target)
-    setBusy(false)
-    if (!r.ok) { if (r.refused) tried.current = { id: uuid(), body }; setError(r.why); return }
-    drafts.set(key, '')
-    talk.setPlacing(null)
+  const { target, trail = [] } = placing
+  const m = talk.design.current?.mount(), el = m && anchorOf(m, target)
+  if (!el || !m || !layer) return null
+  const group = el.parentElement?.closest('button, a, section, article, form, li, [role=button], [data-label]')
+  const parent = group && m.contains(group) ? group : el.parentElement
+  const point = target.kind === 'point'
+  const zoom = layer.getBoundingClientRect().width / layer.offsetWidth || 1
+  const b = pos.box ?? { ...pos, width: 0, height: 0 }
+  const up = () => {
+    if (!parent) return
+    const r = el.getBoundingClientRect()
+    talk.setPlacing({ ...placing, trail: [...trail, target], target: targetOf(m, parent, r.left + r.width * target.x / 100, r.top + r.height * target.y / 100, target.view) })
   }
-  const owner = talk.owner || t('the owner')
-  const root = document.querySelector<HTMLElement>('[data-viewer]')
-  return (
-    <Popover.Root open onOpenChange={o => { if (!o) talk.setPlacing(null) }}>
-      <Popover.Portal container={root}>
-        <Popover.Positioner anchor={anchor} side="bottom" align="start" sideOffset={8} collisionPadding={12} className="z-50">
-          <Popover.Popup data-pin-composer initialFocus={area} dir={document.documentElement.dir}
-            className={`${card} w-[min(320px,calc(100vw-24px))] origin-[var(--transform-origin)] p-2 shadow-2xl outline-none transition-[opacity,scale] duration-150 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 motion-reduce:transition-none`}>
-            <Popover.Title className="sr-only">{t('Comment on this spot')}</Popover.Title>
-            <textarea ref={area} value={text} rows={3} dir="auto" onChange={e => change(e.target.value)} placeholder={t('Say what you think…')}
-              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }}
-              className="block w-full resize-none rounded-xl bg-zinc-900/[.05] px-3 py-2 text-[14px] text-zinc-900 outline-none placeholder:text-zinc-500 focus-visible:ring-1 focus-visible:ring-sky-500 dark:bg-white/[.07] dark:text-zinc-100 dark:placeholder:text-zinc-400" />
-            {error && <p data-comment-error role="alert" className="mt-1.5 px-1 text-[12px] text-red-600 dark:text-red-400">{error}</p>}
-            {!talk.told && <p data-told className="mt-1.5 px-1 text-[12px] leading-snug text-zinc-500 dark:text-zinc-400">{t('Everyone with this link sees your name and comments.')}</p>}
-            <div className="mt-2 flex items-center justify-end gap-1.5">
-              <Popover.Close className="h-8 rounded-lg px-3 text-[13px] font-medium text-zinc-600 hover:bg-zinc-900/5 dark:text-zinc-300 dark:hover:bg-white/10">{t('Cancel')}</Popover.Close>
-              <button onClick={() => void send()} disabled={!text.trim() || busy}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-500 px-3 text-[13px] font-medium text-white disabled:opacity-40">
-                <Icon name="send" className="size-3.5" />{t('Send to {owner}', { owner })}
-              </button>
-            </div>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  )
+  const mid = Math.min(126 / zoom, layer.offsetWidth / 2)
+  const left = Math.max(mid, Math.min(layer.offsetWidth - mid, b.left + b.width / 2))
+  // A whole-screen parent has neither an open top nor a visible bottom.
+  // Keep Back and Comment inside the visible design, above the composing field.
+  const frame = layer.getBoundingClientRect()
+  const bottom = Math.min(frame.bottom, window.innerHeight, document.querySelector('[data-viewer-bar]')?.getBoundingClientRect().top ?? Infinity)
+  const limit = (bottom - frame.top - 40) / zoom
+  const below = b.top + b.height + 6 / zoom
+  const wanted = b.top > 44 / zoom ? b.top - (point ? 65 : 38) / zoom : below <= limit ? below : 10 / zoom
+  const top = Math.max(0, Math.min(limit, wanted))
+  return <div data-target-tools className="target-tools" style={{ left, top, transform: 'translateX(-50%) scale(' + 1 / zoom + ')' }}>
+    {parent && parent !== m && m.contains(parent) && <button data-parent onClick={up}><Icon name="parent" />{t('Expand')}</button>}
+    {trail.length > 0 && <button data-child aria-label={t('Go back')} onClick={() => talk.setPlacing({ ...placing, target: trail[trail.length - 1], trail: trail.slice(0, -1) })}><Icon name="child" /></button>}
+    {target.kind !== 'region' && <button data-to-pin onClick={() => talk.setPlacing({ ...placing, target: { ...target, kind: point ? 'element' : 'point' } })}>
+      <Icon name={point ? 'selection' : 'pin'} />{point ? t('Element') : t('Pin')}
+    </button>}
+    <button onClick={() => document.querySelector<HTMLTextAreaElement>('[data-comment-field]')?.focus({ preventScroll: true })}><Icon name="chat-text" />{t('Comment')}</button>
+  </div>
 }

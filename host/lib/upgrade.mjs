@@ -5,6 +5,7 @@
 import { namesOf } from './routes.mjs'
 
 const TABLES = [
+  `CREATE TABLE IF NOT EXISTS comment_images ( share_id TEXT NOT NULL, comment_id TEXT NOT NULL, position INTEGER NOT NULL, image TEXT NOT NULL, PRIMARY KEY (share_id, comment_id, position) )`,
   `CREATE TABLE IF NOT EXISTS google_viewers (id INTEGER PRIMARY KEY AUTOINCREMENT, subject_hash TEXT NOT NULL UNIQUE)`,
   `CREATE TABLE IF NOT EXISTS viewers (gh_id INTEGER PRIMARY KEY, login TEXT NOT NULL, name TEXT, avatar TEXT, seen_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS caps (what TEXT NOT NULL, slot INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (what, slot))`,
@@ -20,7 +21,7 @@ const TABLES = [
 const COLUMNS = {
   ids: [['reserved_by', 'TEXT REFERENCES owners(id)'], ['reserved_until', 'INTEGER']],
   comments: [
-    ['gh_id', 'INTEGER'], ['variant', 'TEXT'], ['target', 'TEXT'], ['owner_reply_at', 'INTEGER'],
+    ['gh_id', 'INTEGER'], ['variant', 'TEXT'], ['target', 'TEXT'], ['details', 'TEXT'], ['owner_reply_at', 'INTEGER'],
     ['deleted', 'INTEGER NOT NULL DEFAULT 0'], ['withdrawn', 'INTEGER NOT NULL DEFAULT 0'],
   ],
   shares: [['html_key', 'TEXT'], ['message', 'TEXT'], ['card_key', 'TEXT'], ['purged_at', 'INTEGER'], ['disabled_at', 'INTEGER']],

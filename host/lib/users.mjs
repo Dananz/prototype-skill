@@ -197,6 +197,7 @@ export async function tombstone(env, where, arg) {
   await env.DB.prepare(`INSERT INTO kv_trash (key, at) SELECT COALESCE(html_key, 'html:' || id || ':' || version), ? ${live} AND purged_at IS NULL ON CONFLICT(key) DO NOTHING`).bind(now, arg).run()
   await env.DB.prepare(`INSERT INTO kv_trash (key, at) SELECT card_key, ? ${live} AND card_key IS NOT NULL ON CONFLICT(key) DO NOTHING`).bind(now, arg).run()
   await env.DB.prepare(`UPDATE shares SET deleted_at = ? WHERE ${where} AND deleted_at IS NULL`).bind(now, arg).run()
+  await env.DB.prepare(`DELETE FROM comment_images WHERE share_id IN (SELECT id FROM shares WHERE ${where})`).bind(arg).run()
   await env.DB.prepare(`DELETE FROM comments WHERE share_id IN (SELECT id FROM shares WHERE ${where})`).bind(arg).run()
   await env.DB.prepare(`DELETE FROM presence WHERE share_id IN (SELECT id FROM shares WHERE ${where})`).bind(arg).run()
 }

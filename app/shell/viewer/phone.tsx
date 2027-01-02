@@ -80,7 +80,7 @@ export function Phone({ screens, i, go, step, root, row, screen }: {
           {design}
         </section>
       )}
-      <div dir={rtl ? 'rtl' : 'ltr'} className={`absolute inset-x-0 z-10 flex h-7 justify-center transition-opacity duration-200 motion-reduce:transition-none ${row ? 'bottom-[calc(max(12px,env(safe-area-inset-bottom))+66px)]' : 'bottom-[max(12px,env(safe-area-inset-bottom))]'} ${talk.open ? 'pointer-events-none opacity-0' : ''}`}>
+      <div dir={rtl ? 'rtl' : 'ltr'} className={`absolute inset-x-0 z-10 flex h-7 justify-center transition-opacity duration-200 motion-reduce:transition-none ${row ? 'bottom-[calc(max(12px,env(safe-area-inset-bottom))+66px)]' : 'bottom-[max(12px,env(safe-area-inset-bottom))]'} ${talk.open || talk.expanded || talk.pinMode ? 'pointer-events-none opacity-0' : ''}`}>
         <Jump screens={screens} i={i} go={go} step={step} root={root} named />
       </div>
     </>

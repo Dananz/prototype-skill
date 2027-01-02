@@ -362,6 +362,16 @@ export function shareServer({ root, session, receive, emit, pollMs = pollEvery(p
       if (data.refresh !== false) await poll()
       return trayView(root)
     },
+    async picture(data) {
+      const c = item(data)
+      const share = readShares(root).find(e => e.id === c.share.id)
+      if (!share || !Number.isInteger(data.position) || data.position < 0 || data.position >= (c.photos || 0)) throw failure(404, 'No such picture.')
+      const api = clientFor(share.host)
+      if (!api) throw failure(401, 'Sign in to the share host first.')
+      const { image } = await api.picture(c.id, share.id, data.position)
+      if (typeof image !== 'string' || image.length > 350000 || !image.startsWith('data:image/jpeg;base64,/9j/')) throw failure(422, 'Invalid picture.')
+      return { image }
+    },
     async send(data) {
       const ids = Array.isArray(data.ids) ? data.ids.filter(x => typeof x === 'string').slice(0, 50) : []
       if (!ids.length) throw failure(400, 'send { ids }, comment ids from the tray')

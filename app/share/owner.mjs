@@ -227,6 +227,7 @@ export function client(host, token, { fetch = globalThis.fetch, timeout = 60_000
     /** { comments: OwnerComment[], now }: every comment on the owner's live shares changed at or after `since`. */
     comments: since => call('GET', `/api/owner/comments${since ? `?since=${Number(since)}` : ''}`),
     /** One comment's status, the owner's reply or hidden; `share` settles a comment id two shares have. */
+    picture: (id, share, position) => call('GET', `/api/owner/comments/${encodeURIComponent(id)}?share=${encodeURIComponent(share)}&image=${position}`),
     patch: (id, body, share) => call('PATCH', `/api/owner/comments/${encodeURIComponent(id)}`, { body: JSON.stringify({ ...body, ...(share ? { share } : {}) }), headers: json }),
     /** Revokes this Mac's token on the host (signout). */
     signout: () => call('POST', '/api/owner/signout'),

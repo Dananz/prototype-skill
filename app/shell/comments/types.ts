@@ -140,7 +140,10 @@ export type LinkComment = {
   version: number
   /** The viewer's words, plain text. Render as text only, never as HTML. */
   body: string
-  target: { src?: string; component?: string; path?: string; x: number; y: number; view: { size: string; w: number; h: number } } | null
+  photos?: number
+  quote?: string
+  tags?: NonNullable<LinkComment['target']>[]
+  target: { label?: string; src?: string; component?: string; path?: string; x: number; y: number; view: { size: string; w: number; h: number } } | null
   status: 'new' | 'sent' | 'working' | 'done'
   owner_reply: string | null
   owner_reply_at: number | null
