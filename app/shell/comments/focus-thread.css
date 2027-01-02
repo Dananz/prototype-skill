@@ -38,7 +38,7 @@
 .pt-action, .pt-count { border-radius: 20px; min-height: 32px; padding-inline: 8px; }
 .pt-action { display: grid; place-items: center; flex: none; color: var(--pt-muted, currentColor); }
 :is(.pt-action, .pt-count):hover { background: rgb(128 128 138 / .14); color: var(--pt-ink); }
-.pt-mine .pt-bubble, .pt-pending {
+.pt-mine .pt-bubble {
   /* The same chips also live on pale cards and in editors. Invert their
      local palette only on a solid outgoing bubble. */
   --proto-primary-soft: color-mix(in srgb, var(--proto-primary-fg) 92%, var(--proto-primary));
@@ -46,8 +46,6 @@
   padding: 9px 13px; background: var(--proto-primary); color: var(--proto-primary-fg);
   border-radius: 16px 16px 6px 16px;
 }
-.pt-pending { position: relative; width: fit-content; max-width: 90%; margin-left: auto; }
-.pt-pending :is(a, [role=link], [data-img], [data-shoot=comment-pictures]) { position: relative; }
 .pt-bubble [data-comment-tag] { max-width: calc(100% - 2px); white-space: normal; }
 .pt-bubble [data-img] { max-width: min(14rem, calc(100% - 2px)); }
 /* The device label follows the reply, independently of the quote and shell language. */
@@ -57,7 +55,7 @@
 .pt-bubble [data-shoot=comment-pictures] > span { padding: 6px 0 0; }
 .pt-bubble [role=link], .pt-bubble a, .pt-quote a { text-decoration: underline; text-underline-offset: 2px; }
 .pt-agent a, .pt-composer a { color: var(--proto-primary-soft-fg); }
-.pt-mine .pt-quote, .pt-pending .pt-quote { margin: 0 0 7px; padding: 5px 9px; background: rgb(0 0 0 / .12); border-radius: 4px; }
+.pt-mine .pt-quote { margin: 0 0 7px; padding: 5px 9px; background: rgb(0 0 0 / .12); border-radius: 4px; }
 .pt-pair .pt-mine + .pt-agent { margin-top: 10px; }
 .pt-pair .pt-agent .pt-bubble { flex: 1; max-width: none; }
 .pt-thread { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--pt-panel); z-index: 1; }
@@ -83,7 +81,7 @@
 .pt-input { flex: 1; min-width: 0; min-height: 36px; max-height: min(18dvh, 120px); overflow: auto; padding: 7px 2px; white-space: pre-wrap; text-align: start; outline: none; cursor: text; }
 .pt-latest { position: absolute; inset-inline: 0; top: -42px; margin-inline: auto; width: 34px; height: 34px; background: var(--pt-surface); box-shadow: 0 2px 12px #0002; border: 1px solid var(--pt-line); }
 @media (hover: hover) and (pointer: fine) {
-  .pt-message:not(:hover):not(:focus-within) .pt-reply { opacity: 0; }
+  .pt-message:not(:hover):not(:focus-within) > .pt-reply { opacity: 0; }
 }
 @media (pointer: coarse) {
   /* Swipe to quote on touch. Keep the same action available to screen

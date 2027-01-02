@@ -171,6 +171,11 @@ export function Chip({ t: target, n }: { t?: Target; n: number }) {
 /** Keep URLs isolated from surrounding RTL prose and punctuation. Only HTTP(S)
  * destinations become links, and only in chat, outside buttons and editors. */
 export function ChatText({ text }: { text: string }) {
+  const lines = text.split(/\r?\n(?:[ \t]*\r?\n)+/)
+  return lines.map((line, index) => <span key={index}>{index > 0 && <span className="pt-paragraph" />}<ChatLine text={line} /></span>)
+}
+
+function ChatLine({ text }: { text: string }) {
   const parts: ReactNode[] = []
   let start = 0
   for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"`]+/gi)) {

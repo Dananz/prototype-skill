@@ -279,9 +279,9 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
 
   // Reply shows on the viewer's side.
   await click(page, `[data-link-card="${first}"] [data-link-reply]`)
-  await waitFor(page, `!!document.querySelector('[data-link-card="${first}"] [data-link-reply-box]')`, 'reply: no box')
-  await type(page, `[data-link-card="${first}"] [data-link-reply-box]`, 'OWNER-REPLY thanks, bigger now')
-  await click(page, `[data-link-card="${first}"] [data-link-reply-send]`)
+  await waitFor(page, `!!document.querySelector('[data-link-editor="${first}"] [data-link-reply-box]')`, 'reply: no box')
+  await type(page, `[data-link-editor="${first}"] [data-link-reply-box]`, 'OWNER-REPLY thanks, bigger now')
+  await click(page, `[data-link-editor="${first}"] [data-link-reply-send]`)
   assert(await until(async () => (await viewerList()).find(c => c.id === first)?.owner_reply === 'OWNER-REPLY thanks, bigger now', 15_000), 'reply: the viewer does not see the owner\'s reply')
   await waitFor(page, `document.querySelector('[data-link-card="${first}"]').textContent.includes('OWNER-REPLY')`, 'reply: the card does not show the reply')
 
@@ -324,8 +324,11 @@ export async function shareSheetChecks({ proto, app, openPage, fail, shots }) {
 
   // Send one, then the two picked: two batches, every comment carrying where it came from.
   const newBatches = () => existsSync(join(inboxDir, 'new')) ? readdirSync(join(inboxDir, 'new')).filter(b => !batchesBefore.has(b) && !b.startsWith('.')) : []
+  await click(page, '[data-link-clear]')
   await click(page, `[data-link-card="${first}"] [data-link-send]`)
   assert(await until(() => newBatches().length === 1, 15_000), 'Send to Claude: no batch in the inbox')
+  await click(page, `[data-link-card="${second}"] [data-link-select]`)
+  await click(page, `[data-link-card="${third}"] [data-link-select]`)
   await click(page, '[data-link-send-many]')
   assert(await until(() => newBatches().length === 2, 15_000), 'Send 2 to Claude: no second batch')
   const sentFrom = newBatches().flatMap(b => JSON.parse(readFileSync(join(inboxDir, 'new', b, 'batch.json'), 'utf8')).comments.map(c => c.from?.comment)).sort()

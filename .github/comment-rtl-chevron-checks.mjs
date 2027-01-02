@@ -60,7 +60,9 @@ export async function commentRtlChevronChecks({ proto, app, openPage, fail }) {
             const bubble = message.querySelector('.pt-bubble').getBoundingClientRect()
             const arrow = message.querySelector('[data-shoot=quote-message]')?.getBoundingClientRect()
             if (!arrow?.width) return 'missing reply button'
-            if (message === mine && arrow.right > bubble.left) return 'expected my reply button on the left'
+            // Long messages put actions on the top edge when the toolbar cannot fit beside them.
+            const top = message.querySelector('.pt-toolbar:not([data-beside])')
+            if (message === mine && (top ? arrow.bottom > bubble.top + 8 : arrow.right > bubble.left)) return 'reply button covers my message'
             if (message === agent && arrow.left < bubble.right) return 'expected the agent reply button on the right'
           }
         }

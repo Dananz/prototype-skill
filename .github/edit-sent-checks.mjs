@@ -80,6 +80,7 @@ export async function editSentChecks({ proto, app, openPage, fail, shots }) {
     const popup = () => [...document.querySelectorAll('[data-comment-ui][role=menu]')].find(shown)
     const menu = async words => {
       const more = row(words)?.querySelector('[data-shoot=comment-more]')
+      more?.focus()
       if (!shown(more)) return null
       if (!popup()) more.click()
       return await until(popup)
